@@ -112,3 +112,14 @@ on the first simulation. There was no failed compile or simulation, and no tool 
   line.
 - **Lint:** Verilator `-Wall` gives one `DECLFILENAME` warning, for `riscv_dut` in `riscv.sv`. The base had the same
   warning.
+
+## Recorded results
+
+`bin/compare riscv-change systemverilog` (run by the orchestrator): Sim PASS, Gate sim PASS, tool-gated gate sim PASS.
+
+| | systemverilog | SystemVerilog |
+|---|---|---|
+| Core / stitch / library / component / total tokens | 2,906 / None / None / 3,018 / 3,125 | 2,906 / None / None / 3,018 / 3,125 |
+| sky130 area (µm²) / flops | 60,524 / 882 | 60,524 / 882 |
+| Logic depth | 28 | 28 |
+| Power / tool-gated power (mW) | 6.9217 / 4.5026 | 6.9217 / 4.5026 |

@@ -124,3 +124,14 @@ built nothing for this design (see Tool problems).
     to the directory name. The fallback tolerates a missing `change.toml`, and the ring still builds.
   - This is outside the files the brief lists, but without it nothing builds. Noted in `toolchains/xls/README.md`.
   - No compiler errors or miscompiles came up in any step.
+
+## Recorded results
+
+`bin/compare riscv-change xls` (run by the orchestrator): Sim PASS, Gate sim PASS, tool-gated gate sim PASS.
+
+| | xls | SystemVerilog |
+|---|---|---|
+| Core / stitch / library / component / total tokens | 3,615 / None / None / 3,878 / 4,135 | 2,906 / None / None / 3,018 / 3,125 |
+| sky130 area (µm²) / flops | 73,390 / 914 | 60,524 / 882 |
+| Logic depth | 37 | 28 |
+| Power / tool-gated power (mW) | 7.3021 / 5.4855 | 6.9217 / 4.5026 |

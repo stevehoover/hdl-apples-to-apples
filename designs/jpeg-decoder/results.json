@@ -751,14 +751,14 @@
     "tokens": 487
    }
   },
-  "build_s": 0.92,
+  "build_s": 1.03,
   "version": "MyHDL 0.11.52",
   "generated": {
    "lines": 2398,
    "chars": 87498,
    "tokens": 36291
   },
-  "verilate_s": 15.89,
+  "verilate_s": 18.17,
   "sim": "PASS",
   "tb_metrics": {
    "images": 5,
@@ -781,20 +781,22 @@
    "reset_bits": 924,
    "enable_bits": 2666
   },
-  "sky130_cells": 85935,
-  "sky130_area_um2": 1248521.180799,
+  "fanout_buffers": 7953,
+  "sky130_cells": 93888,
+  "sky130_area_um2": 1308225.942399,
   "flops": 30138,
   "clock_gates": 0,
   "gate_sim": "PASS",
-  "critical_path_ns": 95.34,
-  "power_mw": 168.7552,
-  "sky130_cg_cells": 90493,
-  "sky130_cg_area_um2": 996837.296,
+  "critical_path_ns": 13.421,
+  "power_mw": 153.8034,
+  "fanout_buffers_cg": 5210,
+  "sky130_cg_cells": 95703,
+  "sky130_cg_area_um2": 1035949.808,
   "flops_cg": 30138,
   "clock_gates_cg": 2064,
   "gate_sim_cg": "PASS",
-  "critical_path_cg_ns": 94.595,
-  "power_cg_mw": 34.8196,
+  "critical_path_cg_ns": 13.258,
+  "power_cg_mw": 23.7824,
   "logic_depth": 35,
   "ice40_luts": 13562
  },

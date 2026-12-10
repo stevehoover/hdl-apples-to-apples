@@ -98,6 +98,6 @@ the generated Verilog compact but slow to simulate in the scratch bench (about 3
 | | myhdl | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 11,346 / 2,678 / 487 / 11,723 / 11,849 | 11,975 / 3,873 / 398 / 12,123 / 12,123 |
-| sky130 area (µm²) / flops | 1,248,521 / 30,138 | 1,262,318 / 30,116 |
+| sky130 area (µm²) / flops | 1,308,226 / 30,138 | 1,262,318 / 30,116 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 168.7552 / 34.8196 | 174.978 / 47.338 |
+| Power / tool-gated power (mW) | 153.8034 / 23.7824 | 174.978 / 47.338 |

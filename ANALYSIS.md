@@ -1026,6 +1026,14 @@ reference's cycle counts.
   the jump); ROHD's and Spade's built-in pipeline stalls held the squashed instruction, which then ran. Each was a
   failed simulation in step 3, fixed in a line, but it shows where a language's stall construct doesn't know about
   squashes.
+- **The hardware moved as the changes implied, but the timing-motivated steps bought little.** RV32E's halved
+  register file (about 480 fewer flops in every language, so none kept 32 registers) more than paid for Zba/Zbb:
+  area fell 16% (median). Through SystemVerilog's recorded steps (each through the full flow), the critical path
+  went 8.7 ns (base), 8.1, 8.0 (Zba/Zbb), 7.6 (no forwarding from MEM: -6%, as intended), 8.0 (branches resolved in
+  MEM: no gain, as the redirect wasn't the critical path) and 9.1 ns (wait states: +14%, the hold driving every
+  register's enable), and area rose 8% for the hold. Across languages the final critical path ranged from -37% to
+  +69% of each language's base (median +3%), tracking incidental mapping (logic depth moved by up to 10 levels
+  either way), so it isn't a language comparison.
 - **Effort was low and failures rare** (0-3 failed attempts over the five steps for most; DFHDL 9, mostly finding
   that its constant parameters crash elaboration when they size a struct; Bluespec 5, rule-schedule conflicts in
   step 5): changes to working code in a mature toolchain rarely fail. The difficulty shows in how much code a

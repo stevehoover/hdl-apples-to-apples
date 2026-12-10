@@ -91,3 +91,14 @@ change: OP-IMM already reads only `rs1`, and `zext.h`'s `rs2` is x0.
   - the base design's other payload registers still load every advancing cycle, as before.
 - **Tool problems:** none. `veryl check` gave no warnings at any step. I added the README notes on `+:` slices and
   `veryl fmt`'s layout of nested `if ? :`/`case` expressions.
+
+## Recorded results
+
+`bin/compare riscv-change veryl` (run by the orchestrator): Sim PASS, Gate sim PASS, tool-gated gate sim PASS.
+
+| | veryl | SystemVerilog |
+|---|---|---|
+| Core / stitch / library / component / total tokens | 2,339 / None / None / 2,452 / 2,656 | 2,906 / None / None / 3,018 / 3,125 |
+| sky130 area (µm²) / flops | 59,617 / 909 | 60,524 / 882 |
+| Logic depth | 36 | 28 |
+| Power / tool-gated power (mW) | 6.9932 / 4.3223 | 6.9217 / 4.5026 |

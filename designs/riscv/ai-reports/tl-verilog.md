@@ -65,3 +65,14 @@ Only the repo: `README.md`, the skill file, `SPEC.md`, `METRICS.md`, the testben
 - The generated SV is a readable flat netlist of `assign`s, with names like `CPU_rd_a3` and `` `line `` directives back to the `.tlv`.
 - The one thing that breaks an elaboration with otherwise-correct code is the default clock-gating strategy.
 - Each build depends on the network (the cloud compile service).
+
+## Recorded results
+
+`bin/compare riscv tl-verilog` (run by the orchestrator): Sim PASS, Gate sim PASS, tool-gated gate sim PASS.
+
+| | tl-verilog | SystemVerilog |
+|---|---|---|
+| Core / stitch / library / component / total tokens | 1,705 / None / None / 1,731 / 1,910 | 1,812 / None / None / 1,897 / 1,897 |
+| sky130 area (µm²) / flops | 71,195 / 1,360 | 70,264 / 1,361 |
+| Logic depth | 30 | 30 |
+| Power / tool-gated power (mW) | 9.1637 / 4.4607 | 9.1508 / 4.463 |

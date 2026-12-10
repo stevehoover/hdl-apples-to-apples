@@ -91,3 +91,14 @@ recorded.
   aggregate, because aggregates must be complete.
 - **Tool problems:** none. GHDL accepted everything first time. I added the wrapper and `case?`/`maximum` notes to
   `toolchains/vhdl/README.md`.
+
+## Recorded results
+
+`bin/compare riscv-change vhdl` (run by the orchestrator): Sim PASS, Gate sim PASS, tool-gated gate sim PASS.
+
+| | vhdl | SystemVerilog |
+|---|---|---|
+| Core / stitch / library / component / total tokens | 3,146 / None / None / 3,588 / 3,588 | 2,906 / None / None / 3,018 / 3,125 |
+| sky130 area (µm²) / flops | 59,540 / 877 | 60,524 / 882 |
+| Logic depth | 36 | 28 |
+| Power / tool-gated power (mW) | 6.8019 / 4.2569 | 6.9217 / 4.5026 |

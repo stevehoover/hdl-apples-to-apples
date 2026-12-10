@@ -51,3 +51,14 @@ An earlier identical-logic run (before I renamed the module) gave 5673 cells and
 - Its weaknesses are implicit semantics (static lifetime by default in procedural blocks; signedness and width set by the surrounding expression) that the language accepts silently.
 - Verilator's `-Wall` catches the first trap but not the second.
 - yosys-slang accepted everything, including the constant-function localparam and assignment patterns with enum fields.
+
+## Recorded results
+
+`bin/compare riscv systemverilog` (run by the orchestrator): Sim PASS, Gate sim PASS, tool-gated gate sim PASS.
+
+| | systemverilog | SystemVerilog |
+|---|---|---|
+| Core / stitch / library / component / total tokens | 1,812 / None / None / 1,897 / 1,897 | 1,812 / None / None / 1,897 / 1,897 |
+| sky130 area (µm²) / flops | 70,264 / 1,361 | 70,264 / 1,361 |
+| Logic depth | 30 | 30 |
+| Power / tool-gated power (mW) | 9.1508 / 4.463 | 9.1508 / 4.463 |
