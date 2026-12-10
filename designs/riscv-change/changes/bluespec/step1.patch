@@ -1,0 +1,146 @@
+diff -ruN 0/Riscv.bsv 1/Riscv.bsv
+--- 0/Riscv.bsv	2026-12-03 14:35:56.060735022 -0500
++++ 1/Riscv.bsv	2026-12-09 23:54:53.556789734 -0500
+@@ -1,4 +1,5 @@
+-// The five-stage RV32I pipeline (../SPEC.md) in Bluespec SystemVerilog: a rule per stage. Stages pass instructions
++// The five-stage RV32I pipeline (../SPEC.md), with nregs registers (RV32E: 16), in Bluespec SystemVerilog: a rule per
++// stage. Stages pass instructions
+ // forward through pipeline registers (a valid bit and an unreset payload), and signals backward (WB's register write
+ // for write-through and forwarding, EX's redirect, ID's stall) through wires, so bsc schedules the stages in reverse
+ // order (WB, MEM, EX, ID, IF): each stage reads the register it consumes before the stage before writes it.
+@@ -10,14 +11,15 @@
+ 
+ // BEGIN-CORE
+ typedef Bit#(32) Word;
+-typedef Bit#(5) RIdx;
++typedef Bit#(TLog#(nregs)) RIdx#(numeric type nregs);  // A register index, narrowed to the register count.
+ 
+ typedef enum {
+    Op = 7'b0110011, OpImm = 7'b0010011, Load = 7'b0000011, Store = 7'b0100011, Branch = 7'b1100011,
+    Jal = 7'b1101111, Jalr = 7'b1100111, Lui = 7'b0110111, Auipc = 7'b0010111, MiscMem = 7'b0001111  // FENCE: no-op.
+ } Opcode deriving (Bits, Eq);
+ 
+-typedef struct {Bit#(7) funct7; RIdx rs2; RIdx rs1; Bit#(3) funct3; RIdx rd; Opcode opcode;} Instr deriving (Bits);
++typedef struct {Bit#(7) funct7; Bit#(5) rs2; Bit#(5) rs1; Bit#(3) funct3; Bit#(5) rd; Opcode opcode;} Instr
++   deriving (Bits);
+ 
+ // Pipeline registers' contents, named for the stage they feed.
+ typedef struct {Word pc; Word instr;} ToId deriving (Bits);
+@@ -27,22 +29,22 @@
+    Word imm;
+    Bit#(3) funct3;
+    Bool alt;  // SUB/SRA (instr[30]).
+-   Maybe#(RIdx) src1;  // The registers read and written (Invalid if none, or for x0 as destination).
+-   Maybe#(RIdx) src2;
+-   Maybe#(RIdx) dst;
++   Maybe#(RIdx#(nregs)) src1;  // The registers read and written (Invalid if none, or for x0 as destination).
++   Maybe#(RIdx#(nregs)) src2;
++   Maybe#(RIdx#(nregs)) dst;
+    Word val1;  // src1 and src2 as read in ID.
+    Word val2;
+-} ToEx deriving (Bits);
++} ToEx#(numeric type nregs) deriving (Bits);
+ typedef struct {
+    Opcode op;
+    Bit#(3) funct3;
+-   Maybe#(RIdx) dst;
++   Maybe#(RIdx#(nregs)) dst;
+    Word result;  // The ALU result, link address or load/store address.
+    Word storeData;
+-} ToMem deriving (Bits);
+-typedef struct {RIdx rd; Word value;} RegWrite deriving (Bits);  // To WB.
++} ToMem#(numeric type nregs) deriving (Bits);
++typedef struct {RIdx#(nregs) rd; Word value;} RegWrite#(numeric type nregs) deriving (Bits);  // To WB.
+ 
+-function ToEx decode(ToId f);
++function ToEx#(nregs) decode(ToId f) provisos (Add#(_, TLog#(nregs), 5));  // (Indices narrow from 5 bits.)
+    Instr i = unpack(f.instr);
+    Word b = f.instr;
+    Bool readsRs1 = case (i.opcode) Op, OpImm, Load, Store, Branch, Jalr: True; default: False; endcase;
+@@ -60,9 +62,9 @@
+            endcase,
+       funct3: i.funct3,
+       alt: b[30] == 1 && (i.opcode == Op || i.funct3 == 3'b101),
+-      src1: readsRs1 ? tagged Valid i.rs1 : tagged Invalid,
+-      src2: readsRs2 ? tagged Valid i.rs2 : tagged Invalid,
+-      dst: writes ? tagged Valid i.rd : tagged Invalid,
++      src1: readsRs1 ? tagged Valid truncate(i.rs1) : tagged Invalid,
++      src2: readsRs2 ? tagged Valid truncate(i.rs2) : tagged Invalid,
++      dst: writes ? tagged Valid truncate(i.rd) : tagged Invalid,
+       val1: ?,
+       val2: ?};
+ endfunction
+@@ -103,7 +105,7 @@
+ // END-CORE
+ 
+ // Combinational instruction and data memories: each address is answered in the same cycle.
+-interface Riscv;
++interface Riscv#(numeric type nregs);  // (nregs sizes the core only; a type parameter has no default: RV32I is 32.)
+    (* always_ready *) method Word imemAddr;
+    (* always_ready, always_enabled *) method Action imemData(Word data);
+    (* always_ready *) method Word dmemAddr;
+@@ -112,33 +114,33 @@
+    (* always_ready, always_enabled *) method Action dmemRdata(Word data);
+ endinterface
+ 
+-(* synthesize *)
+-module mkRiscv(Riscv);
++module mkRiscv(Riscv#(nregs)) provisos (Add#(_, TLog#(nregs), 5));
+    // BEGIN-CORE
+    Reg#(Word) pc <- mkReg(0);
+    Reg#(Bool) idValid <- mkReg(False);
+    Reg#(ToId) id <- mkRegU;
+    Reg#(Bool) exValid <- mkReg(False);
+-   Reg#(ToEx) ex <- mkRegU;
++   Reg#(ToEx#(nregs)) ex <- mkRegU;
+    Reg#(Bool) memValid <- mkReg(False);
+-   Reg#(ToMem) mem <- mkRegU;
++   Reg#(ToMem#(nregs)) mem <- mkRegU;
+    Reg#(Bool) wbValid <- mkReg(False);
+-   Reg#(RegWrite) wb <- mkRegU;
+-   RegFile#(RIdx, Word) rf <- mkRegFileWCF(1, 31);  // x1-x31. (WCF: sub and upd are conflict-free.)
++   Reg#(RegWrite#(nregs)) wb <- mkRegU;
++   RegFile#(RIdx#(nregs), Word) rf <- mkRegFileWCF(1, fromInteger(valueOf(nregs) - 1));  // x0 isn't stored. (WCF: sub
++                                                                                          // and upd are conflict-free.)
+    Wire#(Word) imem <- mkBypassWire;
+    Wire#(Word) dmem <- mkBypassWire;
+-   RWire#(RegWrite) wbWrite <- mkRWire;  // WB's register write, for write-through (ID) and forwarding (EX).
++   RWire#(RegWrite#(nregs)) wbWrite <- mkRWire;  // WB's register write, for write-through (ID) and forwarding (EX).
+    RWire#(Word) redirect <- mkRWire;  // To the target of a taken control transfer in EX.
+    PulseWire stall <- mkPulseWire;  // The load-use stall.
+ 
+-   function Word readReg(RIdx r);
++   function Word readReg(RIdx#(nregs) r);
+       if (r == 0) return 0;
+       else if (wbWrite.wget matches tagged Valid .w &&& w.rd == r) return w.value;
+       else return rf.sub(r);
+    endfunction
+ 
+    // An EX operand (if src is Invalid, it's unused).
+-   function Word forward(Maybe#(RIdx) src, Word v);
++   function Word forward(Maybe#(RIdx#(nregs)) src, Word v);
+       if (memValid && mem.dst == src) return mem.result;
+       else if (wbWrite.wget matches tagged Valid .w &&& tagged Valid w.rd == src) return w.value;
+       else return v;
+@@ -173,9 +175,9 @@
+ 
+    rule doDecode;
+       Instr i = unpack(id.instr);
+-      ToEx d = decode(id);
+-      d.val1 = readReg(i.rs1);
+-      d.val2 = readReg(i.rs2);
++      ToEx#(nregs) d = decode(id);
++      d.val1 = readReg(truncate(i.rs1));
++      d.val2 = readReg(truncate(i.rs2));
+       Bool hazard = idValid && exValid && ex.op == Load && isValid(ex.dst) && (ex.dst == d.src1 || ex.dst == d.src2);
+       if (hazard) stall.send;
+       exValid <= idValid && !hazard && !isValid(redirect.wget);
+@@ -230,7 +232,7 @@
+ module riscv_dut(RiscvDut);
+    Reset reset <- exposeCurrentReset;
+    Reset rst <- mkResetInverter(reset);
+-   Riscv cpu <- mkRiscv(reset_by rst);
++   Riscv#(16) cpu <- mkRiscv(reset_by rst);  // RV32E.
+    method imem_addr = cpu.imemAddr;
+    method Action imem(Word imem_data) = cpu.imemData(imem_data);
+    method dmem_addr = cpu.dmemAddr;

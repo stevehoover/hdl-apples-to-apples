@@ -1,0 +1,47 @@
+diff -ruN 4/Riscv.scala 5/Riscv.scala
+--- 4/Riscv.scala	2026-12-10 00:24:48.195642636 -0500
++++ 5/Riscv.scala	2026-12-10 00:26:21.378215887 -0500
+@@ -39,6 +39,7 @@
+   val dmem_wstrb = Bits(4)  <> OUT
+   val dmem_wdata = Bits(32) <> OUT
+   val dmem_rdata = Bits(32) <> IN
++  val dmem_ready = Bit      <> IN
+   // BEGIN-CORE
+   val idxW: Int = clog2(nregs) // Register indices' width.
+   // Pipeline register payloads, named for the stage they feed. `rd` is 0 for instructions that write no register.
+@@ -205,20 +206,24 @@
+     case 4 => word(7, 0).uint.resize(32)
+     case 5 => word(15, 0).uint.resize(32)
+     case _ => word.uint
++  // The whole pipeline holds while a load or store waits for the memory (over any stall or redirect).
++  val hold = mem_valid && (mem.load || mem.store) && !dmem_ready
+ 
+   // Advance the pipeline.
+-  pc.din := (if (redirect) mem.target else if (stall) pc else pc + 4)
+-  if (redirect) id_valid.din := 0
+-  else if (!stall) id_valid.din := 1
+-  ex_valid.din  := id_valid && !stall && !redirect
+-  mem_valid.din := ex_valid && !redirect
+-  redirect.din  := ex_valid && !redirect && (jump || ex.op == Branch && taken)
+-  wb_valid.din  := mem_valid
++  if (!hold)
++    pc.din := (if (redirect) mem.target else if (stall) pc else pc + 4)
++    if (redirect) id_valid.din := 0
++    else if (!stall) id_valid.din := 1
++    ex_valid.din  := id_valid && !stall && !redirect
++    mem_valid.din := ex_valid && !redirect
++    redirect.din  := ex_valid && !redirect && (jump || ex.op == Branch && taken)
++    wb_valid.din  := mem_valid
+   val advance = new noReset.RTRegion:
+-    if (!stall && !redirect) id.din := Fetched(pc, imem_data)
+-    ex.din  := dec
+-    mem.din := Executed(ex.rd, ex.op == Load, ex.op == Store, ex.funct3, result, b, target)
+-    wb.din  := Retiring(mem.rd, mem.load.sel(load_data, mem.result))
++    if (!hold)
++      if (!stall && !redirect) id.din := Fetched(pc, imem_data)
++      ex.din  := dec
++      mem.din := Executed(ex.rd, ex.op == Load, ex.op == Store, ex.funct3, result, b, target)
++      wb.din  := Retiring(mem.rd, mem.load.sel(load_data, mem.result))
+     if (wb_valid && wb.rd != 0) regs(wb.rd).din := wb.result
+   // END-CORE
+ end Riscv

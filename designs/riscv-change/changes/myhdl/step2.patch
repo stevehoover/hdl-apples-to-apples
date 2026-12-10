@@ -1,0 +1,200 @@
+diff -ruN 1/riscv.py 2/riscv.py
+--- 1/riscv.py	2026-12-09 23:54:24.490864323 -0500
++++ 2/riscv.py	2026-12-09 23:56:25.353553063 -0500
+@@ -1,10 +1,10 @@
+-# The five-stage RV32I/RV32E pipeline (../SPEC.md) in MyHDL.
++# The five-stage RV32I/RV32E pipeline with Zba and Zbb (../SPEC.md) in MyHDL.
+ import sys
+ 
+ from myhdl import ResetSignal
+ 
+ # BEGIN-COMPONENT
+-from myhdl import ConcatSignal, Signal, always, always_comb, always_seq, block, concat, enum, intbv, modbv
++from myhdl import ConcatSignal, Signal, always, always_comb, always_seq, block, concat, downrange, enum, intbv, modbv
+ 
+ # BEGIN-CORE
+ LOAD, OP_IMM, AUIPC, STORE, OP, LUI, BRANCH, JALR, JAL = (
+@@ -12,7 +12,12 @@
+ ADD, SLL, SLT, SLTU, XOR, SR, OR, AND = range(8)  # funct3 of OP/OP-IMM
+ BEQ, BNE, BLT, BGE, BLTU = 0, 1, 4, 5, 6  # funct3 of BRANCH (else BGEU)
+ B, H, BU, HU = 0, 1, 4, 5  # funct3 of LOAD/STORE (else W)
++SHADD7, MINMAX7, ROT7, ZEXT_H7 = 0b0010000, 0b0000101, 0b0110000, 0b0000100  # funct7 of Zba/Zbb OP (ROT7: OP-IMM too)
++ORC_B12, REV8_12 = 0x287, 0x698  # imm of OP-IMM SR
+ Kind = enum('NOP', 'OP', 'OP_IMM', 'LOAD', 'STORE', 'BRANCH', 'JAL', 'JALR', 'LUI', 'AUIPC')  # Decoded in ID.
++# Zba/Zbb operations (of OP/OP-IMM) other than andn, orn and xnor (the base ALU's alt of AND, OR and XOR), decoded in
++# ID. SHADD, MINMAX and ROT are refined by funct3, as for the base ALU.
++Zb = enum('NONE', 'SHADD', 'MINMAX', 'ROT', 'CLZ', 'CTZ', 'CPOP', 'SEXT_B', 'SEXT_H', 'ZEXT_H', 'ORC_B', 'REV8')
+ 
+ 
+ def bits(n):
+@@ -32,7 +37,8 @@
+ # Pipeline registers' fields, named for the stage they feed, with r-bit register indices; rd is 0 for instructions
+ # that write no register.
+ def decoded(r, **more):
+-    return Bundle(kind=Signal(Kind.NOP), pc=bits(32), funct3=bits(3), alt=flag(), rd=bits(r), rs1=bits(r),
++    return Bundle(kind=Signal(Kind.NOP), zb=Signal(Zb.NONE), pc=bits(32), funct3=bits(3), alt=flag(), rd=bits(r),
++                  rs1=bits(r),
+                   rs2=bits(r), rs1_val=bits(32), rs2_val=bits(32), imm=bits(32), **more)
+ 
+ 
+@@ -117,6 +123,7 @@
+     # ID: the instruction's fields and immediates are shadow signals (slices and concatenations) of it.
+     i = id_.instr
+     opcode, rd, funct3, rs1, rs2, sign = i(7, 0), i(7 + r, 7), i(15, 12), i(15 + r, 15), i(20 + r, 20), i(31)
++    shamt, funct7, funct12 = i(25, 20), i(32, 25), i(32, 20)
+     imm_i = ConcatSignal(*[sign] * 20, i(32, 20))
+     imm_s = ConcatSignal(*[sign] * 20, i(32, 25), i(12, 7))
+     imm_b = ConcatSignal(*[sign] * 20, i(7), i(31, 25), i(12, 8), intbv(0)[1:])
+@@ -133,15 +140,41 @@
+         dec.rd.next = rd
+         dec.imm.next = imm_i
+         dec.alt.next = 0
++        dec.zb.next = Zb.NONE
+         reads_rs1.next = 1
+         reads_rs2.next = 0
+         if opcode == OP:
+             dec.kind.next = Kind.OP
+             dec.alt.next = i[30]
+             reads_rs2.next = 1
++            if funct7 == SHADD7:
++                dec.zb.next = Zb.SHADD
++            elif funct7 == MINMAX7:
++                dec.zb.next = Zb.MINMAX
++            elif funct7 == ROT7:
++                dec.zb.next = Zb.ROT
++            elif funct7 == ZEXT_H7:
++                dec.zb.next = Zb.ZEXT_H
+         elif opcode == OP_IMM:
+             dec.kind.next = Kind.OP_IMM
+             dec.alt.next = i[30] and funct3 == SR
++            if funct3 == SLL and funct7 == ROT7:  # Unary, by the rs2 field.
++                if shamt == 0:
++                    dec.zb.next = Zb.CLZ
++                elif shamt == 1:
++                    dec.zb.next = Zb.CTZ
++                elif shamt == 2:
++                    dec.zb.next = Zb.CPOP
++                elif shamt == 4:
++                    dec.zb.next = Zb.SEXT_B
++                else:
++                    dec.zb.next = Zb.SEXT_H
++            elif funct3 == SR and funct7 == ROT7:
++                dec.zb.next = Zb.ROT
++            elif funct3 == SR and funct12 == ORC_B12:
++                dec.zb.next = Zb.ORC_B
++            elif funct3 == SR and funct12 == REV8_12:
++                dec.zb.next = Zb.REV8
+         elif opcode == LOAD:
+             dec.kind.next = Kind.LOAD
+         elif opcode == JALR:
+@@ -179,7 +212,8 @@
+                       (reads_rs1 and rs1 == ex.rd or reads_rs2 and rs2 == ex.rd))
+ 
+     # EX
+-    a, b, op_b, alu, taken = bits(32), bits(32), bits(32), bits(32), flag()
++    a, b, op_b, alu, zb, taken = bits(32), bits(32), bits(32), bits(32), bits(32), flag()
++    a_rev8 = ConcatSignal(a(8, 0), a(16, 8), a(24, 16), a(32, 24))
+ 
+     @always_comb
+     def operand():
+@@ -202,18 +236,80 @@
+         elif ex.funct3 == SLTU:
+             alu.next = a < op_b
+         elif ex.funct3 == XOR:
+-            alu.next = a ^ op_b
++            if ex.alt:
++                alu.next = a ^ ~op_b
++            else:
++                alu.next = a ^ op_b
+         elif ex.funct3 == SR:
+             if ex.alt:
+                 alu.next = a.signed() >> op_b[5:]
+             else:
+                 alu.next = a >> op_b[5:]
+         elif ex.funct3 == OR:
+-            alu.next = a | op_b
++            if ex.alt:
++                alu.next = a | ~op_b
++            else:
++                alu.next = a | op_b
++        elif ex.alt:
++            alu.next = a & ~op_b
+         else:
+             alu.next = a & op_b
+ 
+     @always_comb
++    def bitmanip():
++        n = intbv(0, min=0, max=33)  # A count.
++        less = bool(0)
++        nonzero = intbv(0)[4:]  # Of each byte.
++        s = op_b[5:]
++        if ex.zb == Zb.SHADD:
++            zb.next = (a << ex.funct3[3:1]) + op_b
++        elif ex.zb == Zb.MINMAX:  # funct3[1]: max; funct3[0]: unsigned.
++            if ex.funct3[0]:
++                less = a < op_b
++            else:
++                less = a.signed() < op_b.signed()
++            if less != ex.funct3[1]:
++                zb.next = a
++            else:
++                zb.next = op_b
++        elif ex.zb == Zb.ROT:
++            if ex.funct3 == SLL:
++                zb.next = (a << s) | (a >> (32 - s))
++            else:
++                zb.next = (a >> s) | (a << (32 - s))
++        elif ex.zb == Zb.CLZ:
++            n[:] = 32
++            for k in range(32):
++                if a[k]:
++                    n[:] = 31 - k
++            zb.next = n
++        elif ex.zb == Zb.CTZ:
++            n[:] = 32
++            for k in downrange(32):
++                if a[k]:
++                    n[:] = k
++            zb.next = n
++        elif ex.zb == Zb.CPOP:
++            for k in range(32):
++                if a[k]:
++                    n[:] = n + 1
++            zb.next = n
++        elif ex.zb == Zb.SEXT_B:
++            zb.next = a[8:].signed()
++        elif ex.zb == Zb.SEXT_H:
++            zb.next = a[16:].signed()
++        elif ex.zb == Zb.ZEXT_H:
++            zb.next = a[16:]
++        elif ex.zb == Zb.ORC_B:
++            for k in range(32):
++                if a[k]:
++                    nonzero[k // 8] = 1
++            for k in range(32):
++                zb.next[k] = nonzero[k // 8]
++        else:
++            zb.next = a_rev8
++
++    @always_comb
+     def compare():
+         if ex.funct3 == BEQ:
+             taken.next = a == b
+@@ -251,6 +347,8 @@
+             exe.result.next = ex.imm
+         elif ex.kind == Kind.AUIPC:
+             exe.result.next = ex.pc + ex.imm
++        elif ex.zb != Zb.NONE:
++            exe.result.next = zb
+         else:
+             exe.result.next = alu
+ 
+@@ -319,7 +417,7 @@
+         mem.valid.next = ex.valid
+         wb.valid.next = mem.valid
+ 
+-    return (fetch, decode, hazard, operand, execute, compare, control_transfer, result, align, access, data_addr,
++    return (fetch, decode, hazard, operand, execute, bitmanip, compare, control_transfer, result, align, access, data_addr,
+             write_back, id_hold, control, register(clk, Bundle(pc=pc, instr=imem_data), id_, hold=hold),
+             register(clk, dec, ex), register(clk, exe, mem), register(clk, ret, wb),
+             read_port(regs, rs1, wb, dec.rs1_val), read_port(regs, rs2, wb, dec.rs2_val),

@@ -1,0 +1,122 @@
+[
+ {
+  "step": 0,
+  "time": "2026-12-10T00:30:07",
+  "records": 1
+ },
+ {
+  "step": 1,
+  "time": "2026-12-10T00:36:06",
+  "records": 1,
+  "change": {
+   "total": {
+    "files": 1,
+    "hunks": 7,
+    "lines_added": 18,
+    "lines_removed": 7,
+    "tokens_added": 116,
+    "tokens_removed": 59
+   },
+   "core": {
+    "files": 1,
+    "hunks": 6,
+    "lines_added": 17,
+    "lines_removed": 7,
+    "tokens_added": 109,
+    "tokens_removed": 59
+   }
+  }
+ },
+ {
+  "step": 2,
+  "time": "2026-12-10T00:42:25",
+  "records": 1,
+  "change": {
+   "total": {
+    "files": 1,
+    "hunks": 9,
+    "lines_added": 71,
+    "lines_removed": 8,
+    "tokens_added": 796,
+    "tokens_removed": 112
+   },
+   "core": {
+    "files": 1,
+    "hunks": 9,
+    "lines_added": 71,
+    "lines_removed": 8,
+    "tokens_added": 796,
+    "tokens_removed": 112
+   }
+  }
+ },
+ {
+  "step": 3,
+  "time": "2026-12-10T00:47:05",
+  "records": 1,
+  "change": {
+   "total": {
+    "files": 1,
+    "hunks": 4,
+    "lines_added": 4,
+    "lines_removed": 7,
+    "tokens_added": 76,
+    "tokens_removed": 112
+   },
+   "core": {
+    "files": 1,
+    "hunks": 4,
+    "lines_added": 4,
+    "lines_removed": 7,
+    "tokens_added": 76,
+    "tokens_removed": 112
+   }
+  }
+ },
+ {
+  "step": 4,
+  "time": "2026-12-10T00:52:21",
+  "records": 1,
+  "change": {
+   "total": {
+    "files": 1,
+    "hunks": 5,
+    "lines_added": 10,
+    "lines_removed": 3,
+    "tokens_added": 141,
+    "tokens_removed": 89
+   },
+   "core": {
+    "files": 1,
+    "hunks": 5,
+    "lines_added": 10,
+    "lines_removed": 3,
+    "tokens_added": 141,
+    "tokens_removed": 89
+   }
+  }
+ },
+ {
+  "step": 5,
+  "time": "2026-12-10T00:56:47",
+  "records": 1,
+  "change": {
+   "total": {
+    "files": 1,
+    "hunks": 6,
+    "lines_added": 6,
+    "lines_removed": 2,
+    "tokens_added": 102,
+    "tokens_removed": 48
+   },
+   "core": {
+    "files": 1,
+    "hunks": 3,
+    "lines_added": 3,
+    "lines_removed": 0,
+    "tokens_added": 33,
+    "tokens_removed": 0
+   }
+  }
+ }
+]

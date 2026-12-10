@@ -1,0 +1,26 @@
+diff -ruN 2/riscv.vhd 3/riscv.vhd
+--- 2/riscv.vhd	2026-12-09 23:45:41.330161902 -0500
++++ 3/riscv.vhd	2026-12-09 23:46:58.741977163 -0500
+@@ -249,11 +249,10 @@
+       end if;
+     end function;
+ 
++    -- EX's operands, forwarded from WB (the stall keeps EX from depending on MEM).
+     impure function forward(i : reg_idx_t; val : word_t) return word_t is
+     begin
+-      if i /= 0 and r.mem.valid and i = r.mem.rd then
+-        return r.mem.result;
+-      elsif i /= 0 and r.wb.valid and i = r.wb.rd then
++      if i /= 0 and r.wb.valid and i = r.wb.rd then
+         return r.wb.result;
+       else
+         return val;
+@@ -312,7 +311,7 @@
+     d := decode(r.id);
+     d.a := read_reg(d.rs1);
+     d.b := read_reg(d.rs2);
+-    stall := r.id.valid and r.ex.valid and r.ex.op = LOAD and r.ex.rd /= 0 and
++    stall := r.id.valid and r.ex.valid and r.ex.rd /= 0 and
+              ((reads_rs1(d.op) and d.rs1 = r.ex.rd) or (reads_rs2(d.op) and d.rs2 = r.ex.rd));
+ 
+     -- IF, and the pipeline's advance

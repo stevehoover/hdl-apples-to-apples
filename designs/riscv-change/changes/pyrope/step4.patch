@@ -1,0 +1,39 @@
+diff -ruN 3/riscv.prp 4/riscv.prp
+--- 3/riscv.prp	2026-12-10 00:12:47.513313860 -0500
++++ 4/riscv.prp	2026-12-10 00:13:44.033987792 -0500
+@@ -10,7 +10,7 @@
+ // none (x0 reads 0, writes vanish); the register file is read with the raw fields.
+ type Id = (valid:Bool, pc:U32, instr:U32)
+ type Ex<R> = (valid:Bool, kind:Kind, pc:U32, imm:U32, rs1:R, rs2:R, rd:R, a:U32, b:U32, funct3:U3, f7:U7)
+-type Mem<R> = (valid:Bool, kind:Kind, rd:R, funct3:U3, result:U32, data:U32)
++type Mem<R> = (valid:Bool, kind:Kind, rd:R, funct3:U3, result:U32, data:U32, redirect:Bool, target:U32)
+ type Wb<R> = (valid:Bool, rd:R, result:U32)
+ // WB's register write, for forwarding.
+ type Write<R> = (rd:R, value:U32)
+@@ -118,7 +118,7 @@
+   reg pc:U32 = 0
+   reg id:Id = (valid=false, pc=nil, instr=nil)
+   reg ex:Ex<Reg> = (valid=false, kind=nil, pc=nil, imm=nil, rs1=nil, rs2=nil, rd=nil, a=nil, b=nil, funct3=nil, f7=nil)
+-  reg mem:Mem<Reg> = (valid=false, kind=nil, rd=nil, funct3=nil, result=nil, data=nil)
++  reg mem:Mem<Reg> = (valid=false, kind=nil, rd=nil, funct3=nil, result=nil, data=nil, redirect=nil, target=nil)
+   reg wb:Wb<Reg> = (valid=false, rd=nil, result=nil)
+   reg regs:[NREGS]U32:[ordering="fwd"] = nil  // Write-through: ID's reads see WB's write.
+   wire stall:Bool = nil
+@@ -188,11 +188,14 @@
+     == Kind.Auipc { pc_imm }
+     else { addr }  // Loads and stores.
+   }
+-  redirect = ex.valid and (ex.kind in (Kind.Jal, Kind.Jalr) or (ex.kind == Kind.Branch and taken(funct3=ex.funct3, a, b)))
+-  target = if ex.kind == Kind.Jalr { addr & 0xffff_fffe } else { pc_imm }
+-  mem = (valid=ex.valid, kind=ex.kind, rd=ex.rd, funct3=ex.funct3, result=result, data=b)
++  // A taken control transfer redirects fetch from MEM.
++  mem = (valid=ex.valid and not redirect, kind=ex.kind, rd=ex.rd, funct3=ex.funct3, result=result, data=b,
++         redirect=ex.kind in (Kind.Jal, Kind.Jalr) or (ex.kind == Kind.Branch and taken(funct3=ex.funct3, a, b)),
++         target=if ex.kind == Kind.Jalr { addr & 0xffff_fffe } else { pc_imm })
+ 
+   // ==== MEM
++  redirect = mem.valid and mem.redirect
++  target = mem.target
+   const lane = mem.result#[0..<2]
+   const data = mem.data
+   mut strobe:U4 = 0

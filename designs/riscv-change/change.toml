@@ -1,0 +1,27 @@
+# A change study (flow/change.py; METRICS.md "Change studies"): designs/<base>/<hdl> changed step by step into this
+# design. Each step's testbench is tb@<tb> (the last step's, the design's own tb).
+base = "riscv"
+
+[[step]]
+name = "RV32E"
+kind = "Size parameter"
+tb = "step1"
+
+[[step]]
+name = "Zba and Zbb"
+kind = "Added logic"
+tb = "step2"
+
+[[step]]
+name = "No forwarding from MEM"
+kind = "Removed logic"
+tb = "step3"
+
+[[step]]
+name = "Branches resolved in MEM"
+kind = "Pipeline depth"
+tb = "step4"
+
+[[step]]
+name = "Data-memory wait states"
+kind = "Interface change"

@@ -1,0 +1,75 @@
+diff -ruN 2/riscv.fil 3/riscv.fil
+--- 2/riscv.fil	2026-12-10 00:35:48.011547531 -0500
++++ 3/riscv.fil	2026-12-10 00:36:57.232555698 -0500
+@@ -5,8 +5,8 @@
+ // pipeline registers are ContPrev (output: the previous cycle's input), as for the ring: see
+ // ../../../toolchains/filament/README.md "Why the ring's timing isn't in its types". The natural Filament reading of
+ // a pipeline, each instruction an invocation whose stage k is at 'G+k with Delay registers between stages, can't
+-// type-check this one: forwarding reads an older instruction's later stage ('G+3 and 'G+4 of earlier invocations, in
+-// this invocation's 'G+2), the PC and register file carry state from invocation to invocation, and the load-use
++// type-check this one: forwarding reads an older instruction's later stage ('G+4 of an earlier invocation, in this
++// invocation's 'G+2), the PC and register file carry state from invocation to invocation, and the dependency
+ // stall and branch squash make an instruction's stage timing data-dependent, while timeline intervals are static.
+ // So the timeline types check widths and structure here, not the pipeline's timing (Filament's own RISC-V example,
+ // apps/frisc, is written the same way, with its register file in Verilog).
+@@ -441,26 +441,19 @@
+    lanes = shifted.out;
+ }
+ 
+-// An EX operand: forwarded from MEM (not a load: see the stall), then WB, else the value read in ID. (The `writes`
+-// flags include rd != 0.)
++// An EX operand: forwarded from WB, else the value read in ID. (wb_writes includes rd != 0.)
+ comp Forward[K]<'G: 1>(
+    r: ['G, 'G+1] K,
+    id_val: ['G, 'G+1] 32,
+-   mem_writes: ['G, 'G+1] 1,
+-   mem_rd: ['G, 'G+1] K,
+-   mem_result: ['G, 'G+1] 32,
+    wb_writes: ['G, 'G+1] 1,
+    wb_rd: ['G, 'G+1] K,
+    wb_result: ['G, 'G+1] 32,
+ ) -> (
+    out: ['G, 'G+1] 32,
+ ) where K > 0 {
+-   mem_match := new Eq[K]<'G>(mem_rd, r);
+    wb_match := new Eq[K]<'G>(wb_rd, r);
+-   from_mem := new And[1]<'G>(mem_writes, mem_match.out);
+    from_wb := new And[1]<'G>(wb_writes, wb_match.out);
+-   wb_or_id := new Mux[32]<'G>(from_wb.out, wb_result, id_val);
+-   v := new Mux[32]<'G>(from_mem.out, mem_result, wb_or_id.out);
++   v := new Mux[32]<'G>(from_wb.out, wb_result, id_val);
+    out = v.out;
+ }
+ // END-CORE
+@@ -498,16 +491,14 @@
+    // ID
+    dec := new Decode[K]<'G>(id_instr.out);
+    rf := new RegFile[K]<'G>(wb_writes.prev, wb_rd.prev, wb_result.prev, dec.rs1, dec.rs2);
+-   // Load-use stall.
++   // Stall on a dependency on the instruction in EX (no forwarding from MEM).
+    ex_rd_nonzero := new ReduceOr[K]<'G>(ex_rd.prev);
+-   ex_valid_load := new And[1]<'G>(ex_valid.prev, ex_is_load.prev);
+-   ex_loads := new And[1]<'G>(ex_valid_load.out, ex_rd_nonzero.out);
+    rs1_match := new Eq[K]<'G>(dec.rs1, ex_rd.prev);
+    rs2_match := new Eq[K]<'G>(dec.rs2, ex_rd.prev);
+    uses1 := new And[1]<'G>(dec.reads_rs1, rs1_match.out);
+    uses2 := new And[1]<'G>(dec.reads_rs2, rs2_match.out);
+    uses := new Or[1]<'G>(uses1.out, uses2.out);
+-   hazard := new And[1]<'G>(ex_loads.out, uses.out);
++   hazard := new And[1]<'G>(ex_writes.out, uses.out);
+    stall := new And[1]<'G>(id_valid.prev, hazard.out);
+    // ID -> EX: a bubble on a stall or redirect.
+    squash := new Or[1]<'G>(stall.out, redirect.out);
+@@ -534,10 +525,8 @@
+    ex_is_auipc := new ContPrev[1, 0]<'G>(dec.is_auipc);
+ 
+    // EX
+-   a := new Forward[K]<'G>(ex_rs1.prev, ex_rs1_val.prev, mem_writes.prev, mem_rd.prev, mem_result.prev,
+-                        wb_writes.prev, wb_rd.prev, wb_result.prev);
+-   b := new Forward[K]<'G>(ex_rs2.prev, ex_rs2_val.prev, mem_writes.prev, mem_rd.prev, mem_result.prev,
+-                        wb_writes.prev, wb_rd.prev, wb_result.prev);
++   a := new Forward[K]<'G>(ex_rs1.prev, ex_rs1_val.prev, wb_writes.prev, wb_rd.prev, wb_result.prev);
++   b := new Forward[K]<'G>(ex_rs2.prev, ex_rs2_val.prev, wb_writes.prev, wb_rd.prev, wb_result.prev);
+    op_b := new Mux[32]<'G>(ex_use_imm.prev, ex_imm.prev, b.out);
+    funct7 := new Slice[32, 11, 5]<'G>(ex_imm.prev);  // (The I-immediate holds funct7 for OP too.)
+    alu := new Alu<'G>(ex_funct3.prev, ex_alt.prev, ex_use_imm.prev, funct7.out, a.out, op_b.out);

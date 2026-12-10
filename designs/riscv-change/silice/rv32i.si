@@ -1,0 +1,208 @@
+// The five-stage RV32I pipeline (../SPEC.md), with Zba's and Zbb's instructions, in Silice: an always block holding
+// a pipeline (stages separated by ->). Variables assigned in a stage trickle down to later stages; control and bypass
+// signals that earlier stages need in the same cycle are assigned with ^= (visible to all stages at once).
+// A data-memory wait (hold) holds the whole pipeline. Pipelines in always blocks have no stall: their registers load
+// every cycle. So each stage holds by re-assigning what it passes on from the next stage's values (published with
+// ^=), as IF does from ID's, which makes each pipeline register's input a hold path.
+// The register count, NREGS, is an instantiation parameter (`rv32i cpu<NREGS=16>`), 32 (RV32I) by default; register
+// numbers are clog2(NREGS) bits wide. (`riscv` and `stall` are Silice keywords, hence the names rv32i and hazard.)
+
+// BEGIN-COMPONENT
+// BEGIN-CORE
+bitfield Rtype { uint7 funct7, uint5 rs2, uint5 rs1, uint3 funct3, uint5 rd, uint7 opcode }
+// END-CORE
+
+unit rv32i(
+  output! uint32 imem_addr, input uint32 imem_data,
+  output! uint32 dmem_addr, output! uint4 dmem_wstrb, output! uint32 dmem_wdata, input uint32 dmem_rdata,
+  input uint1 dmem_ready
+) {
+  // BEGIN-CORE
+$$if not NREGS then NREGS = 32 end
+$$RW = clog2(NREGS)
+  uint32 xregs[$NREGS$] = uninitialized;  // (x0 is never written; reads of it don't use it.)
+  uint32 fetch_pc  = 0;
+  // IF reads these before assigning them, which gives the values in ID.
+  uint1  valid = 0;  uint32 pc = uninitialized;  uint32 instr = uninitialized;
+  // Assigned with ^= by later stages for earlier ones. Destination register numbers are 0 for none.
+  uint1  hold(0);  uint1  hazard(0);   uint1  redirect(0);  uint32 target(0);
+  uint$RW$ wb_rd(0);   uint32 wb_result(0);
+  // A jump's target, from EX to MEM. EX assigns it with vv= (a register that later stages read the next cycle) only
+  // for a jump that will redirect, so that it holds otherwise. (A trickling variable's register loads every cycle.)
+  uint32 jump_target = uninitialized;
+  // The variables (and their widths) that ID passes to EX and EX to MEM; for a hold, EX and MEM publish their values
+  // of them, as ex_<name> and mem_<name> (as WB does wb_rd and wb_result).
+  // (Lists, not tables keyed by name: Lua's pairs() order varies from run to run.)
+$$to_ex  = {{'valid', 1}, {'pc', 32}, {'op', 1}, {'op_imm', 1}, {'load', 1}, {'store', 1}, {'branch', 1}, {'jal', 1},
+$$          {'jalr', 1}, {'lui', 1}, {'auipc', 1}, {'funct3', 3}, {'funct7', 7}, {'alt', 1}, {'rs1', RW}, {'rs2', RW},
+$$          {'rd', RW}, {'imm', 32}, {'a', 32}, {'b', 32}}
+$$to_mem = {{'valid', 1}, {'rd', RW}, {'result', 32}, {'b', 32}, {'funct3', 3}, {'load', 1}, {'store', 1}, {'jump', 1}}
+$$for _, v in ipairs(to_ex) do
+  uint$v[2]$ ex_$v[1]$(0);
+$$end
+$$for _, v in ipairs(to_mem) do
+  uint$v[2]$ mem_$v[1]$(0);
+$$end
+
+  always {
+      // ==== IF
+      imem_addr = fetch_pc;
+      // A hold, hazard or redirect holds the instruction in ID; a redirect squashes it.
+      pc        = hold | hazard | redirect ? pc    : fetch_pc;
+      instr     = hold | hazard | redirect ? instr : imem_data;
+      valid     = ~redirect & (hold | hazard ? valid : 1);
+      fetch_pc  = redirect ? target : hold | hazard ? fetch_pc : fetch_pc + 4;
+    -> // ==== ID
+      uint7 opcode = Rtype(instr).opcode;
+      uint1 op = opcode == 7b0110011;  uint1 op_imm = opcode == 7b0010011;
+      uint1 load = opcode == 7b0000011;  uint1 store = opcode == 7b0100011;
+      uint1 branch = opcode == 7b1100011;  uint1 jal = opcode == 7b1101111;
+      uint1 jalr = opcode == 7b1100111;  uint1 lui = opcode == 7b0110111;
+      uint1 auipc = opcode == 7b0010111;
+      uint3 funct3 = Rtype(instr).funct3;
+      // funct7 selects the operation of register-register instructions and of OP-IMM's shifts and unary ones.
+      uint7 funct7 = op | (op_imm & funct3[0,2] == 2b01) ? Rtype(instr).funct7 : 0;
+      uint1 alt = funct7 == 7b0100000;  // SUB, SRA, SRAI, ANDN, ORN, XNOR
+      uint1 reads_rs1 = op | op_imm | load | store | branch | jalr;  uint1 reads_rs2 = op | store | branch;
+      uint$RW$ rs1 = Rtype(instr).rs1[0,$RW$];  uint$RW$ rs2 = Rtype(instr).rs2[0,$RW$];
+      uint$RW$ rd = (op | op_imm | load | jal | jalr | lui | auipc) ? Rtype(instr).rd[0,$RW$] : 0;
+      uint32 imm = store       ? {{20{instr[31,1]}}, instr[25,7], instr[7,5]}
+             : branch      ? {{19{instr[31,1]}}, instr[31,1], instr[7,1], instr[25,6], instr[8,4], 1b0}
+             : lui | auipc ? {instr[12,20], 12b0}
+             : jal         ? {{11{instr[31,1]}}, instr[31,1], instr[12,8], instr[20,1], instr[21,10], 1b0}
+             :               {{20{instr[31,1]}}, instr[20,12]};
+      // Register file read, seeing WB's write.
+      uint32 a = rs1 == 0 ? 0 : rs1 == wb_rd ? wb_result : xregs[rs1];
+      uint32 b = rs2 == 0 ? 0 : rs2 == wb_rd ? wb_result : xregs[rs2];
+      // A dependency on the instruction in EX (not forwarded): hold IF and ID, and send a bubble to EX.
+      hazard ^= valid & ex_valid & ex_rd != 0 & (reads_rs1 & rs1 == ex_rd | reads_rs2 & rs2 == ex_rd);
+      valid   = valid & ~hazard & ~redirect;
+      if (hold) {
+$$for _, v in ipairs(to_ex) do
+        $v[1]$ = ex_$v[1]$;
+$$end
+      }
+    -> // ==== EX
+$$for _, v in ipairs(to_ex) do
+      ex_$v[1]$ ^= $v[1]$;
+$$end
+      // Forwarding from WB.
+      if (rs1 != 0) { a = rs1 == wb_rd ? wb_result : a; }
+      if (rs2 != 0) { b = rs2 == wb_rd ? wb_result : b; }
+      uint32 op_b   = op ? b : imm;
+      uint32 logic_b = alt ? ~op_b : op_b;  // (ANDN, ORN, XNOR)
+      uint1  lt     = __signed(a) < __signed(op_b);
+      uint1  ltu    = a < op_b;
+      uint64 aa     = {a, a};  // Rotates select 32 bits of it.
+      // Zbb's bit counts: priority chains (the last assignment wins) and a sum, over a's bits.
+      uint6  clz    = 32;  uint6 ctz = 32;
+$$bits = {}
+$$for i = 0, 31 do
+      if (a[$i$,1]) { clz = $31 - i$; }
+      if (a[$31 - i$,1]) { ctz = $31 - i$; }
+$$  bits[i + 1] = 'a[' .. i .. ',1]'
+$$end
+      uint6  cpop   = $table.concat(bits, ' + ')$;  // (Not accumulated: a local can't be reassigned from itself.)
+      uint32 alu    = uninitialized;
+    uint32 result = uninitialized;  uint1 jump = uninitialized;  // (Declared before the switches: declarations after
+                                                                 // one don't trickle down.)
+      switch (funct7) {
+        case 7b0010000: { alu = (a << funct3[1,2]) + op_b; }  // SH1ADD, SH2ADD, SH3ADD
+        case 7b0000101: { alu = (funct3[0,1] ? ltu : lt) ^ funct3[1,1] ? a : op_b; }  // MIN, MINU, MAX, MAXU
+        case 7b0000100: { alu = a[0,16]; }  // ZEXT.H
+        case 7b0010100: { alu = {{8{a[24,8] != 0}}, {8{a[16,8] != 0}}, {8{a[8,8] != 0}}, {8{a[0,8] != 0}}}; }  // ORC.B
+        case 7b0110100: { alu = {a[0,8], a[8,8], a[16,8], a[24,8]}; }  // REV8
+        case 7b0110000: {
+          if (op_imm & ~funct3[2,1]) {  // The unary ones, selected by the rs2 field.
+            switch (op_b[0,3]) {
+              case 3b000: { alu = clz; }
+              case 3b001: { alu = ctz; }
+              case 3b010: { alu = cpop; }
+              case 3b100: { alu = {{24{a[7,1]}}, a[0,8]}; }  // SEXT.B
+              default:    { alu = {{16{a[15,1]}}, a[0,16]}; }  // SEXT.H
+            }
+          } else {  // ROL, ROR, RORI
+            alu = funct3[2,1] ? aa[op_b[0,5], 32] : aa[6d32 - op_b[0,5], 32];
+          }
+        }
+        default: {
+          switch (funct3) {
+            case 3b000: { alu = alt ? a - op_b : a + op_b; }
+            case 3b001: { alu = a << op_b[0,5]; }
+            case 3b010: { alu = lt; }
+            case 3b011: { alu = ltu; }
+            case 3b100: { alu = a ^ logic_b; }
+            case 3b101: { // (Not a ?: with a >> b: the unsigned operand would make >>> logical.)
+              if (alt) { alu = __signed(a) >>> op_b[0,5]; } else { alu = a >> op_b[0,5]; }
+            }
+            case 3b110: { alu = a | logic_b; }
+            case 3b111: { alu = a & logic_b; }
+          }
+        }
+      }
+      uint1 taken   = uninitialized;
+      switch (funct3) {
+        case 3b000: { taken = a == b; }
+        case 3b001: { taken = a != b; }
+        case 3b100: { taken = __signed(a) <  __signed(b); }
+        case 3b101: { taken = __signed(a) >= __signed(b); }
+        case 3b110: { taken = a <  b; }
+        default:    { taken = a >= b; }
+      }
+      valid         = valid & ~redirect;  // (Squashed by a redirect from MEM.)
+      jump          = jal | jalr | branch & taken;
+      if (valid & jump) { jump_target vv= jalr ? (a + imm) & 32hfffffffe : pc + imm; }
+      result        = load | store ? a + imm : jal | jalr ? pc + 4 : lui ? imm : auipc ? pc + imm : alu;
+      rd            = valid ? rd : 0;
+      if (hold) {
+$$for _, v in ipairs(to_mem) do
+        $v[1]$ = mem_$v[1]$;
+$$end
+      }
+    -> // ==== MEM
+$$for _, v in ipairs(to_mem) do
+      mem_$v[1]$ ^= $v[1]$;
+$$end
+      // A load or store waiting for the data memory holds the pipeline.
+      hold         ^= valid & (load | store) & ~dmem_ready;
+      // A jump or taken branch redirects fetch, squashing the three younger instructions.
+      redirect     ^= valid & jump;
+      target       ^= jump_target;
+      dmem_addr     = result;
+      uint2 lane    = result[0,2];
+      switch (funct3[0,2]) {
+        case 2b00: { dmem_wdata = {4{b[0,8]}};  dmem_wstrb = 4b0001 << lane; }
+        case 2b01: { dmem_wdata = {2{b[0,16]}}; dmem_wstrb = 4b0011 << lane; }
+        default:   { dmem_wdata = b;            dmem_wstrb = 4b1111; }
+      }
+      if (~(valid & store)) { dmem_wstrb = 0; }
+      uint32 word   = dmem_rdata >> {lane, 3b000};
+      if (load) {
+        switch (funct3) {
+          case 3b000: { result = {{24{word[7,1]}}, word[0,8]}; }
+          case 3b001: { result = {{16{word[15,1]}}, word[0,16]}; }
+          case 3b100: { result = word[0,8]; }
+          case 3b101: { result = word[0,16]; }
+          default:    { result = word; }
+        }
+      }
+      if (hold) { rd = wb_rd;  result = wb_result; }
+    -> // ==== WB
+      wb_rd        ^= rd;
+      wb_result    ^= result;
+      if (rd != 0) { xregs[rd] = result; }
+  }
+  // END-CORE
+}
+// END-COMPONENT
+
+// The testbench's module: the host framework (riscv_dut.framework.v) makes main's ports matching these pins its own.
+$$pin.imem_addr = 32 pin.imem_data = 32 pin.dmem_addr = 32 pin.dmem_wstrb = 4 pin.dmem_wdata = 32 pin.dmem_rdata = 32
+$$pin.dmem_ready = 1
+unit main(
+  output! uint32 imem_addr, input uint32 imem_data,
+  output! uint32 dmem_addr, output! uint4 dmem_wstrb, output! uint32 dmem_wdata, input uint32 dmem_rdata,
+  input uint1 dmem_ready
+) {
+  rv32i cpu<NREGS=16>(<:auto:>);
+}

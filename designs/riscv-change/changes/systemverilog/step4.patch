@@ -1,0 +1,56 @@
+diff -ruN 3/riscv.sv 4/riscv.sv
+--- 3/riscv.sv	2026-12-09 23:38:22.116120536 -0500
++++ 4/riscv.sv	2026-12-09 23:39:25.021995688 -0500
+@@ -38,6 +38,8 @@
+       logic [RW-1:0] rd;
+       logic [2:0] funct3;
+       logic [31:0] result, store_data;  // result: the ALU result, link address or load/store address.
++      logic redirect;  // A taken branch or jump, to target, redirecting fetch from MEM.
++      logic [31:0] target;
+    } mem_t;
+    typedef struct packed {
+       logic valid, reg_write;
+@@ -125,7 +127,7 @@
+ 
+    // EX
+    logic [31:0] a, b, op_b, alu, target;
+-   logic taken, redirect;
++   logic taken, jump;
+    function automatic logic [31:0] forward(logic [RW-1:0] r, logic [31:0] val);
+       if (r != 0 && wb.valid && wb.reg_write && wb.rd == r) return wb.result;
+       return val;
+@@ -180,12 +182,14 @@
+          3'b110: taken = a < b;
+          default: taken = a >= b;
+       endcase
+-      redirect = ex.valid && (ex.jal || ex.jalr || ex.branch && taken);
++      jump = ex.jal || ex.jalr || ex.branch && taken;
+       target = ex.jalr ? (a + ex.imm) & ~32'b1 : ex.pc + ex.imm;
+    end
+ 
+    // MEM
+    logic [31:0] load_data;
++   logic redirect;
++   assign redirect = mem.valid && mem.redirect;
+    always_comb begin
+       logic [31:0] word;
+       word = dmem_rdata >> (8 * mem.result[1:0]);
+@@ -206,15 +210,15 @@
+ 
+    always_ff @(posedge clk) begin
+       // IF -> ID
+-      pc <= redirect ? target : stall ? pc : pc + 4;
++      pc <= redirect ? mem.target : stall ? pc : pc + 4;
+       if (redirect) id.valid <= 0;
+       else if (!stall) id <= '{valid: 1, pc: pc, instr: imem_data};
+       // ID -> EX
+       ex <= dec;
+       if (redirect || stall) ex.valid <= 0;
+       // EX -> MEM
+-      mem <= '{valid: ex.valid, reg_write: ex.reg_write, load: ex.load, store: ex.store, rd: ex.rd,
+-               funct3: ex.funct3, store_data: b,
++      mem <= '{valid: ex.valid && !redirect, reg_write: ex.reg_write, load: ex.load, store: ex.store, rd: ex.rd,
++               funct3: ex.funct3, store_data: b, redirect: jump, target: target,
+                result: ex.load || ex.store ? a + ex.imm : ex.jal || ex.jalr ? ex.pc + 4 : ex.lui ? ex.imm :
+                        ex.auipc ? ex.pc + ex.imm : alu};
+       // MEM -> WB

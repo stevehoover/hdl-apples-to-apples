@@ -1,0 +1,35 @@
+diff -ruN 2/Riscv.scala 3/Riscv.scala
+--- 2/Riscv.scala	2026-12-09 23:45:49.296143051 -0500
++++ 3/Riscv.scala	2026-12-09 23:47:14.396939407 -0500
+@@ -1,4 +1,5 @@
+-// The five-stage RV32I pipeline (../../riscv/SPEC.md) with Zba and Zbb, as changed by ../SPEC.md (RV32E at nregs = 16)
++// The five-stage RV32I pipeline (../../riscv/SPEC.md) with Zba and Zbb and no forwarding from MEM, as changed by
++// ../SPEC.md (RV32E at nregs = 16), in SpinalHDL, with its Pipeline API (spinal.lib.misc.pipeline): a
+ // CtrlLink per stage, StageLinks (the pipeline registers) between them, and Payloads that the builder carries
+ // (registered) from the stage that sets them to every later stage that reads them.
+ //> using scala 2.13.16
+@@ -108,18 +109,18 @@
+     def read(r: UInt) = (r === 0) ? U(0, 32 bits) | (writes(writeback, r) ? writeback(RESULT) | regs.readAsync(r))
+     SRC1 := read(rs1)
+     SRC2 := read(rs2)
+-    val load = execute(OPCODE) === LOAD
+-    val loadUse = execute.isValid && load && execute(RD) =/= 0 &&
+-      (oneOf(OP, OP_IMM, LOAD, STORE, BRANCH, JALR) && rs1 === execute(RD) || oneOf(OP, STORE, BRANCH) && rs2 === execute(RD))
+-    haltWhen(isValid && loadUse)
++    // Stall on a dependency on the instruction in EX (there is no forwarding from MEM).
++    val dependent = oneOf(OP, OP_IMM, LOAD, STORE, BRANCH, JALR) && writes(execute, rs1) ||
++      oneOf(OP, STORE, BRANCH) && writes(execute, rs2)
++    haltWhen(isValid && dependent)
+     throwWhen(redirect)
+   }
+ 
+   val executer = new execute.Area {
+     val (rs1, rs2, funct3) = fields(execute(INSTR))
+-    // Forwarding: from MEM (its ALU result, before the load data), else WB, else the register file's value.
++    // Forwarding from WB, else the register file's value.
+     for ((src, r) <- Seq(SRC1 -> rs1, SRC2 -> rs2))
+-      bypass(src) := writes(memory, r) ? memory.up(RESULT) | (writes(writeback, r) ? writeback(RESULT) | up(src))
++      bypass(src) := writes(writeback, r) ? writeback(RESULT) | up(src)
+     val (a, b, op, pc) = (execute(SRC1), execute(SRC2), execute(OPCODE), execute(PC))
+     val opB = (op === OP) ? b | IMM
+     val shamt = opB(4 downto 0)

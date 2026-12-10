@@ -1,0 +1,45 @@
+diff -ruN 3/riscv.k 4/riscv.k
+--- 3/riscv.k	2026-12-10 00:36:12.374554347 -0500
++++ 4/riscv.k	2026-12-10 00:37:09.434553683 -0500
+@@ -74,6 +74,7 @@
+     index_t<NREGS> rd;
+     uint32 result;  // The ALU result, link address or load/store address.
+     uint32 store_data;
++    optional<uint32> target;  // Where a taken branch or jump redirects fetch (from MEM).
+ }
+ 
+ template <auto NREGS>
+@@ -335,18 +336,18 @@
+         const bool stall = id.is_valid && ex.is_valid && ex.value.rd != 0 &&
+                            (decoded.rs1 == ex.value.rd || decoded.rs2 == ex.value.rd);
+ 
+-        // EX, squashing the two younger instructions on a redirect.
++        // EX
+         const auto a = forward(ex.value.rs1, ex.value.rs1_val, wb);
+         const auto b = forward(ex.value.rs2, ex.value.rs2_val, wb);
+-        const auto target = redirect(ex.value, a, b);
+-        const bool squash = ex.is_valid && target.is_valid;
+-        const Executed<NREGS> executed = {ex.value.op, ex.value.funct3, ex.value.rd, result(ex.value, a, b), b};
++        const Executed<NREGS> executed = {ex.value.op, ex.value.funct3, ex.value.rd, result(ex.value, a, b), b,
++                                          redirect(ex.value, a, b)};
+ 
+-        // MEM
++        // MEM, squashing the three younger instructions on a redirect.
+         const auto m = mem.value;
++        const bool squash = mem.is_valid && m.target.is_valid;
+         const auto rdata = dmem(m.result, mem.is_valid && m.op == Opcode::STORE ? wstrb(m) : 0, wdata(m));
+ 
+-        _pc = squash ? target.value : stall ? pc : pc + 4;
++        _pc = squash ? m.target.value : stall ? pc : pc + 4;
+         if (squash)
+         {
+             _id.is_valid = false;
+@@ -356,7 +357,7 @@
+             _id = make_optional(true, fetched);
+         }
+         _ex = make_optional(id.is_valid && !stall && !squash, decoded);
+-        _mem = make_optional(ex.is_valid, executed);
++        _mem = make_optional(ex.is_valid && !squash, executed);
+         _wb = make_optional(mem.is_valid, {m.rd, m.op == Opcode::LOAD ? load(m, rdata) : m.result});
+ 
+         if (reset)

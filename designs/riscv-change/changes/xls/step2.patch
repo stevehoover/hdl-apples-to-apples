@@ -1,0 +1,154 @@
+diff -ruN 1/riscv.x 2/riscv.x
+--- 1/riscv.x	2026-12-10 00:31:58.090714924 -0500
++++ 2/riscv.x	2026-12-10 00:34:11.873474040 -0500
+@@ -1,7 +1,9 @@
+-// The five-stage RV32I pipeline (../SPEC.md) in DSLX (XLS): one proc whose state is the PC, the pipeline registers
+-// and the register file of NREGS registers (a parametric: 32 for RV32I, 16 for RV32E, as the top `riscv` delivers), with request/response channels to the instruction and data memories. Each stage is a pure
+-// function from its pipeline register (and the forwarding sources) to the next one. codegen.flags schedules the proc
+-// as one stage without I/O flops: each activation is one cycle and the memories are read combinationally.
++// The five-stage RISC-V pipeline (../SPEC.md: RV32I or RV32E, with Zba and Zbb) in DSLX (XLS): one proc whose state
++// is the PC, the pipeline registers and the register file of NREGS registers (a parametric: 32 for RV32I, the
++// default; the top `riscv` delivers RV32E's 16), with request/response channels to the instruction and data
++// memories. Each stage is a pure function from its pipeline register (and the forwarding sources) to the next one.
++// codegen.flags schedules the proc as one stage without I/O flops: each activation is one cycle and the memories are
++// read combinationally.
+ //
+ // That's not XLS's own pipelining: the pinned microarchitecture's feedback (PC redirect from EX, forwarding from MEM
+ // and WB, the load-use stall) is cycle-level control that XLS's scheduler doesn't synthesize. Scheduled into
+@@ -27,7 +29,13 @@
+     JAL = 0b1101111,
+ }
+ 
+-enum AluOp : u3 { ADD = 0, SLL = 1, SLT = 2, SLTU = 3, XOR = 4, SR = 5, OR = 6, AND = 7 }
++// RV32I's register-register and immediate operations (numbered by their funct3), then SUB, SRA and Zba/Zbb's.
++enum AluOp : u5 {
++    ADD = 0, SLL = 1, SLT = 2, SLTU = 3, XOR = 4, SRL = 5, OR = 6, AND = 7,
++    SUB = 8, SRA = 9, SH1ADD = 10, SH2ADD = 11, SH3ADD = 12, ANDN = 13, ORN = 14, XNOR = 15,
++    CLZ = 16, CTZ = 17, CPOP = 18, MAX = 19, MAXU = 20, MIN = 21, MINU = 22, SEXT_B = 23,
++    SEXT_H = 24, ZEXT_H = 25, ROL = 26, ROR = 27, ORC_B = 28, REV8 = 29,
++}
+ 
+ enum BranchOp : u3 { BEQ = 0, BNE = 1, BLT = 4, BGE = 5, BLTU = 6, BGEU = 7 }
+ 
+@@ -40,7 +48,7 @@
+     pc: u32,
+     op: Opcode,
+     funct3: u3,
+-    alt: bool,  // SUB/SRA (instr[30])
++    alu: AluOp,  // For OP and OP_IMM.
+     rd: uN[RW],
+     rs1: uN[RW],
+     rs2: uN[RW],
+@@ -71,6 +79,38 @@
+     if r == uN[RW]:0 { u32:0 } else if wb.valid && wb.rd == r { wb.result } else { regs[r] }
+ }
+ 
++// The ALU operation of an OP (`reg`) or OP_IMM instruction, from its funct7 (an immediate's high bits), funct3 and
++// rs2 field (the unary operations').
++fn alu_op(reg: bool, funct7: u7, funct3: u3, rs2: u5) -> AluOp {
++    match (reg, funct7, funct3) {
++        (true, u7:0b0100000, u3:0b000) => AluOp::SUB,
++        (true, u7:0b0100000, u3:0b100) => AluOp::XNOR,
++        (true, u7:0b0100000, u3:0b110) => AluOp::ORN,
++        (true, u7:0b0100000, u3:0b111) => AluOp::ANDN,
++        (true, u7:0b0010000, u3:0b010) => AluOp::SH1ADD,
++        (true, u7:0b0010000, u3:0b100) => AluOp::SH2ADD,
++        (true, u7:0b0010000, u3:0b110) => AluOp::SH3ADD,
++        (true, u7:0b0000101, u3:0b100) => AluOp::MIN,
++        (true, u7:0b0000101, u3:0b101) => AluOp::MINU,
++        (true, u7:0b0000101, u3:0b110) => AluOp::MAX,
++        (true, u7:0b0000101, u3:0b111) => AluOp::MAXU,
++        (true, u7:0b0000100, u3:0b100) => AluOp::ZEXT_H,
++        (true, u7:0b0110000, u3:0b001) => AluOp::ROL,
++        (false, u7:0b0110000, u3:0b001) => match rs2 {
++            u5:0 => AluOp::CLZ,
++            u5:1 => AluOp::CTZ,
++            u5:2 => AluOp::CPOP,
++            u5:4 => AluOp::SEXT_B,
++            _ => AluOp::SEXT_H,
++        },
++        (_, u7:0b0100000, u3:0b101) => AluOp::SRA,
++        (_, u7:0b0110000, u3:0b101) => AluOp::ROR,
++        (false, u7:0b0010100, u3:0b101) => AluOp::ORC_B,
++        (false, u7:0b0110100, u3:0b101) => AluOp::REV8,
++        _ => funct3 as u5 as AluOp,
++    }
++}
++
+ fn decode<NREGS: u32, RW: u32>(f: Fetched, regs: u32[NREGS], wb: Retired<RW>) -> Decoded<RW> {
+     let i = f.instr;
+     let op = i[0:7] as Opcode;
+@@ -95,7 +135,7 @@
+         pc: f.pc,
+         op,
+         funct3,
+-        alt: i[30:31] && (op == Opcode::OP || funct3 == AluOp::SR as u3),
++        alu: alu_op(op == Opcode::OP, i[25:32], funct3, i[20:25]),
+         rd: if writes_rd { rd } else { uN[RW]:0 },
+         rs1: if reads_rs1 { rs1 } else { uN[RW]:0 },
+         rs2: if reads_rs2 { rs2 } else { uN[RW]:0 },
+@@ -118,17 +158,41 @@
+     }
+ }
+ 
+-fn alu(op: AluOp, alt: bool, a: u32, b: u32) -> u32 {
++fn orc_byte(b: u8) -> u8 { if b == u8:0 { u8:0 } else { u8:0xff } }
++
++fn alu(op: AluOp, a: u32, b: u32) -> u32 {
+     let shamt = b[0:5];
+     match op {
+-        AluOp::ADD => if alt { a - b } else { a + b },
++        AluOp::ADD => a + b,
++        AluOp::SUB => a - b,
+         AluOp::SLL => a << shamt,
+         AluOp::SLT => ((a as s32) < (b as s32)) as u32,
+         AluOp::SLTU => (a < b) as u32,
+         AluOp::XOR => a ^ b,
+-        AluOp::SR => if alt { ((a as s32) >> shamt) as u32 } else { a >> shamt },
++        AluOp::SRL => a >> shamt,
++        AluOp::SRA => ((a as s32) >> shamt) as u32,
+         AluOp::OR => a | b,
+         AluOp::AND => a & b,
++        AluOp::SH1ADD => (a << 1) + b,
++        AluOp::SH2ADD => (a << 2) + b,
++        AluOp::SH3ADD => (a << 3) + b,
++        AluOp::ANDN => a & !b,
++        AluOp::ORN => a | !b,
++        AluOp::XNOR => !(a ^ b),
++        AluOp::CLZ => clz(a),
++        AluOp::CTZ => ctz(a),
++        AluOp::CPOP => std::popcount(a),
++        AluOp::MAX => std::max(a as s32, b as s32) as u32,
++        AluOp::MAXU => std::max(a, b),
++        AluOp::MIN => std::min(a as s32, b as s32) as u32,
++        AluOp::MINU => std::min(a, b),
++        AluOp::SEXT_B => signex(a[0:8], u32:0),
++        AluOp::SEXT_H => signex(a[0:16], u32:0),
++        AluOp::ZEXT_H => a[0:16] as u32,
++        AluOp::ROL => std::rotl(a, shamt as u32),
++        AluOp::ROR => std::rotr(a, shamt as u32),
++        AluOp::ORC_B => map(a as u8[4], orc_byte) as u32,
++        AluOp::REV8 => a[0:8] ++ a[8:16] ++ a[16:24] ++ a[24:32],
+     }
+ }
+ 
+@@ -152,8 +216,8 @@
+         Opcode::AUIPC => ex.pc + ex.imm,
+         Opcode::JAL | Opcode::JALR => ex.pc + u32:4,
+         Opcode::LOAD | Opcode::STORE => a + ex.imm,
+-        Opcode::OP => alu(ex.funct3 as AluOp, ex.alt, a, b),
+-        _ => alu(ex.funct3 as AluOp, ex.alt, a, ex.imm),
++        Opcode::OP => alu(ex.alu, a, b),
++        _ => alu(ex.alu, a, ex.imm),
+     };
+     let (redirect, target) = match ex.op {
+         Opcode::JAL => (true, ex.pc + ex.imm),
+@@ -216,7 +280,7 @@
+             pc: u32:0,
+             id: zero!<Fetched>(),
+             ex: Decoded<RW> {
+-                valid: false, pc: u32:0, op: Opcode::OP_IMM, funct3: u3:0, alt: false, rd: uN[RW]:0, rs1: uN[RW]:0,
++                valid: false, pc: u32:0, op: Opcode::OP_IMM, funct3: u3:0, alu: AluOp::ADD, rd: uN[RW]:0, rs1: uN[RW]:0,
+                 rs2: uN[RW]:0, imm: u32:0, rs1_val: u32:0, rs2_val: u32:0 },
+             mem: Executed<RW> { valid: false, op: Opcode::OP_IMM, funct3: u3:0, rd: uN[RW]:0, result: u32:0,
+                                 store_data: u32:0 },

@@ -127,6 +127,24 @@ style of Spade's author's [spade-v](https://gitlab.com/TheZoq2/spade-v) core):
   the mask (`0xffff_ffe0`). `concat` chains need a type annotation before methods (`let b: uint<13> = ... ;
   b.as_int()`).
 
+Changing the riscv core (`designs/riscv-change/spade/src/main.spade`):
+
+- **Size parameters**: unit generics take defaults (`pipeline(4) riscv<#uint NREGS = 32>`), set with a named
+  turbofish (`inst(4) riscv::$<NREGS: 16>(...)`). A width derived from one is a type expression,
+  `uint<{uint::bits_for(NREGS - 1)}>` (`uint_bits_to_fit` is deprecated). `clocked_memory`'s `AddrWidth` isn't tied
+  to its `NumElements`, so pin the index width once (here an annotation on decode's result, `Insn<{...}>`); generic
+  helpers and type aliases (`type Write<#uint R> = Option<(uint<R>, uint<32>)>`) then infer it.
+- **Dynamic pipeline semantics** (`spade-hir-lowering/src/pipelines.rs`): a stage's valid is
+  `!(downstream_enable && !cond) && (enable ? prev_valid : valid)`, so a stall's bubble is suppressed while a later
+  `reg[cond]` holds: a whole-pipeline hold (data-memory wait states) is one `reg[!wait];` at the last boundary,
+  and takes precedence over the stall for free. But a stall holds the IF/ID register, so a stall from an
+  instruction being squashed would resurrect it the next cycle: gate the stall with the stage's own valid.
+- `stage(mem).x` for an `x` computed in EX is its pipeline-register copy (a flip-flop), so moving a decision a
+  stage later is a change of stage reference.
+- Stdlib array methods without `pub` (`chunks`, `reversed`, `flatten`, `map`, `fold`) are callable; with
+  `uint::as_bits` and `[bool; N]::as_uint` they give byte-wise ops (`bytes.reversed().flatten().as_uint()`), and
+  `[x; 8]` repeats a runtime value. Folds over 32 bits (`clz`/`ctz`/`cpop`) doubled the generated Verilog's size.
+
 Writing the uart (`designs/uart/spade/src/main.spade`):
 
 - `std::mem::fifo` is a dual-clock FIFO: its pointers cross through Gray-code two-flop synchronizers (a write

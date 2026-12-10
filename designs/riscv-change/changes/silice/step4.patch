@@ -1,0 +1,42 @@
+diff -ruN 3/rv32i.si 4/rv32i.si
+--- 3/rv32i.si	2026-12-10 00:12:57.365256316 -0500
++++ 4/rv32i.si	2026-12-10 00:15:23.815434024 -0500
+@@ -23,6 +23,9 @@
+   // Assigned with ^= by later stages for earlier ones. Destination register numbers are 0 for none.
+   uint1  hazard(0);   uint1  redirect(0);  uint32 target(0);  uint$RW$ ex_rd(0);
+   uint$RW$ wb_rd(0);   uint32 wb_result(0);
++  // A jump's target, from EX to MEM. EX assigns it with vv= (a register that later stages read the next cycle) only
++  // for a jump that will redirect, so that it holds otherwise. (A trickling variable's register loads every cycle.)
++  uint32 jump_target = uninitialized;
+ 
+   always {
+       // ==== IF
+@@ -76,7 +79,8 @@
+ $$end
+       uint6  cpop   = $table.concat(bits, ' + ')$;  // (Not accumulated: a local can't be reassigned from itself.)
+       uint32 alu    = uninitialized;
+-    uint32 result = uninitialized;  // (Declared before the switches: declarations after one don't trickle down.)
++    uint32 result = uninitialized;  uint1 jump = uninitialized;  // (Declared before the switches: declarations after
++                                                                 // one don't trickle down.)
+       switch (funct7) {
+         case 7b0010000: { alu = (a << funct3[1,2]) + op_b; }  // SH1ADD, SH2ADD, SH3ADD
+         case 7b0000101: { alu = (funct3[0,1] ? ltu : lt) ^ funct3[1,1] ? a : op_b; }  // MIN, MINU, MAX, MAXU
+@@ -120,12 +124,16 @@
+         case 3b110: { taken = a <  b; }
+         default:    { taken = a >= b; }
+       }
+-      redirect     ^= valid & (jal | jalr | branch & taken);
+-      target       ^= jalr ? (a + imm) & 32hfffffffe : pc + imm;
++      valid         = valid & ~redirect;  // (Squashed by a redirect from MEM.)
++      jump          = jal | jalr | branch & taken;
++      if (valid & jump) { jump_target vv= jalr ? (a + imm) & 32hfffffffe : pc + imm; }
+       ex_rd        ^= valid ? rd : 0;
+       result        = load | store ? a + imm : jal | jalr ? pc + 4 : lui ? imm : auipc ? pc + imm : alu;
+       rd            = valid ? rd : 0;
+     -> // ==== MEM
++      // A jump or taken branch redirects fetch, squashing the three younger instructions.
++      redirect     ^= valid & jump;
++      target       ^= jump_target;
+       dmem_addr     = result;
+       uint2 lane    = result[0,2];
+       switch (funct3[0,2]) {

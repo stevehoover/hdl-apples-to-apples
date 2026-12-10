@@ -1,0 +1,91 @@
+diff -ruN 0/riscv.prp 1/riscv.prp
+--- 0/riscv.prp	2026-12-03 17:10:35.648242139 -0500
++++ 1/riscv.prp	2026-12-10 00:10:03.053325548 -0500
+@@ -6,17 +6,17 @@
+ // BEGIN-CORE
+ enum Kind = (Op, Op_imm, Load, Store, Branch, Jal, Jalr, Lui, Auipc, Other)
+ 
+-// Pipeline registers, named for the stage they feed. Register numbers are 0 for none (x0 reads 0, writes vanish);
+-// the register file is read with the raw fields.
++// Pipeline registers, named for the stage they feed, with register numbers of type R. Register numbers are 0 for
++// none (x0 reads 0, writes vanish); the register file is read with the raw fields.
+ type Id = (valid:Bool, pc:U32, instr:U32)
+-type Ex = (valid:Bool, kind:Kind, pc:U32, imm:U32, rs1:U5, rs2:U5, rd:U5, a:U32, b:U32, funct3:U3, alt:Bool)
+-type Mem = (valid:Bool, kind:Kind, rd:U5, funct3:U3, result:U32, data:U32)
+-type Wb = (valid:Bool, rd:U5, result:U32)
++type Ex<R> = (valid:Bool, kind:Kind, pc:U32, imm:U32, rs1:R, rs2:R, rd:R, a:U32, b:U32, funct3:U3, alt:Bool)
++type Mem<R> = (valid:Bool, kind:Kind, rd:R, funct3:U3, result:U32, data:U32)
++type Wb<R> = (valid:Bool, rd:R, result:U32)
+ // A register write in flight, for forwarding.
+-type Write = (rd:U5, value:U32)
++type Write<R> = (rd:R, value:U32)
+ 
+ // Register r's value in EX: v, the value read in ID, unless MEM's or WB's instruction writes r.
+-comb forward(r:U5, v:U32, mem_w:Write, wb_w:Write) -> (o:U32) {
++comb forward<R>(r:R, v:U32, mem_w:Write<R>, wb_w:Write<R>) -> (o:U32) {
+   o = if r != 0 and r == mem_w.rd { mem_w.value } elif r != 0 and r == wb_w.rd { wb_w.value } else { v }
+ }
+ 
+@@ -46,15 +46,17 @@
+ }
+ // END-CORE
+ 
+-pub mod riscv(imem_data:U32, dmem_rdata:U32)
++// NREGS registers: 32 for RV32I, 16 for RV32E (instructions naming the others have unspecified behavior).
++pub mod riscv<NREGS=32>(imem_data:U32, dmem_rdata:U32)
+     -> (imem_addr:U32@[0], dmem_addr:U32@[0], dmem_wstrb:U4@[0], dmem_wdata:U32@[0]) {
+   // BEGIN-CORE
++  type Reg = Unsigned(bits=std.clog2(NREGS))
+   reg pc:U32 = 0
+   reg id:Id = (valid=false, pc=nil, instr=nil)
+-  reg ex:Ex = (valid=false, kind=nil, pc=nil, imm=nil, rs1=nil, rs2=nil, rd=nil, a=nil, b=nil, funct3=nil, alt=nil)
+-  reg mem:Mem = (valid=false, kind=nil, rd=nil, funct3=nil, result=nil, data=nil)
+-  reg wb:Wb = (valid=false, rd=nil, result=nil)
+-  reg regs:[32]U32:[ordering="fwd"] = nil  // Write-through: ID's reads see WB's write.
++  reg ex:Ex<Reg> = (valid=false, kind=nil, pc=nil, imm=nil, rs1=nil, rs2=nil, rd=nil, a=nil, b=nil, funct3=nil, alt=nil)
++  reg mem:Mem<Reg> = (valid=false, kind=nil, rd=nil, funct3=nil, result=nil, data=nil)
++  reg wb:Wb<Reg> = (valid=false, rd=nil, result=nil)
++  reg regs:[NREGS]U32:[ordering="fwd"] = nil  // Write-through: ID's reads see WB's write.
+   wire stall:Bool = nil
+   wire redirect:Bool = nil
+   wire target:U32 = nil
+@@ -87,11 +89,12 @@
+   const reads_rs1 = not (kind in (Kind.Lui, Kind.Auipc, Kind.Jal, Kind.Other))
+   const reads_rs2 = kind in (Kind.Op, Kind.Store, Kind.Branch)
+   const writes_rd = not (kind in (Kind.Store, Kind.Branch, Kind.Other))
+-  const ra:U5 = instr#[15..<20]
+-  const rb:U5 = instr#[20..<25]
+-  const rs1:U5 = if reads_rs1 { ra } else { 0 }
+-  const rs2:U5 = if reads_rs2 { rb } else { 0 }
+-  const rd:U5 = if writes_rd { instr#[7..<12] } else { 0 }
++  wrap const ra:Reg = instr#[15..<20]
++  wrap const rb:Reg = instr#[20..<25]
++  wrap const rd_field:Reg = instr#[7..<12]
++  const rs1:Reg = if reads_rs1 { ra } else { 0 }
++  const rs2:Reg = if reads_rs2 { rb } else { 0 }
++  const rd:Reg = if writes_rd { rd_field } else { 0 }
+   const zero:U1 = 0
+   wrap const imm:U32 = match kind {
+     == Kind.Store { (instr#[7..<12], instr#[25..<32])#sext[0..<12] }
+@@ -107,8 +110,8 @@
+         funct3=funct3, alt=instr#[30] == 1 and (kind == Kind.Op or funct3 == 5))
+ 
+   // ==== EX
+-  const mem_w:Write = (rd=if mem.valid { mem.rd } else { 0 }, value=mem.result)  // (A load's: see the stall.)
+-  const wb_w:Write = (rd=if wb.valid { wb.rd } else { 0 }, value=wb.result)
++  const mem_w:Write<Reg> = (rd=if mem.valid { mem.rd } else { 0 }, value=mem.result)  // (A load's: see the stall.)
++  const wb_w:Write<Reg> = (rd=if wb.valid { wb.rd } else { 0 }, value=wb.result)
+   const a = forward(r=ex.rs1, v=ex.a, mem_w, wb_w)
+   const b = forward(r=ex.rs2, v=ex.b, mem_w, wb_w)
+   wrap const link:U32 = ex.pc + 4
+@@ -153,8 +156,8 @@
+ }
+ // END-COMPONENT
+ 
+-// The testbench's module. Its Clock and Reset ports replace the minted `clock`/`reset`, so it passes them on by name.
++// The testbench's module, an RV32E core. Its Clock and Reset ports replace the minted `clock`/`reset`, so it passes them on by name.
+ pub mod riscv_dut(clk:Clock, reset:Reset, imem_data:U32, dmem_rdata:U32)
+     -> (imem_addr:U32@[0], dmem_addr:U32@[0], dmem_wstrb:U4@[0], dmem_wdata:U32@[0]) {
+-  (imem_addr, dmem_addr, dmem_wstrb, dmem_wdata) = riscv(clock=clk, reset=reset, imem_data, dmem_rdata)
++  (imem_addr, dmem_addr, dmem_wstrb, dmem_wdata) = riscv<NREGS=16>(clock=clk, reset=reset, imem_data, dmem_rdata)
+ }

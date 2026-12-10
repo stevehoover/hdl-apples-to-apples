@@ -1,0 +1,52 @@
+diff -ruN 0/rv32i.si 1/rv32i.si
+--- 0/rv32i.si	2026-12-03 17:10:45.571220329 -0500
++++ 1/rv32i.si	2026-12-10 00:09:43.377453918 -0500
+@@ -1,7 +1,8 @@
+ // The five-stage RV32I pipeline (../SPEC.md) in Silice: an always block holding a pipeline (stages separated by
+ // ->). Variables assigned in a stage trickle down to later stages; control and bypass signals that earlier stages
+ // need in the same cycle are assigned with ^= (visible to all stages at once).
+-// (`riscv` and `stall` are Silice keywords, hence the names rv32i and hazard.)
++// The register count, NREGS, is an instantiation parameter (`rv32i cpu<NREGS=16>`), 32 (RV32I) by default; register
++// numbers are clog2(NREGS) bits wide. (`riscv` and `stall` are Silice keywords, hence the names rv32i and hazard.)
+ 
+ // BEGIN-COMPONENT
+ // BEGIN-CORE
+@@ -13,14 +14,16 @@
+   output! uint32 dmem_addr, output! uint4 dmem_wstrb, output! uint32 dmem_wdata, input uint32 dmem_rdata
+ ) {
+   // BEGIN-CORE
+-  uint32 xregs[32] = uninitialized;  // (x0 is never written; reads of it don't use it.)
++$$if not NREGS then NREGS = 32 end
++$$RW = clog2(NREGS)
++  uint32 xregs[$NREGS$] = uninitialized;  // (x0 is never written; reads of it don't use it.)
+   uint32 fetch_pc  = 0;
+   // IF reads these before assigning them, which gives the values in ID.
+   uint1  valid = 0;  uint32 pc = uninitialized;  uint32 instr = uninitialized;
+   // Assigned with ^= by later stages for earlier ones. Destination register numbers are 0 for none.
+-  uint1  hazard(0);   uint1  redirect(0);  uint32 target(0);  uint5 ex_load_rd(0);
+-  uint5  mem_rd(0);  uint32 mem_result(0);
+-  uint5  wb_rd(0);   uint32 wb_result(0);
++  uint1  hazard(0);   uint1  redirect(0);  uint32 target(0);  uint$RW$ ex_load_rd(0);
++  uint$RW$ mem_rd(0);  uint32 mem_result(0);
++  uint$RW$ wb_rd(0);   uint32 wb_result(0);
+ 
+   always {
+       // ==== IF
+@@ -40,8 +43,8 @@
+       uint3 funct3 = Rtype(instr).funct3;
+       uint1 alt = Rtype(instr).alt & (op | funct3 == 3b101);  // SUB, SRA, SRAI
+       uint1 reads_rs1 = op | op_imm | load | store | branch | jalr;  uint1 reads_rs2 = op | store | branch;
+-      uint5 rs1 = Rtype(instr).rs1;  uint5 rs2 = Rtype(instr).rs2;
+-      uint5 rd = (op | op_imm | load | jal | jalr | lui | auipc) ? Rtype(instr).rd : 0;
++      uint$RW$ rs1 = Rtype(instr).rs1[0,$RW$];  uint$RW$ rs2 = Rtype(instr).rs2[0,$RW$];
++      uint$RW$ rd = (op | op_imm | load | jal | jalr | lui | auipc) ? Rtype(instr).rd[0,$RW$] : 0;
+       uint32 imm = store       ? {{20{instr[31,1]}}, instr[25,7], instr[7,5]}
+              : branch      ? {{19{instr[31,1]}}, instr[31,1], instr[7,1], instr[25,6], instr[8,4], 1b0}
+              : lui | auipc ? {instr[12,20], 12b0}
+@@ -122,5 +125,5 @@
+   output! uint32 imem_addr, input uint32 imem_data,
+   output! uint32 dmem_addr, output! uint4 dmem_wstrb, output! uint32 dmem_wdata, input uint32 dmem_rdata
+ ) {
+-  rv32i cpu(<:auto:>);
++  rv32i cpu<NREGS=16>(<:auto:>);
+ }

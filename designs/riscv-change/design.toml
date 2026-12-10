@@ -1,0 +1,2 @@
+# Flow settings (flow/compare.py config()): the implementations deliver the riscv design's module.
+top = "riscv_dut"

@@ -147,6 +147,6 @@ between a struct and an integer.
 | | kanagawa | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 10,363 / 1,776 / 378 / 10,476 / 11,079 | 11,975 / 3,873 / 398 / 12,123 / 12,123 |
-| sky130 area (µm²) / flops | 1,300,465 / 30,236 | 1,262,318 / 30,116 |
+| sky130 area (µm²) / flops | 1,359,456 / 30,236 | 1,262,318 / 30,116 |
 | Logic depth | 36 | 35 |
-| Power / tool-gated power (mW) | 172.3151 / 43.2283 | 174.978 / 47.338 |
+| Power / tool-gated power (mW) | 157.1798 / 27.5977 | 174.978 / 47.338 |

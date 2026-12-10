@@ -1,0 +1,54 @@
+diff -ruN 4/adapter.sv 5/adapter.sv
+--- 4/adapter.sv	2026-12-01 17:01:30.187174812 -0500
++++ 5/adapter.sv	2026-12-10 00:37:12.428553039 -0500
+@@ -1,6 +1,7 @@
+ // Only what XLS can't do: codegen can't name a channel's ports (always _<name>, _<name>_vld and _<name>_rdy) or
+ // omit its handshake, so this gives riscv_dut's ports to the core's channels (a struct is packed first field in the
+-// MSBs). The memories always respond and accept, so every vld and rdy input is 1.
++// MSBs). The memories always accept, and the instruction memory always responds, so those vld and rdy inputs are 1;
++// the data memory's response is valid when dmem_ready is 1.
+ module riscv_dut (
+    input  logic        clk, reset,
+    output logic [31:0] imem_addr,
+@@ -8,11 +9,12 @@
+    output logic [31:0] dmem_addr,
+    output logic [3:0]  dmem_wstrb,
+    output logic [31:0] dmem_wdata,
+-   input  logic [31:0] dmem_rdata
++   input  logic [31:0] dmem_rdata,
++   input  logic        dmem_ready
+ );
+    riscv riscv (.clk, .reset,
+       ._imem_addr(imem_addr), ._imem_addr_vld(), ._imem_addr_rdy(1'b1),
+       ._imem_data(imem_data), ._imem_data_vld(1'b1), ._imem_data_rdy(),
+       ._dmem_req({dmem_addr, dmem_wstrb, dmem_wdata}), ._dmem_req_vld(), ._dmem_req_rdy(1'b1),
+-      ._dmem_rdata(dmem_rdata), ._dmem_rdata_vld(1'b1), ._dmem_rdata_rdy());
++      ._dmem_rdata(dmem_rdata), ._dmem_rdata_vld(dmem_ready), ._dmem_rdata_rdy());
+ endmodule
+diff -ruN 4/riscv.x 5/riscv.x
+--- 4/riscv.x	2026-12-10 00:36:05.781552940 -0500
++++ 5/riscv.x	2026-12-10 00:37:12.427553039 -0500
+@@ -71,8 +71,8 @@
+ struct Retired<RW: u32> { valid: bool, rd: uN[RW], result: u32 }
+ 
+ // END-CORE
+-// A data memory access: the bytes of `wdata` selected by `wstrb` are written at the end of the cycle; the response
+-// is the aligned word containing `addr`.
++// A data memory access: the bytes of `wdata` selected by `wstrb` are written at the end of the cycle in which the
++// memory responds (`dmem_rdata` valid: dmem_ready); the response is the aligned word containing `addr`.
+ struct DmemReq { addr: u32, wstrb: u4, wdata: u32 }
+ 
+ // BEGIN-CORE
+@@ -305,8 +305,11 @@
+         let executed = execute(ex, wb);
+         // MEM, redirecting fetch and squashing the three younger instructions on a taken branch or jump.
+         let redirect = mem.valid && mem.redirect;
++        // A load or store waits for the memory's response: until it's valid, the activation (the whole pipeline)
++        // can't complete, and no state is written.
+         send(join(), self.dmem_req, store(mem));
+-        let (_, rdata) = recv(join(), self.dmem_rdata);
++        let access = mem.valid && (mem.op == Opcode::LOAD || mem.op == Opcode::STORE);
++        let (_, rdata) = recv_if(join(), self.dmem_rdata, access, u32:0);
+ 
+         write(self.pc, if redirect { mem.target } else if stall { pc } else { pc + u32:4 });
+         write(self.id, if redirect { Fetched { valid: false, ..id } } else if stall { id }

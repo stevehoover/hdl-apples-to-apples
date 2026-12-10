@@ -1,0 +1,72 @@
+diff -ruN 2/src/main.spade 3/src/main.spade
+--- 2/src/main.spade	2026-12-10 00:13:35.900034126 -0500
++++ 3/src/main.spade	2026-12-10 00:15:36.008368068 -0500
+@@ -148,17 +148,17 @@
+     Insn$(kind, rd: register(bits(i, 7), w), rs1: register(bits(i, 15), r1), rs2: register(bits(i, 20), r2), imm)
+ }
+ 
+-// Register r's value, given its value v in the register file and older instructions' writes, youngest last.
+-fn forward<#uint R, #uint N>(r: Option<uint<R>>, v: uint<32>, writes: [Write<R>; N]) -> uint<32> {
+-    writes.fold(v, fn |v, w| match w {
++// Register r's value, given its value v in the register file and an older instruction's write.
++fn forward<#uint R>(r: Option<uint<R>>, v: uint<32>, write: Write<R>) -> uint<32> {
++    match write {
+         Some((rd, x)) => if r == Some(rd) { x } else { v },
+         None => v,
+-    })
++    }
+ }
+ 
+ // A source register's value in ID, given the register file's: x0 reads as 0, and WB's write is visible.
+ fn read_reg<#uint R>(r: Option<uint<R>>, stored: uint<32>, write: Write<R>) -> uint<32> {
+-    if r.is_some() { forward(r, stored, [write]) } else { 0 }
++    if r.is_some() { forward(r, stored, write) } else { 0 }
+ }
+ 
+ fn less(a: uint<32>, b: uint<32>, signed: bool) -> bool {
+@@ -232,7 +232,7 @@
+         // IF
+         reg(clk) pc: uint<32> reset(rst: 0) = match stage(ex).redirect {
+             Some(target) => target,
+-            None => if stage.ready { pc +. 4 } else { pc },  // (Not ready: a load-use stall.)
++            None => if stage.ready { pc +. 4 } else { pc },  // (Not ready: a stall.)
+         };
+         set imem.addr = pc;
+         let instr = imem.data;
+@@ -246,17 +246,17 @@
+         }]);
+         let rs1_val = read_reg(insn.rs1, inst read_memory(regs, bits(instr, 15)), stage(wb).write);
+         let rs2_val = read_reg(insn.rs2, inst read_memory(regs, bits(instr, 20)), stage(wb).write);
+-        let stall = match stage(ex).loading {
++        let valid = valid && stage(ex).redirect.is_none();
++        // A dependency on the instruction in EX (there's no forwarding from MEM).
++        let stall = valid && match stage(ex).rd {
+             Some(rd) => insn.rs1 == Some(rd) || insn.rs2 == Some(rd),
+             None => false,
+         };
+-        let valid = valid && stage(ex).redirect.is_none();
+     reg[!stall];  // A stall holds IF and ID, and EX gets a bubble (!stage.valid).
+         'ex
+         let valid = valid && stage.valid;
+-        let writes = [stage(wb).write, stage(mem).bypass];
+-        let a = forward(insn.rs1, rs1_val, writes);
+-        let b = forward(insn.rs2, rs2_val, writes);
++        let a = forward(insn.rs1, rs1_val, stage(wb).write);
++        let b = forward(insn.rs2, rs2_val, stage(wb).write);
+         let result = match insn.kind {
+             Kind::Reg(op) => alu(op, a, b),
+             Kind::Imm(op) => alu(op, a, insn.imm),
+@@ -275,13 +275,8 @@
+             }
+         } else { None };
+         let rd = if valid { insn.rd } else { None };
+-        let loading = match insn.kind {
+-            Kind::Load(_, _) => rd,
+-            _ => None,
+-        };
+     reg;
+         'mem
+-        let bypass = rd.map(fn |r| (r, result));  // (A load's is its address, but see the stall.)
+         let offset: uint<2> = trunc(result);
+         let (wstrb, wdata) = match (valid, insn.kind) {
+             (true, Kind::Store(Width::Byte)) => {

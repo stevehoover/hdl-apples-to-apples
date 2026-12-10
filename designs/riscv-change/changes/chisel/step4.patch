@@ -1,0 +1,60 @@
+diff -ruN 3/Riscv.scala 4/Riscv.scala
+--- 3/Riscv.scala	2026-12-09 23:46:19.735070673 -0500
++++ 4/Riscv.scala	2026-12-09 23:47:43.287869405 -0500
+@@ -1,4 +1,4 @@
+-// The five-stage RV32I/RV32E pipeline, with Zba and Zbb and forwarding only from WB (../SPEC.md), in Chisel.
++// The five-stage RISC-V pipeline of ../SPEC.md (RV32I or RV32E, with Zba and Zbb) in Chisel.
+ //> using scala 2.13.18
+ //> using dep org.chipsalliance::chisel:7.17.0
+ //> using plugin org.chipsalliance:::chisel-plugin:7.17.0
+@@ -61,6 +61,8 @@
+   val load, store = Bool()
+   val funct3 = UInt(3.W)
+   val storeData = UInt(32.W)
++  val redirect = Bool()  // A taken branch or jump, to `target`.
++  val target = UInt(32.W)
+ }
+ // END-CORE
+ 
+@@ -181,12 +183,13 @@
+     6.U -> (a < b),
+     7.U -> (a >= b)))
+   val jump = e.op.isOneOf(Jal, Jalr)
+-  val redirect = ex.valid && (jump || e.op === Branch && taken)
++  val transfer = jump || e.op === Branch && taken  // Redirects fetch from MEM.
+   val addr = a + e.imm  // Load/store address and JALR target.
+   val target = Mux(e.op === Jalr, addr & ~1.U(32.W), e.pc + e.imm)
+ 
+   // MEM
+   val m = mem.bits
++  val redirect = mem.valid && m.redirect  // Squashes the instructions in IF, ID and EX.
+   val size = m.funct3(1, 0)
+   io.dmem.addr := m.result
+   io.dmem.wdata := MuxLookup(size, m.storeData)(Seq(0.U -> Fill(4, m.storeData(7, 0)), 1.U -> Fill(2, m.storeData(15, 0))))
+@@ -200,7 +203,7 @@
+   when(wb.valid && wb.bits.rd =/= 0.U) { regs(wb.bits.rd) := wb.bits.result }
+ 
+   // Advance the pipeline.
+-  pc := Mux(redirect, target, Mux(stall, pc, pc + 4.U))
++  pc := Mux(redirect, m.target, Mux(stall, pc, pc + 4.U))
+   when(redirect) { id.valid := false.B }
+     .elsewhen(!stall) {
+       id.valid := true.B
+@@ -209,7 +212,7 @@
+     }
+   ex.valid := id.valid && !stall && !redirect
+   ex.bits := dec
+-  mem.valid := ex.valid
++  mem.valid := ex.valid && !redirect
+   mem.bits.rd := e.rd
+   mem.bits.load := e.op === Load
+   mem.bits.store := e.op === Store
+@@ -220,6 +223,8 @@
+     (e.op === Lui) -> e.imm,
+     (e.op === Auipc) -> (e.pc + e.imm)))
+   mem.bits.storeData := b
++  mem.bits.redirect := transfer
++  when(transfer) { mem.bits.target := target }
+   wb.valid := mem.valid
+   wb.bits.rd := m.rd
+   wb.bits.result := Mux(m.load, loadData, m.result)

@@ -1,0 +1,94 @@
+diff -ruN 1/riscv.dart 2/riscv.dart
+--- 1/riscv.dart	2026-12-10 00:11:02.644946970 -0500
++++ 2/riscv.dart	2026-12-10 00:13:06.646202386 -0500
+@@ -1,6 +1,7 @@
+-// The five-stage RV32I pipeline (../../riscv/SPEC.md, as changed by ../SPEC.md) in ROHD, with nregs registers, built on its Pipeline abstraction: each signal flows down the
+-// stages with its instruction, and each stage's logic reads and rewrites its own copy (and peeks at later stages'
+-// for hazards). Pipeline flops have no reset: reset invalidates fetches, flushing the pipeline in 4 cycles.
++// The five-stage RV32I pipeline (../../riscv/SPEC.md, changed by ../SPEC.md: nregs registers, Zba and Zbb) in ROHD,
++// built on its Pipeline abstraction: each signal flows down the stages with its instruction, and each stage's logic
++// reads and rewrites its own copy (and peeks at later stages' for hazards). Pipeline flops have no reset: reset
++// invalidates fetches, flushing the pipeline in 4 cycles.
+ import 'dart:io';
+ 
+ // BEGIN-COMPONENT
+@@ -88,8 +89,8 @@
+     final regs = [Const(0, width: 32), for (var r = 1; r < nregs; r++) Logic(name: 'x$r', width: 32)];
+     final readsRs1 = Logic(name: 'reads_rs1'), readsRs2 = Logic(name: 'reads_rs2'), stall = Logic(name: 'stall');
+     Logic word(String name) => Logic(name: name, width: 32);
+-    final a = word('a'), b = word('b'), opB = word('op_b'), sum = word('sum'), alu = word('alu');
+-    final alt = Logic(name: 'alt'), taken = Logic(name: 'taken'), redirect = Logic(name: 'redirect');
++    final a = word('a'), b = word('b'), opB = word('op_b'), sum = word('sum'), alu = word('alu'), unary = word('unary');
++    final f7 = Logic(name: 'f7', width: 7), taken = Logic(name: 'taken'), redirect = Logic(name: 'redirect');
+     final target = word('target'), loaded = word('loaded'), strobe = Logic(name: 'strobe', width: 4);
+     const wbFromId = 3, memFromEx = 1, wbFromEx = 2; // Stage distances.
+ 
+@@ -144,22 +145,59 @@
+             mux(r.neq(0) & p.get(valid, wbFromEx) & p.get(rd, wbFromEx).eq(r), p.get(rdData, wbFromEx), val));
+         final shamt = opB.getRange(0, 5);
+         final sign = Const(0x80000000, width: 32); // (Signed comparison: flip the sign bits.)
++        final less = (a ^ sign).lt(opB ^ sign), lessU = a.lt(opB);
++        final rol = (a << shamt) | (a >>> (Const(0, width: 5) - shamt));
++        final ror = (a >>> shamt) | (a << (Const(0, width: 5) - shamt));
++        final aBytes = [for (var k = 0; k < 4; k++) a.getRange(8 * k, 8 * k + 8)];
++        Logic ctz(Logic x) =>
++            [for (var k = 31; k >= 0; k--) k].fold(Const(32, width: 6), (n, k) => mux(x[k], Const(k, width: 6), n));
++        final cpop = [for (var k = 0; k < 32; k++) a[k].zeroExtend(6)].reduce((n, bit) => n + bit);
++        // An ALU result by funct3: the base operation's, or its variant's for funct7 (decoded in f7).
++        Conditional byF7(Logic base, Map<int, Logic> variants) => Case(f7,
++            [for (final v in variants.entries) CaseItem(Const(v.key, width: 7), [alu < v.value])],
++            defaultItem: [alu < base]);
+         return [
+           a < forward(reg(i().rs1), p.get(rs1Val)),
+           b < forward(reg(i().rs2), p.get(rs2Val)),
+           p.get(rs2Val) < b, // (Store data.)
+           opB < mux(i().isA(Opcode.op), b, p.get(imm)),
+-          alt < i().funct7[5] & (i().isA(Opcode.op) | i().funct3.eq(5)),
++          // funct7 selects a variant in register-register instructions and immediate shifts (else it's immediate bits).
++          f7 < mux(i().isA(Opcode.op) | i().funct3.getRange(0, 2).eq(1), i().funct7, Const(0, width: 7)),
++          Case(i().rs2, [ // (Zbb's unary operations.)
++            CaseItem(Const(0, width: 5), [unary < ctz(a.reversed).zeroExtend(32)]),
++            CaseItem(Const(1, width: 5), [unary < ctz(a).zeroExtend(32)]),
++            CaseItem(Const(2, width: 5), [unary < cpop.zeroExtend(32)]),
++            CaseItem(Const(4, width: 5), [unary < a.getRange(0, 8).signExtend(32)]),
++          ], defaultItem: [
++            unary < a.getRange(0, 16).signExtend(32)
++          ]),
+           sum < a + p.get(imm), // Load/store address, and JALR's target.
+           Case(i().funct3, [
+-            CaseItem(Const(0, width: 3), [alu < mux(alt, a - opB, a + opB)]),
+-            CaseItem(Const(1, width: 3), [alu < a << shamt]),
+-            CaseItem(Const(2, width: 3), [alu < (a ^ sign).lt(opB ^ sign).zeroExtend(32)]),
+-            CaseItem(Const(3, width: 3), [alu < a.lt(opB).zeroExtend(32)]),
+-            CaseItem(Const(4, width: 3), [alu < (a ^ opB)]),
+-            CaseItem(Const(5, width: 3), [alu < mux(alt, a >> shamt, a >>> shamt)]),
+-            CaseItem(Const(6, width: 3), [alu < (a | opB)]),
+-            CaseItem(Const(7, width: 3), [alu < (a & opB)]),
++            CaseItem(Const(0, width: 3), [byF7(a + opB, {0x20: a - opB})]),
++            CaseItem(Const(1, width: 3), [byF7(a << shamt, {0x30: mux(i().isA(Opcode.op), rol, unary)})]),
++            CaseItem(Const(2, width: 3), [byF7(less.zeroExtend(32), {0x10: (a << 1) + opB})]),
++            CaseItem(Const(3, width: 3), [alu < lessU.zeroExtend(32)]),
++            CaseItem(Const(4, width: 3), [
++              byF7(a ^ opB, {
++                0x20: ~(a ^ opB),
++                0x10: (a << 2) + opB,
++                0x05: mux(less, a, opB),
++                0x04: a.getRange(0, 16).zeroExtend(32),
++              })
++            ]),
++            CaseItem(Const(5, width: 3), [
++              byF7(a >>> shamt, {
++                0x20: a >> shamt,
++                0x30: ror,
++                0x05: mux(lessU, a, opB),
++                0x14: [for (final x in aBytes) x.or().replicate(8)].rswizzle(), // orc.b
++                0x34: aBytes.swizzle(), // rev8
++              })
++            ]),
++            CaseItem(Const(6, width: 3), [
++              byF7(a | opB, {0x20: a | ~opB, 0x10: (a << 3) + opB, 0x05: mux(less, opB, a)})
++            ]),
++            CaseItem(Const(7, width: 3), [byF7(a & opB, {0x20: a & ~opB, 0x05: mux(lessU, opB, a)})]),
+           ]),
+           Case(i().funct3, [
+             CaseItem(Const(0, width: 3), [taken < a.eq(b)]),

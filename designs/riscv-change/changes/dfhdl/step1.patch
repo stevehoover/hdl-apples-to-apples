@@ -1,0 +1,98 @@
+diff -ruN 0/Riscv.scala 1/Riscv.scala
+--- 0/Riscv.scala	2026-12-03 14:27:50.423046178 -0500
++++ 1/Riscv.scala	2026-12-10 00:14:22.833769348 -0500
+@@ -1,4 +1,5 @@
+-// The five-stage RV32I pipeline (../SPEC.md) in DFHDL, in its register-transfer (RT) domain.
++// The five-stage RV32I pipeline (../riscv/SPEC.md, as changed by ../SPEC.md) in DFHDL, in its register-transfer (RT)
++// domain.
+ //> using scala 3.8.4
+ //> using dep io.github.dfianthdl::dfhdl::0.23.3
+ //> using plugin io.github.dfianthdl:::dfhdl-plugin:0.23.3
+@@ -21,21 +22,12 @@
+   case Jal    extends Opcode(0x6f)
+ import Opcode.*
+ 
+-// Pipeline register payloads, named for the stage they feed. `rd` is 0 for instructions that write no register.
+ case class Fetched(pc: UInt[32] <> VAL, instr: Bits[32] <> VAL) extends Struct
+-case class Decoded(
+-    op: Opcode <> VAL, pc: UInt[32] <> VAL, imm: UInt[32] <> VAL, rs1_val: UInt[32] <> VAL, rs2_val: UInt[32] <> VAL,
+-    rd: UInt[5] <> VAL, rs1: UInt[5] <> VAL, rs2: UInt[5] <> VAL, funct3: UInt[3] <> VAL,
+-    alt: Bit <> VAL // SUB/SRA.
+-) extends Struct
+-case class Executed(  // result: the ALU result, link address or load/store address.
+-    rd: UInt[5] <> VAL, load: Bit <> VAL, store: Bit <> VAL, funct3: UInt[3] <> VAL, result: UInt[32] <> VAL,
+-    store_data: UInt[32] <> VAL
+-) extends Struct
+-case class Retiring(rd: UInt[5] <> VAL, result: UInt[32] <> VAL) extends Struct
+ // END-CORE
+ 
+-class Riscv extends RTDesign:
++// `nregs`, the register file's size (32: RV32I; 16: RV32E), is a Scala (elaboration-time) parameter, as 0.23.3 can't
++// size a struct field from an `Int <> CONST` one (see the toolchain README).
++class Riscv(val nregs: Int = 32) extends RTDesign:
+   val imem_addr  = UInt(32) <> OUT
+   val imem_data  = Bits(32) <> IN
+   val dmem_addr  = UInt(32) <> OUT
+@@ -43,6 +35,19 @@
+   val dmem_wdata = Bits(32) <> OUT
+   val dmem_rdata = Bits(32) <> IN
+   // BEGIN-CORE
++  val idxW: Int = clog2(nregs) // Register indices' width.
++  // Pipeline register payloads, named for the stage they feed. `rd` is 0 for instructions that write no register.
++  case class Decoded(
++      op: Opcode <> VAL, pc: UInt[32] <> VAL, imm: UInt[32] <> VAL, rs1_val: UInt[32] <> VAL, rs2_val: UInt[32] <> VAL,
++      rd: UInt[idxW.type] <> VAL, rs1: UInt[idxW.type] <> VAL, rs2: UInt[idxW.type] <> VAL, funct3: UInt[3] <> VAL,
++      alt: Bit <> VAL // SUB/SRA.
++  ) extends Struct
++  case class Executed(  // result: the ALU result, link address or load/store address.
++      rd: UInt[idxW.type] <> VAL, load: Bit <> VAL, store: Bit <> VAL, funct3: UInt[3] <> VAL,
++      result: UInt[32] <> VAL, store_data: UInt[32] <> VAL
++  ) extends Struct
++  case class Retiring(rd: UInt[idxW.type] <> VAL, result: UInt[32] <> VAL) extends Struct
++
+   // Only the PC and the stages' valid bits are reset. (Registers without `init` would be held during reset, an
+   // enable on every flop, and a struct register's `init` can't leave fields unreset, so the payloads and the
+   // register file are in a domain outside the reset, written from a region of it.)
+@@ -54,7 +59,7 @@
+     val ex   = Decoded <> VAR.REG
+     val mem  = Executed <> VAR.REG
+     val wb   = Retiring <> VAR.REG
+-    val regs = UInt(32) X 32 <> VAR.REG
++    val regs = UInt(32) X nregs <> VAR.REG
+   import noReset.*
+ 
+   // IF
+@@ -64,8 +69,9 @@
+   val i      = id.instr
+   val op     = i(6, 0).as(Opcode)
+   val funct3 = i(14, 12).uint
+-  val rs1    = i(19, 15).uint
+-  val rs2    = i(24, 20).uint
++  val reg    = (lsb: Int) => i(lsb + idxW - 1, lsb).uint // A register index field (its low bits for RV32E).
++  val rs1    = reg(15)
++  val rs2    = reg(20)
+   val readsRs1, readsRs2, writesRd = Boolean <> VAR
+   readsRs1 := op == Op || op == OpImm || op == Load || op == Store || op == Branch || op == Jalr
+   readsRs2 := op == Op || op == Store || op == Branch
+@@ -79,10 +85,10 @@
+     case _           => (sign.repeat(20), i(31, 20)).toBits.uint
+   // The register file, with write-through of WB's write. (A Scala function, inlined at each call: a `def` over
+   // DFHDL values must be a DFHDL method, which compiles to a design instance.)
+-  val read = (r: UInt[5] <> VAL) => if (r == 0) d"32'0" else if (wb_valid && wb.rd == r) wb.result else regs(r)
++  val read = (r: UInt[idxW.type] <> VAL) => if (r == 0) d"32'0" else if (wb_valid && wb.rd == r) wb.result else regs(r)
+   val dec = Decoded(
+     op = op, pc = id.pc, imm = imm, rs1_val = read(rs1), rs2_val = read(rs2),
+-    rd = writesRd.sel(i(11, 7).uint, d"5'0"), rs1 = rs1, rs2 = rs2,
++    rd = writesRd.sel(reg(7), d"$idxW'0"), rs1 = rs1, rs2 = rs2,
+     funct3 = funct3, alt = i(30) && (op == Op || funct3 == 5)
+   )
+   val stall = id_valid && ex_valid && ex.op == Load && ex.rd != 0 &&
+@@ -161,6 +167,6 @@
+ end Riscv
+ // END-COMPONENT
+ 
+-/** riscv_dut (../SPEC.md "Interface"): the core, its reset port named `reset`. */
++/** riscv_dut (../SPEC.md "Interface"): the RV32E core, its reset port named `reset`. */
+ @hw.annotation.top @hw.annotation.setName("riscv_dut") @timing.reset(portName = "reset")
+-class RiscvDut extends Riscv
++class RiscvDut extends Riscv(nregs = 16)

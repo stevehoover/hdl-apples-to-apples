@@ -1,0 +1,42 @@
+diff -ruN 2/riscv.py 3/riscv.py
+--- 2/riscv.py	2026-12-09 23:56:52.438482942 -0500
++++ 3/riscv.py	2026-12-09 23:57:37.300366537 -0500
+@@ -1,5 +1,5 @@
+-# The five-stage RV32I pipeline (../SPEC.md) in PyMTL3, with its register count a parameter (RV32E: 16), and Zba and
+-# Zbb.
++# The five-stage RISC-V pipeline (../SPEC.md) in PyMTL3: RV32I with its register count a parameter (RV32E: 16), Zba
++# and Zbb, forwarding from WB only.
+ import os
+ import sys
+ 
+@@ -147,8 +147,8 @@
+                 s.dec.rs2_val @= s.regs.rdata[1]
+ 
+         @update
+-        def hazard():  # Load-use.
+-            s.stall @= (s.id_valid & s.ex_valid & (s.ex.opcode == LOAD) & (s.ex.rd != 0) &
++        def hazard():  # A dependency on the instruction in EX (whose result isn't forwarded from MEM).
++            s.stall @= (s.id_valid & s.ex_valid & (s.ex.rd != 0) &
+                         (s.reads_rs1 & (s.dec.rs1 == s.ex.rd) | s.reads_rs2 & (s.dec.rs2 == s.ex.rd)))
+ 
+         # EX
+@@ -156,16 +156,12 @@
+         s.clz, s.ctz, s.cpop = Wire(Bits6), Wire(Bits6), Wire(Bits6)
+ 
+         @update
+-        def forward():  # From the instruction in MEM, else WB, else the value read in ID.
+-            if (s.ex.rs1 != 0) & s.mem_valid & (s.mem.rd == s.ex.rs1):
+-                s.a @= s.mem.result
+-            elif (s.ex.rs1 != 0) & s.wb_valid & (s.wb.rd == s.ex.rs1):
++        def forward():  # From the instruction in WB, else the value read in ID.
++            if (s.ex.rs1 != 0) & s.wb_valid & (s.wb.rd == s.ex.rs1):
+                 s.a @= s.wb.result
+             else:
+                 s.a @= s.ex.rs1_val
+-            if (s.ex.rs2 != 0) & s.mem_valid & (s.mem.rd == s.ex.rs2):
+-                s.b @= s.mem.result
+-            elif (s.ex.rs2 != 0) & s.wb_valid & (s.wb.rd == s.ex.rs2):
++            if (s.ex.rs2 != 0) & s.wb_valid & (s.wb.rd == s.ex.rs2):
+                 s.b @= s.wb.result
+             else:
+                 s.b @= s.ex.rs2_val

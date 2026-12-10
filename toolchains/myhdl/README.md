@@ -69,6 +69,9 @@ python designs/ring/myhdl/ring.py out/gen   # the design's __main__ calls .conve
     (`entry[:] = T[i]`: jpeg-decoder's Huffman lookup).
   - A generator's free signals must exist when it's decorated: one assigned after the generator's definition converts
     as a garbled constant (`00000000 = ...`) with no error.
+  - Bit selects indexed by a loop variable (`v[k // 8] = 1`, `v[k] = n[k // 8]`) convert fine, unlike slices: the
+    riscv-change's `orc.b` loops over bits. Generator variables (`n = intbv(0, min=0, max=33)`) become local `reg`s,
+    so `clz`/`ctz`/`cpop` are plain `for` loops.
   - A list of signals each driven by a different sub-block, if a generator indexes it, converts to one array written
     from several `always` blocks: keep such outputs separate (or select them in the sub-blocks' own logic).
 - A drop-in module (`designs/jpeg-input*/myhdl`): the top block's name and argument names are the module's and its

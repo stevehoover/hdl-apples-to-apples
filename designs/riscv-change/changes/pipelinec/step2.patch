@@ -1,0 +1,129 @@
+diff -ruN 1/riscv.c 2/riscv.c
+--- 1/riscv.c	2026-12-10 00:34:29.777493746 -0500
++++ 2/riscv.c	2026-12-10 00:40:04.848427663 -0500
+@@ -51,7 +51,7 @@
+   uint32_t rs1_val;
+   uint32_t rs2_val;
+   uint3_t funct3;
+-  uint1_t alt;  // SUB/SRA (instr[30]).
++  uint7_t funct7;  // instr[31:25] where it selects an ALU operation (register-register and shifts), else 0.
+   uint1_t reads_rs1;
+   uint1_t reads_rs2;
+   uint1_t reg_write;
+@@ -93,7 +93,7 @@
+   d.rs1 = i(19, 15);
+   d.rs2 = i(24, 20);
+   d.funct3 = i(14, 12);
+-  d.alt = i(30) & ((opcode == OP) | (d.funct3 == 0b101));
++  d.funct7 = (opcode == OP) | (d.funct3 == 0b001) | (d.funct3 == 0b101) ? i(31, 25) : 0;
+   d.is_load = opcode == LOAD;
+   d.is_store = opcode == STORE;
+   d.is_branch = opcode == BRANCH;
+@@ -123,10 +123,79 @@
+   return d;
+ }
+ 
+-uint32_t alu(uint3_t funct3, uint1_t alt, uint32_t a, uint32_t b) {
++// Zbb's counts (loops unroll).
++uint6_t clz(uint32_t x) {
++  uint6_t n = 32;
++  for (uint32_t i = 0; i < 32; i += 1) {
++    uint1_t bit = x >> i;
++    if (bit) {
++      n = 31 - i;
++    }
++  }
++  return n;
++}
++
++uint6_t ctz(uint32_t x) {
++  uint6_t n = 32;
++  for (uint32_t i = 0; i < 32; i += 1) {
++    uint1_t bit = x >> (31 - i);
++    if (bit) {
++      n = 31 - i;
++    }
++  }
++  return n;
++}
++
++uint6_t cpop(uint32_t x) {
++  uint6_t n = 0;
++  for (uint32_t i = 0; i < 32; i += 1) {
++    uint1_t bit = x >> i;
++    n += bit;
++  }
++  return n;
++}
++
++// RV32I's, Zba's and Zbb's register-register and immediate operations (b is rs2's value or the immediate). The unary
++// ones (OP-IMM, funct3 001, funct7 0110000) are selected by the rs2 field, b's low bits.
++uint32_t alu(uint3_t funct3, uint7_t funct7, uint1_t use_imm, uint32_t a, uint32_t b) {
+   uint5_t shamt = b(4, 0);
++  uint1_t alt = funct7(5);  // SUB, SRA, ANDN, ORN, XNOR (of the funct7s left for funct3's decode).
++  uint32_t nb = alt ? ~b : b;
++  uint64_t aa = uint32_uint32(a, a);  // rol is aa << shamt's upper half, ror aa >> shamt's lower.
++  uint64_t aa_l = aa << shamt;
+   uint32_t r;
+-  if (funct3 == 0b000) {
++  if (funct7 == 0b0010000) {  // sh1add, sh2add, sh3add
++    r = (a << funct3(2, 1)) + b;
++  } else if (funct7 == 0b0000101) {  // min, minu, max, maxu
++    uint1_t lt = funct3(0) ? a < b : (int32_t)a < (int32_t)b;
++    r = lt ^ funct3(1) ? a : b;
++  } else if ((funct7 == 0b0110000) & use_imm & (funct3 == 0b001)) {  // clz, ctz, cpop, sext.b, sext.h
++    if (shamt == 0) {
++      r = clz(a);
++    } else if (shamt == 1) {
++      r = ctz(a);
++    } else if (shamt == 2) {
++      r = cpop(a);
++    } else if (shamt == 4) {
++      r = (int8_t)a(7, 0);  // sext.b
++    } else {
++      r = (int16_t)a(15, 0);  // sext.h
++    }
++  } else if (funct7 == 0b0110000) {  // rol, ror, rori
++    r = funct3(2) ? (uint32_t)(aa >> shamt) : aa_l(63, 32);
++  } else if (funct7 == 0b0000100) {  // zext.h
++    r = a(15, 0);
++  } else if (funct7 == 0b0010100) {  // orc.b
++    r = 0;
++    for (uint32_t i = 0; i < 32; i += 8) {
++      uint8_t byte = a >> i;
++      if (byte != 0) {
++        r |= 0xFF << i;
++      }
++    }
++  } else if (funct7 == 0b0110100) {  // rev8
++    r = uint16_uint16(uint8_uint8(a(7, 0), a(15, 8)), uint8_uint8(a(23, 16), a(31, 24)));
++  } else if (funct3 == 0b000) {
+     r = alt ? a - b : a + b;
+   } else if (funct3 == 0b001) {
+     r = a << shamt;
+@@ -135,13 +204,13 @@
+   } else if (funct3 == 0b011) {
+     r = a < b;
+   } else if (funct3 == 0b100) {
+-    r = a ^ b;
++    r = a ^ nb;
+   } else if (funct3 == 0b101) {
+     r = alt ? (uint32_t)((int32_t)a >> shamt) : a >> shamt;
+   } else if (funct3 == 0b110) {
+-    r = a | b;
++    r = a | nb;
+   } else {
+-    r = a & b;
++    r = a & nb;
+   }
+   return r;
+ }
+@@ -236,7 +305,7 @@
+   } else if (ex.is_auipc) {
+     to_mem.result = ex.pc + ex.imm;
+   } else {
+-    to_mem.result = alu(ex.funct3, ex.alt, a, ex.use_imm ? ex.imm : b);
++    to_mem.result = alu(ex.funct3, ex.funct7, ex.use_imm, a, ex.use_imm ? ex.imm : b);
+   }
+ 
+   // ID

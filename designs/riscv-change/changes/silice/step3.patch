@@ -1,0 +1,64 @@
+diff -ruN 2/rv32i.si 3/rv32i.si
+--- 2/rv32i.si	2026-12-10 00:11:21.862827949 -0500
++++ 3/rv32i.si	2026-12-10 00:12:57.365256316 -0500
+@@ -1,6 +1,6 @@
+ // The five-stage RV32I pipeline (../SPEC.md), with Zba's and Zbb's instructions, in Silice: an always block holding
+-// a pipeline (stages separated by ->). Variables assigned in a stage trickle down to later stages; control and bypass signals that earlier stages
+-// need in the same cycle are assigned with ^= (visible to all stages at once).
++// a pipeline (stages separated by ->). Variables assigned in a stage trickle down to later stages; control and bypass
++// signals that earlier stages need in the same cycle are assigned with ^= (visible to all stages at once).
+ // The register count, NREGS, is an instantiation parameter (`rv32i cpu<NREGS=16>`), 32 (RV32I) by default; register
+ // numbers are clog2(NREGS) bits wide. (`riscv` and `stall` are Silice keywords, hence the names rv32i and hazard.)
+ 
+@@ -21,8 +21,7 @@
+   // IF reads these before assigning them, which gives the values in ID.
+   uint1  valid = 0;  uint32 pc = uninitialized;  uint32 instr = uninitialized;
+   // Assigned with ^= by later stages for earlier ones. Destination register numbers are 0 for none.
+-  uint1  hazard(0);   uint1  redirect(0);  uint32 target(0);  uint$RW$ ex_load_rd(0);
+-  uint$RW$ mem_rd(0);  uint32 mem_result(0);
++  uint1  hazard(0);   uint1  redirect(0);  uint32 target(0);  uint$RW$ ex_rd(0);
+   uint$RW$ wb_rd(0);   uint32 wb_result(0);
+ 
+   always {
+@@ -31,7 +30,7 @@
+       // A hazard or redirect holds the instruction in ID; a redirect squashes it.
+       pc        = hazard | redirect ? pc    : fetch_pc;
+       instr     = hazard | redirect ? instr : imem_data;
+-      valid     = hazard ? valid : ~redirect;
++      valid     = ~redirect & (hazard ? valid : 1);
+       fetch_pc  = redirect ? target : hazard ? fetch_pc : fetch_pc + 4;
+     -> // ==== ID
+       uint7 opcode = Rtype(instr).opcode;
+@@ -55,13 +54,13 @@
+       // Register file read, seeing WB's write.
+       uint32 a = rs1 == 0 ? 0 : rs1 == wb_rd ? wb_result : xregs[rs1];
+       uint32 b = rs2 == 0 ? 0 : rs2 == wb_rd ? wb_result : xregs[rs2];
+-      // Load-use hazard: hold IF and ID, and send a bubble to EX.
+-      hazard ^= valid & ex_load_rd != 0 & (reads_rs1 & rs1 == ex_load_rd | reads_rs2 & rs2 == ex_load_rd);
++      // A dependency on the instruction in EX (not forwarded): hold IF and ID, and send a bubble to EX.
++      hazard ^= valid & ex_rd != 0 & (reads_rs1 & rs1 == ex_rd | reads_rs2 & rs2 == ex_rd);
+       valid   = valid & ~hazard & ~redirect;
+     -> // ==== EX
+-      // Forwarding, from MEM, then WB.
+-      if (rs1 != 0) { a = rs1 == mem_rd ? mem_result : rs1 == wb_rd ? wb_result : a; }
+-      if (rs2 != 0) { b = rs2 == mem_rd ? mem_result : rs2 == wb_rd ? wb_result : b; }
++      // Forwarding from WB.
++      if (rs1 != 0) { a = rs1 == wb_rd ? wb_result : a; }
++      if (rs2 != 0) { b = rs2 == wb_rd ? wb_result : b; }
+       uint32 op_b   = op ? b : imm;
+       uint32 logic_b = alt ? ~op_b : op_b;  // (ANDN, ORN, XNOR)
+       uint1  lt     = __signed(a) < __signed(op_b);
+@@ -123,12 +122,10 @@
+       }
+       redirect     ^= valid & (jal | jalr | branch & taken);
+       target       ^= jalr ? (a + imm) & 32hfffffffe : pc + imm;
+-      ex_load_rd   ^= valid & load ? rd : 0;
++      ex_rd        ^= valid ? rd : 0;
+       result        = load | store ? a + imm : jal | jalr ? pc + 4 : lui ? imm : auipc ? pc + imm : alu;
+       rd            = valid ? rd : 0;
+     -> // ==== MEM
+-      mem_rd       ^= rd;  // (A load's result is its address, but see the hazard.)
+-      mem_result   ^= result;
+       dmem_addr     = result;
+       uint2 lane    = result[0,2];
+       switch (funct3[0,2]) {

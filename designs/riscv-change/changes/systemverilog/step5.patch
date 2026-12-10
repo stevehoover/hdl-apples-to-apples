@@ -1,0 +1,78 @@
+diff -ruN 4/riscv.sv 5/riscv.sv
+--- 4/riscv.sv	2026-12-09 23:39:25.021995688 -0500
++++ 5/riscv.sv	2026-12-09 23:40:47.003825528 -0500
+@@ -1,4 +1,5 @@
+-// The five-stage RV32I + Zba/Zbb pipeline (../SPEC.md, ../../riscv-change/SPEC.md) in SystemVerilog, with NREGS registers (RV32E: 16).
++// The five-stage RV32I + Zba/Zbb pipeline (../../riscv/SPEC.md, as changed by ../SPEC.md) in SystemVerilog,
++// with NREGS registers (RV32E: 16).
+ // BEGIN-COMPONENT
+ module riscv #(parameter int NREGS = 32, localparam int RW = $clog2(NREGS)) (
+    input  logic        clk, reset,
+@@ -7,7 +8,8 @@
+    output logic [31:0] dmem_addr,
+    output logic [3:0]  dmem_wstrb,
+    output logic [31:0] dmem_wdata,
+-   input  logic [31:0] dmem_rdata
++   input  logic [31:0] dmem_rdata,
++   input  logic        dmem_ready
+ );
+    // BEGIN-CORE
+    typedef enum logic [6:0] {
+@@ -188,8 +190,9 @@
+ 
+    // MEM
+    logic [31:0] load_data;
+-   logic redirect;
++   logic redirect, hold;
+    assign redirect = mem.valid && mem.redirect;
++   assign hold = mem.valid && (mem.load || mem.store) && !dmem_ready;  // Waiting: the whole pipeline holds.
+    always_comb begin
+       logic [31:0] word;
+       word = dmem_rdata >> (8 * mem.result[1:0]);
+@@ -209,20 +212,22 @@
+                        mem.funct3[1:0] == 1 ? 4'b0011 << mem.result[1:0] : 4'b1111;
+ 
+    always_ff @(posedge clk) begin
+-      // IF -> ID
+-      pc <= redirect ? mem.target : stall ? pc : pc + 4;
+-      if (redirect) id.valid <= 0;
+-      else if (!stall) id <= '{valid: 1, pc: pc, instr: imem_data};
+-      // ID -> EX
+-      ex <= dec;
+-      if (redirect || stall) ex.valid <= 0;
+-      // EX -> MEM
+-      mem <= '{valid: ex.valid && !redirect, reg_write: ex.reg_write, load: ex.load, store: ex.store, rd: ex.rd,
+-               funct3: ex.funct3, store_data: b, redirect: jump, target: target,
+-               result: ex.load || ex.store ? a + ex.imm : ex.jal || ex.jalr ? ex.pc + 4 : ex.lui ? ex.imm :
+-                       ex.auipc ? ex.pc + ex.imm : alu};
+-      // MEM -> WB
+-      wb <= '{valid: mem.valid, reg_write: mem.reg_write, rd: mem.rd, result: mem.load ? load_data : mem.result};
++      if (!hold) begin
++         // IF -> ID
++         pc <= redirect ? mem.target : stall ? pc : pc + 4;
++         if (redirect) id.valid <= 0;
++         else if (!stall) id <= '{valid: 1, pc: pc, instr: imem_data};
++         // ID -> EX
++         ex <= dec;
++         if (redirect || stall) ex.valid <= 0;
++         // EX -> MEM
++         mem <= '{valid: ex.valid && !redirect, reg_write: ex.reg_write, load: ex.load, store: ex.store, rd: ex.rd,
++                  funct3: ex.funct3, store_data: b, redirect: jump, target: target,
++                  result: ex.load || ex.store ? a + ex.imm : ex.jal || ex.jalr ? ex.pc + 4 : ex.lui ? ex.imm :
++                          ex.auipc ? ex.pc + ex.imm : alu};
++         // MEM -> WB
++         wb <= '{valid: mem.valid, reg_write: mem.reg_write, rd: mem.rd, result: mem.load ? load_data : mem.result};
++      end
+       // WB
+       if (wb.valid && wb.reg_write && wb.rd != 0) regs[wb.rd] <= wb.result;
+       // Reset only the control state (overriding the above), so data registers need no reset logic.
+@@ -246,7 +251,8 @@
+    output logic [31:0] dmem_addr,
+    output logic [3:0]  dmem_wstrb,
+    output logic [31:0] dmem_wdata,
+-   input  logic [31:0] dmem_rdata
++   input  logic [31:0] dmem_rdata,
++   input  logic        dmem_ready
+ );
+    riscv #(.NREGS(16)) riscv (.*);
+ endmodule

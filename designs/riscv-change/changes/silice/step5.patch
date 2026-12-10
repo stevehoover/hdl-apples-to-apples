@@ -1,0 +1,124 @@
+diff -ruN 4/rv32i.si 5/rv32i.si
+--- 4/rv32i.si	2026-12-10 00:15:23.815434024 -0500
++++ 5/rv32i.si	2026-12-10 00:22:51.958184710 -0500
+@@ -1,6 +1,9 @@
+ // The five-stage RV32I pipeline (../SPEC.md), with Zba's and Zbb's instructions, in Silice: an always block holding
+ // a pipeline (stages separated by ->). Variables assigned in a stage trickle down to later stages; control and bypass
+ // signals that earlier stages need in the same cycle are assigned with ^= (visible to all stages at once).
++// A data-memory wait (hold) holds the whole pipeline. Pipelines in always blocks have no stall: their registers load
++// every cycle. So each stage holds by re-assigning what it passes on from the next stage's values (published with
++// ^=), as IF does from ID's, which makes each pipeline register's input a hold path.
+ // The register count, NREGS, is an instantiation parameter (`rv32i cpu<NREGS=16>`), 32 (RV32I) by default; register
+ // numbers are clog2(NREGS) bits wide. (`riscv` and `stall` are Silice keywords, hence the names rv32i and hazard.)
+ 
+@@ -11,7 +14,8 @@
+ 
+ unit rv32i(
+   output! uint32 imem_addr, input uint32 imem_data,
+-  output! uint32 dmem_addr, output! uint4 dmem_wstrb, output! uint32 dmem_wdata, input uint32 dmem_rdata
++  output! uint32 dmem_addr, output! uint4 dmem_wstrb, output! uint32 dmem_wdata, input uint32 dmem_rdata,
++  input uint1 dmem_ready
+ ) {
+   // BEGIN-CORE
+ $$if not NREGS then NREGS = 32 end
+@@ -21,20 +25,33 @@
+   // IF reads these before assigning them, which gives the values in ID.
+   uint1  valid = 0;  uint32 pc = uninitialized;  uint32 instr = uninitialized;
+   // Assigned with ^= by later stages for earlier ones. Destination register numbers are 0 for none.
+-  uint1  hazard(0);   uint1  redirect(0);  uint32 target(0);  uint$RW$ ex_rd(0);
++  uint1  hold(0);  uint1  hazard(0);   uint1  redirect(0);  uint32 target(0);
+   uint$RW$ wb_rd(0);   uint32 wb_result(0);
+   // A jump's target, from EX to MEM. EX assigns it with vv= (a register that later stages read the next cycle) only
+   // for a jump that will redirect, so that it holds otherwise. (A trickling variable's register loads every cycle.)
+   uint32 jump_target = uninitialized;
++  // The variables (and their widths) that ID passes to EX and EX to MEM; for a hold, EX and MEM publish their values
++  // of them, as ex_<name> and mem_<name> (as WB does wb_rd and wb_result).
++  // (Lists, not tables keyed by name: Lua's pairs() order varies from run to run.)
++$$to_ex  = {{'valid', 1}, {'pc', 32}, {'op', 1}, {'op_imm', 1}, {'load', 1}, {'store', 1}, {'branch', 1}, {'jal', 1},
++$$          {'jalr', 1}, {'lui', 1}, {'auipc', 1}, {'funct3', 3}, {'funct7', 7}, {'alt', 1}, {'rs1', RW}, {'rs2', RW},
++$$          {'rd', RW}, {'imm', 32}, {'a', 32}, {'b', 32}}
++$$to_mem = {{'valid', 1}, {'rd', RW}, {'result', 32}, {'b', 32}, {'funct3', 3}, {'load', 1}, {'store', 1}, {'jump', 1}}
++$$for _, v in ipairs(to_ex) do
++  uint$v[2]$ ex_$v[1]$(0);
++$$end
++$$for _, v in ipairs(to_mem) do
++  uint$v[2]$ mem_$v[1]$(0);
++$$end
+ 
+   always {
+       // ==== IF
+       imem_addr = fetch_pc;
+-      // A hazard or redirect holds the instruction in ID; a redirect squashes it.
+-      pc        = hazard | redirect ? pc    : fetch_pc;
+-      instr     = hazard | redirect ? instr : imem_data;
+-      valid     = ~redirect & (hazard ? valid : 1);
+-      fetch_pc  = redirect ? target : hazard ? fetch_pc : fetch_pc + 4;
++      // A hold, hazard or redirect holds the instruction in ID; a redirect squashes it.
++      pc        = hold | hazard | redirect ? pc    : fetch_pc;
++      instr     = hold | hazard | redirect ? instr : imem_data;
++      valid     = ~redirect & (hold | hazard ? valid : 1);
++      fetch_pc  = redirect ? target : hold | hazard ? fetch_pc : fetch_pc + 4;
+     -> // ==== ID
+       uint7 opcode = Rtype(instr).opcode;
+       uint1 op = opcode == 7b0110011;  uint1 op_imm = opcode == 7b0010011;
+@@ -58,9 +75,17 @@
+       uint32 a = rs1 == 0 ? 0 : rs1 == wb_rd ? wb_result : xregs[rs1];
+       uint32 b = rs2 == 0 ? 0 : rs2 == wb_rd ? wb_result : xregs[rs2];
+       // A dependency on the instruction in EX (not forwarded): hold IF and ID, and send a bubble to EX.
+-      hazard ^= valid & ex_rd != 0 & (reads_rs1 & rs1 == ex_rd | reads_rs2 & rs2 == ex_rd);
++      hazard ^= valid & ex_valid & ex_rd != 0 & (reads_rs1 & rs1 == ex_rd | reads_rs2 & rs2 == ex_rd);
+       valid   = valid & ~hazard & ~redirect;
++      if (hold) {
++$$for _, v in ipairs(to_ex) do
++        $v[1]$ = ex_$v[1]$;
++$$end
++      }
+     -> // ==== EX
++$$for _, v in ipairs(to_ex) do
++      ex_$v[1]$ ^= $v[1]$;
++$$end
+       // Forwarding from WB.
+       if (rs1 != 0) { a = rs1 == wb_rd ? wb_result : a; }
+       if (rs2 != 0) { b = rs2 == wb_rd ? wb_result : b; }
+@@ -127,10 +152,19 @@
+       valid         = valid & ~redirect;  // (Squashed by a redirect from MEM.)
+       jump          = jal | jalr | branch & taken;
+       if (valid & jump) { jump_target vv= jalr ? (a + imm) & 32hfffffffe : pc + imm; }
+-      ex_rd        ^= valid ? rd : 0;
+       result        = load | store ? a + imm : jal | jalr ? pc + 4 : lui ? imm : auipc ? pc + imm : alu;
+       rd            = valid ? rd : 0;
++      if (hold) {
++$$for _, v in ipairs(to_mem) do
++        $v[1]$ = mem_$v[1]$;
++$$end
++      }
+     -> // ==== MEM
++$$for _, v in ipairs(to_mem) do
++      mem_$v[1]$ ^= $v[1]$;
++$$end
++      // A load or store waiting for the data memory holds the pipeline.
++      hold         ^= valid & (load | store) & ~dmem_ready;
+       // A jump or taken branch redirects fetch, squashing the three younger instructions.
+       redirect     ^= valid & jump;
+       target       ^= jump_target;
+@@ -152,6 +186,7 @@
+           default:    { result = word; }
+         }
+       }
++      if (hold) { rd = wb_rd;  result = wb_result; }
+     -> // ==== WB
+       wb_rd        ^= rd;
+       wb_result    ^= result;
+@@ -163,9 +198,11 @@
+ 
+ // The testbench's module: the host framework (riscv_dut.framework.v) makes main's ports matching these pins its own.
+ $$pin.imem_addr = 32 pin.imem_data = 32 pin.dmem_addr = 32 pin.dmem_wstrb = 4 pin.dmem_wdata = 32 pin.dmem_rdata = 32
++$$pin.dmem_ready = 1
+ unit main(
+   output! uint32 imem_addr, input uint32 imem_data,
+-  output! uint32 dmem_addr, output! uint4 dmem_wstrb, output! uint32 dmem_wdata, input uint32 dmem_rdata
++  output! uint32 dmem_addr, output! uint4 dmem_wstrb, output! uint32 dmem_wdata, input uint32 dmem_rdata,
++  input uint1 dmem_ready
+ ) {
+   rv32i cpu<NREGS=16>(<:auto:>);
+ }

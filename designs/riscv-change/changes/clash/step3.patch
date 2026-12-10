@@ -1,0 +1,93 @@
+diff -ruN 2/Riscv.hs 3/Riscv.hs
+--- 2/Riscv.hs	2026-12-09 23:57:43.134351377 -0500
++++ 3/Riscv.hs	2026-12-10 00:00:53.100881374 -0500
+@@ -5,7 +5,6 @@
+ 
+ -- BEGIN-COMPONENT
+ import Clash.Prelude hiding (And, Xor)
+-import Control.Applicative ((<|>))
+ import Data.Maybe (fromMaybe, isJust)
+ -- END-COMPONENT
+ 
+@@ -146,9 +145,9 @@
+ signed :: Value -> Signed 32
+ signed = unpack
+ 
+--- EX, given the instructions in MEM and WB to forward from: the redirect target, if any, and the instruction for MEM.
+-execute :: KnownNat n => Maybe (InMem n) -> Maybe (InWb n) -> Decoded n -> (Maybe Value, InMem n)
+-execute mem wb Decoded{..} = case op of
++-- EX, given the instruction in WB to forward from: the redirect target, if any, and the instruction for MEM.
++execute :: KnownNat n => Maybe (InWb n) -> Decoded n -> (Maybe Value, InMem n)
++execute wb Decoded{..} = case op of
+   Alu f useImm -> (Nothing, (rd, alu f a (if useImm then imm else b), NoAccess))
+   Load size unsigned -> (Nothing, (rd, a + imm, Ld size unsigned))
+   Store size -> (Nothing, (rd, a + imm, St size b))
+@@ -159,17 +158,16 @@
+   Auipc -> (Nothing, (rd, target, NoAccess))
+   Nop -> (Nothing, (rd, 0, NoAccess))
+   where
+-    a = forwarded mem wb rs1 val1
+-    b = forwarded mem wb rs2 val2
++    a = forwarded wb rs1 val1
++    b = forwarded wb rs2 val2
+     target = pc + imm
+     link = pc + 4
+ 
+--- A source operand: from the instruction in MEM, else in WB, else as read in ID.
+-forwarded :: KnownNat n => Maybe (InMem n) -> Maybe (InWb n) -> Reg n -> Value -> Value
+-forwarded mem wb r v = fromMaybe v (from ((\(rd, x, _) -> (rd, x)) <$> mem) <|> from wb)
+-  where
+-    from (Just (rd, x)) | rd == r && r /= 0 = Just x
+-    from _ = Nothing
++-- A source operand: from the instruction in WB, else as read in ID.
++forwarded :: KnownNat n => Maybe (InWb n) -> Reg n -> Value -> Value
++forwarded wb r v
++  | Just (rd, x) <- wb, rd == r && r /= 0 = x
++  | otherwise = v
+ 
+ -- The register file read in ID, which sees the value WB is writing.
+ readReg :: KnownNat n => Vec n Value -> Maybe (InWb n) -> Reg n -> Value
+@@ -178,10 +176,10 @@
+   | Just (rd, v) <- wb, rd == r = v
+   | otherwise = regs !! r
+ 
+--- The instruction in EX is a load whose result the one in ID reads.
+-loadUse :: KnownNat n => Maybe (Decoded n) -> Maybe (Decoded n) -> Bool
+-loadUse (Just Decoded{op = Load{}, rd}) (Just d) = rd /= 0 && (rd == rs1 d || rd == rs2 d)
+-loadUse _ _ = False
++-- The instruction in ID reads the result of the one in EX (forwarded only once it is in WB).
++dependsOnEx :: KnownNat n => Maybe (Decoded n) -> Maybe (Decoded n) -> Bool
++dependsOnEx (Just Decoded{rd}) (Just d) = rd /= 0 && (rd == rs1 d || rd == rs2 d)
++dependsOnEx _ _ = False
+ 
+ -- MEM's data-memory port: (address, byte strobes, write data).
+ dmemPort :: Maybe (InMem n) -> (Value, BitVector 4, Value)
+@@ -221,9 +219,9 @@
+ riscv nregs imemData dmemRdata = (pc, dmemPort <$> inMem)
+   where
+     -- BEGIN-CORE
+-    -- Pipeline registers, named for the stage they feed (Nothing: a bubble). ID holds on a stall or redirect, which
+-    -- invalidates it.
+-    pc = regEn 0 (not <$> stall) (fromMaybe <$> pc + 4 <*> redirect)
++    -- Pipeline registers, named for the stage they feed (Nothing: a bubble). IF and ID hold on a stall, but a redirect
++    -- (whose jump the instruction in ID may depend on) takes precedence, invalidating ID.
++    pc = regEn 0 (redirecting .||. not <$> stall) (fromMaybe <$> pc + 4 <*> redirect)
+     redirecting = isJust <$> redirect
+     idValid = regEn False (redirecting .||. not <$> stall) (not <$> redirecting)
+     idPayload = delayEn undefined (not <$> (stall .||. redirecting)) (bundle (pc, imemData))
+@@ -234,11 +232,11 @@
+     regs = delay (replicate nregs undefined) (writeReg <$> inWb <*> regs)
+     -- ID
+     decoded = fmap . decode <$> (readReg <$> regs <*> inWb) <*> inId
+-    stall = loadUse <$> inEx <*> decoded
++    stall = dependsOnEx <$> inEx <*> decoded
+     -- EX
+-    (redirect, toMem) = unbundle (ex <$> inMem <*> inWb <*> inEx)
+-    ex mem wb (Just d) = let (target, m) = execute mem wb d in (target, Just m)
+-    ex _ _ Nothing = (Nothing, Nothing)
++    (redirect, toMem) = unbundle (ex <$> inWb <*> inEx)
++    ex wb (Just d) = let (target, m) = execute wb d in (target, Just m)
++    ex _ Nothing = (Nothing, Nothing)
+ -- END-CORE
+ -- END-COMPONENT
+ 

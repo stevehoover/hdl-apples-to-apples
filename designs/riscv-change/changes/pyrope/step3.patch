@@ -1,0 +1,41 @@
+diff -ruN 2/riscv.prp 3/riscv.prp
+--- 2/riscv.prp	2026-12-10 00:12:16.543496808 -0500
++++ 3/riscv.prp	2026-12-10 00:12:47.513313860 -0500
+@@ -12,12 +12,13 @@
+ type Ex<R> = (valid:Bool, kind:Kind, pc:U32, imm:U32, rs1:R, rs2:R, rd:R, a:U32, b:U32, funct3:U3, f7:U7)
+ type Mem<R> = (valid:Bool, kind:Kind, rd:R, funct3:U3, result:U32, data:U32)
+ type Wb<R> = (valid:Bool, rd:R, result:U32)
+-// A register write in flight, for forwarding.
++// WB's register write, for forwarding.
+ type Write<R> = (rd:R, value:U32)
+ 
+-// Register r's value in EX: v, the value read in ID, unless MEM's or WB's instruction writes r.
+-comb forward<R>(r:R, v:U32, mem_w:Write<R>, wb_w:Write<R>) -> (o:U32) {
+-  o = if r != 0 and r == mem_w.rd { mem_w.value } elif r != 0 and r == wb_w.rd { wb_w.value } else { v }
++// Register r's value in EX: v, the value read in ID, unless WB's instruction writes r (EX doesn't forward from MEM:
++// see the stall).
++comb forward<R>(r:R, v:U32, wb_w:Write<R>) -> (o:U32) {
++  o = if r != 0 and r == wb_w.rd { wb_w.value } else { v }
+ }
+ 
+ // Zbb's unary instructions (OP-IMM, funct3 = 1, funct7 = 0ub0110000), selected by the rs2 field.
+@@ -167,16 +168,15 @@
+     == Kind.Jal { (zero, instr#[21..<31], instr#[20], instr#[12..<20], instr#[31])#sext[0..<21] }
+     else { instr#sext[20..<32] }
+   }
+-  stall = id.valid and ex.valid and ex.kind == Kind.Load and ex.rd != 0 and (rs1 == ex.rd or rs2 == ex.rd)
++  stall = id.valid and ex.valid and ex.rd != 0 and (rs1 == ex.rd or rs2 == ex.rd)
+   ex = (valid=id.valid and not stall and not redirect, kind=kind, pc=id.pc, imm=imm, rs1=rs1, rs2=rs2, rd=rd,
+         a=if ra == 0 { 0 } else { regs[ra] }, b=if rb == 0 { 0 } else { regs[rb] },
+         funct3=funct3, f7=if kind == Kind.Op or funct3 in (1, 5) { instr#[25..<32] } else { 0 })
+ 
+   // ==== EX
+-  const mem_w:Write<Reg> = (rd=if mem.valid { mem.rd } else { 0 }, value=mem.result)  // (A load's: see the stall.)
+   const wb_w:Write<Reg> = (rd=if wb.valid { wb.rd } else { 0 }, value=wb.result)
+-  const a = forward(r=ex.rs1, v=ex.a, mem_w, wb_w)
+-  const b = forward(r=ex.rs2, v=ex.b, mem_w, wb_w)
++  const a = forward(r=ex.rs1, v=ex.a, wb_w)
++  const b = forward(r=ex.rs2, v=ex.b, wb_w)
+   wrap const link:U32 = ex.pc + 4
+   wrap const pc_imm:U32 = ex.pc + ex.imm
+   wrap const addr:U32 = a + ex.imm

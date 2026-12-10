@@ -1,0 +1,238 @@
+// The five-stage RV32I/RV32E pipeline with Zba and Zbb (../SPEC.md) in Pyrope: a register (a tuple) per stage
+// boundary, read as its current value wherever the code is (a write lands at the cycle boundary), and `wire`s for the
+// signals that earlier stages need from later ones.
+
+// BEGIN-COMPONENT
+// BEGIN-CORE
+enum Kind = (Op, Op_imm, Load, Store, Branch, Jal, Jalr, Lui, Auipc, Other)
+
+// Pipeline registers, named for the stage they feed, with register numbers of type R. Register numbers are 0 for
+// none (x0 reads 0, writes vanish); the register file is read with the raw fields.
+type Id = (valid:Bool, pc:U32, instr:U32)
+type Ex<R> = (valid:Bool, kind:Kind, pc:U32, imm:U32, rs1:R, rs2:R, rd:R, a:U32, b:U32, funct3:U3, f7:U7)
+type Mem<R> = (valid:Bool, kind:Kind, rd:R, funct3:U3, result:U32, data:U32, redirect:Bool, target:U32)
+type Wb<R> = (valid:Bool, rd:R, result:U32)
+// WB's register write, for forwarding.
+type Write<R> = (rd:R, value:U32)
+
+// Register r's value in EX: v, the value read in ID, unless WB's instruction writes r (EX doesn't forward from MEM:
+// see the stall).
+comb forward<R>(r:R, v:U32, wb_w:Write<R>) -> (o:U32) {
+  o = if r != 0 and r == wb_w.rd { wb_w.value } else { v }
+}
+
+// Zbb's unary instructions (OP-IMM, funct3 = 1, funct7 = 0ub0110000), selected by the rs2 field.
+comb unary(sel:U5, a:U32) -> (r:U32) {
+  mut clz:U6 = 32
+  mut ctz:U6 = 32
+  mut cpop:U6 = 0
+  for i in 0..<32 {
+    if a#[i] == 1 { clz = 31 - i }            // The highest set bit wins.
+    if a#[31 - i] == 1 { ctz = 31 - i }       // The lowest set bit wins.
+    wrap cpop = cpop + a#[i]
+  }
+  wrap r = match sel {
+    == 0 { clz }
+    == 1 { ctz }
+    == 2 { cpop }
+    == 4 { a#sext[0..<8] }
+    else { a#sext[0..<16] }
+  }
+}
+
+// The ALU, selected by funct3 and funct7 (f7: 0 for immediate instructions other than shifts and Zbb's, whose bits
+// there are immediate); imm marks OP-IMM.
+comb alu(funct3:U3, f7:U7, imm:Bool, a:U32, b:U32) -> (r:U32) {
+  const sh = b#[0..<5]
+  const sa = a#sext[0..<32]
+  const sb = b#sext[0..<32]
+  const rev8:U32 = (a#[24..<32], a#[16..<24], a#[8..<16], a#[0..<8])#[..]
+  mut orc:U32 = 0
+  for i in 0..<4 {
+    if a#[(8 * i)..<(8 * i + 8)] != 0 { orc |= 0xff << (8 * i) }
+  }
+  wrap r = match funct3 {
+    == 0 { if f7 == 0ub0100000 { a - b } else { a + b } }
+    == 1 {
+      match f7 {
+        == 0ub0110000 { if imm { unary(sel=sh, a) } else { (a << sh) | (a >> (32 - sh)) } }
+        else { a << sh }
+      }
+    }
+    == 2 { if f7 == 0ub0010000 { (a << 1) + b } else { U32(sa < sb) } }
+    == 3 { U32(a < b) }
+    == 4 {
+      match f7 {
+        == 0ub0010000 { (a << 2) + b }
+        == 0ub0100000 { ~(a ^ b) }
+        == 0ub0000101 { if sa < sb { a } else { b } }
+        == 0ub0000100 { a#[0..<16] }
+        else { a ^ b }
+      }
+    }
+    == 5 {
+      match f7 {
+        == 0ub0100000 { sa >> sh }
+        == 0ub0110000 { (a >> sh) | (a << (32 - sh)) }
+        == 0ub0000101 { if a < b { a } else { b } }
+        == 0ub0010100 { orc }
+        == 0ub0110100 { rev8 }
+        else { a >> sh }
+      }
+    }
+    == 6 {
+      match f7 {
+        == 0ub0010000 { (a << 3) + b }
+        == 0ub0100000 { a | ~b }
+        == 0ub0000101 { if sa < sb { b } else { a } }
+        else { a | b }
+      }
+    }
+    == 7 {
+      match f7 {
+        == 0ub0100000 { a & ~b }
+        == 0ub0000101 { if a < b { b } else { a } }
+        else { a & b }
+      }
+    }
+  }
+}
+
+comb taken(funct3:U3, a:U32, b:U32) -> (t:Bool) {
+  t = match funct3 {
+    == 0 { a == b }
+    == 1 { a != b }
+    == 4 { a#sext[0..<32] < b#sext[0..<32] }
+    == 5 { a#sext[0..<32] >= b#sext[0..<32] }
+    == 6 { a < b }
+    else { a >= b }
+  }
+}
+// END-CORE
+
+// NREGS registers: 32 for RV32I, 16 for RV32E (instructions naming the others have unspecified behavior).
+pub mod riscv<NREGS=32>(imem_data:U32, dmem_rdata:U32, dmem_ready:Bool)
+    -> (imem_addr:U32@[0], dmem_addr:U32@[0], dmem_wstrb:U4@[0], dmem_wdata:U32@[0]) {
+  // BEGIN-CORE
+  type Reg = Unsigned(bits=std.clog2(NREGS))
+  reg pc:U32 = 0
+  reg id:Id = (valid=false, pc=nil, instr=nil)
+  reg ex:Ex<Reg> = (valid=false, kind=nil, pc=nil, imm=nil, rs1=nil, rs2=nil, rd=nil, a=nil, b=nil, funct3=nil, f7=nil)
+  reg mem:Mem<Reg> = (valid=false, kind=nil, rd=nil, funct3=nil, result=nil, data=nil, redirect=nil, target=nil)
+  reg wb:Wb<Reg> = (valid=false, rd=nil, result=nil)
+  reg regs:[NREGS]U32:[ordering="fwd"] = nil  // Write-through: ID's reads see WB's write.
+  wire stall:Bool = nil
+  wire redirect:Bool = nil
+  wire target:U32 = nil
+  wire hold:Bool = nil  // MEM's load or store waits for dmem: no stage advances (and MEM doesn't redirect).
+
+  // ==== IF
+  imem_addr = pc
+  if redirect {
+    pc = target
+    id.valid = false
+  } elif not (stall or hold) {
+    wrap pc = pc + 4
+    id = (valid=true, pc=pc, instr=imem_data)
+  }
+
+  // ==== ID
+  const instr = id.instr
+  const kind = match instr#[0..<7] {
+    == 0ub0110011 { Kind.Op }
+    == 0ub0010011 { Kind.Op_imm }
+    == 0ub0000011 { Kind.Load }
+    == 0ub0100011 { Kind.Store }
+    == 0ub1100011 { Kind.Branch }
+    == 0ub1101111 { Kind.Jal }
+    == 0ub1100111 { Kind.Jalr }
+    == 0ub0110111 { Kind.Lui }
+    == 0ub0010111 { Kind.Auipc }
+    else { Kind.Other }
+  }
+  const funct3 = instr#[12..<15]
+  const reads_rs1 = not (kind in (Kind.Lui, Kind.Auipc, Kind.Jal, Kind.Other))
+  const reads_rs2 = kind in (Kind.Op, Kind.Store, Kind.Branch)
+  const writes_rd = not (kind in (Kind.Store, Kind.Branch, Kind.Other))
+  wrap const ra:Reg = instr#[15..<20]
+  wrap const rb:Reg = instr#[20..<25]
+  wrap const rd_field:Reg = instr#[7..<12]
+  const rs1:Reg = if reads_rs1 { ra } else { 0 }
+  const rs2:Reg = if reads_rs2 { rb } else { 0 }
+  const rd:Reg = if writes_rd { rd_field } else { 0 }
+  const zero:U1 = 0
+  wrap const imm:U32 = match kind {
+    == Kind.Store { (instr#[7..<12], instr#[25..<32])#sext[0..<12] }
+    == Kind.Branch { (zero, instr#[8..<12], instr#[25..<31], instr#[7], instr#[31])#sext[0..<13] }
+    == Kind.Lui { instr & 0xffff_f000 }
+    == Kind.Auipc { instr & 0xffff_f000 }
+    == Kind.Jal { (zero, instr#[21..<31], instr#[20], instr#[12..<20], instr#[31])#sext[0..<21] }
+    else { instr#sext[20..<32] }
+  }
+  stall = id.valid and ex.valid and ex.rd != 0 and (rs1 == ex.rd or rs2 == ex.rd)
+  if not hold {
+    ex = (valid=id.valid and not stall and not redirect, kind=kind, pc=id.pc, imm=imm, rs1=rs1, rs2=rs2, rd=rd,
+          a=if ra == 0 { 0 } else { regs[ra] }, b=if rb == 0 { 0 } else { regs[rb] },
+          funct3=funct3, f7=if kind == Kind.Op or funct3 in (1, 5) { instr#[25..<32] } else { 0 })
+  }
+
+  // ==== EX
+  const wb_w:Write<Reg> = (rd=if wb.valid { wb.rd } else { 0 }, value=wb.result)
+  const a = forward(r=ex.rs1, v=ex.a, wb_w)
+  const b = forward(r=ex.rs2, v=ex.b, wb_w)
+  wrap const link:U32 = ex.pc + 4
+  wrap const pc_imm:U32 = ex.pc + ex.imm
+  wrap const addr:U32 = a + ex.imm
+  const result:U32 = match ex.kind {
+    == Kind.Op { alu(funct3=ex.funct3, f7=ex.f7, imm=false, a, b) }
+    == Kind.Op_imm { alu(funct3=ex.funct3, f7=ex.f7, imm=true, a, b=ex.imm) }
+    in (Kind.Jal, Kind.Jalr) { link }
+    == Kind.Lui { ex.imm }
+    == Kind.Auipc { pc_imm }
+    else { addr }  // Loads and stores.
+  }
+  // A taken control transfer redirects fetch from MEM (its target loaded only then).
+  const jump = ex.kind in (Kind.Jal, Kind.Jalr) or (ex.kind == Kind.Branch and taken(funct3=ex.funct3, a, b))
+  if not hold {
+    mem = (valid=ex.valid and not redirect, kind=ex.kind, rd=ex.rd, funct3=ex.funct3, result=result, data=b,
+           redirect=jump, target=mem.target)
+    if ex.valid and jump { mem.target = if ex.kind == Kind.Jalr { addr & 0xffff_fffe } else { pc_imm } }
+  }
+
+  // ==== MEM
+  redirect = mem.valid and mem.redirect
+  hold = mem.valid and mem.kind in (Kind.Load, Kind.Store) and not dmem_ready
+  target = mem.target
+  const lane = mem.result#[0..<2]
+  const data = mem.data
+  mut strobe:U4 = 0
+  match mem.funct3#[0..<2] {
+    == 0 { dmem_wdata = (data#[0..<8], data#[0..<8], data#[0..<8], data#[0..<8])#[..]; strobe = 1 << lane }
+    == 1 { dmem_wdata = (data#[0..<16], data#[0..<16])#[..]; wrap strobe = 3 << lane }
+    else { dmem_wdata = data; strobe = 15 }
+  }
+  dmem_addr = mem.result
+  dmem_wstrb = if mem.valid and mem.kind == Kind.Store { strobe } else { 0 }
+  const word = dmem_rdata >> (lane << 3)
+  wrap const loaded:U32 = match mem.funct3 {
+    == 0 { word#sext[0..<8] }
+    == 1 { word#sext[0..<16] }
+    == 4 { word#[0..<8] }
+    == 5 { word#[0..<16] }
+    else { word }
+  }
+  if not hold { wb = (valid=mem.valid, rd=mem.rd, result=if mem.kind == Kind.Load { loaded } else { mem.result }) }
+
+  // ==== WB
+  if wb_w.rd != 0 { regs[wb_w.rd] = wb_w.value }
+  // END-CORE
+}
+// END-COMPONENT
+
+// The testbench's module, an RV32E core. Its Clock and Reset ports replace the minted `clock`/`reset`, so it passes
+// them on by name.
+pub mod riscv_dut(clk:Clock, reset:Reset, imem_data:U32, dmem_rdata:U32, dmem_ready:Bool)
+    -> (imem_addr:U32@[0], dmem_addr:U32@[0], dmem_wstrb:U4@[0], dmem_wdata:U32@[0]) {
+  (imem_addr, dmem_addr, dmem_wstrb, dmem_wdata) =
+    riscv<NREGS=16>(clock=clk, reset=reset, imem_data, dmem_rdata, dmem_ready)
+}

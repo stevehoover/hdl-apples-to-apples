@@ -1,0 +1,27 @@
+diff -ruN 2/src/riscv.veryl 3/src/riscv.veryl
+--- 2/src/riscv.veryl	2026-12-09 23:45:33.450180512 -0500
++++ 3/src/riscv.veryl	2026-12-09 23:46:47.481004243 -0500
+@@ -108,8 +108,8 @@
+         };
+         dec.rs1_val = read_reg(dec.rs1);
+         dec.rs2_val = read_reg(dec.rs2);
+-        stall       = id_valid && ex_valid && ex.op == Opcode::LOAD && ex.rd != 0
+-            && (reads_rs1 && dec.rs1 == ex.rd || reads_rs2 && dec.rs2 == ex.rd);
++        // EX's result is forwarded only from WB, so an instruction depending on EX's waits a cycle.
++        stall = id_valid && ex_valid && ex.rd != 0 && (reads_rs1 && dec.rs1 == ex.rd || reads_rs2 && dec.rs2 == ex.rd);
+     }
+ 
+     // EX
+@@ -117,11 +117,7 @@
+         r  : input logic<RW>,
+         val: input logic<32>,
+     ) -> logic<32> {
+-        return switch {
+-            r != 0 && mem_valid && mem.rd == r: mem.result,
+-            r != 0 && wb_valid && wb.rd == r  : wb.result,
+-            default                           : val,
+-        };
++        return if wb_writes && wb.rd == r ? wb.result : val;
+     }
+ 
+     let a      : logic<32> = forward(ex.rs1, ex.rs1_val);

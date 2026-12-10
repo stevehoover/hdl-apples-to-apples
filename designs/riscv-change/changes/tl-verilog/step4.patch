@@ -1,0 +1,37 @@
+diff -ruN 3/riscv.tlv 4/riscv.tlv
+--- 3/riscv.tlv	2026-12-10 00:38:04.961532560 -0500
++++ 4/riscv.tlv	2026-12-10 00:38:48.400503317 -0500
+@@ -16,18 +16,18 @@
+       @0  // IF
+          $reset = $_reset;
+          $fetch_pc[31:0] = >>1$reset ? 0 : >>1$next_pc;
+-         // Next, fetch sequentially, from a taken branch or jump's target (resolved in EX, two transactions back), or
+-         // again after a stall (in ID).
+-         $next_pc[31:0] = >>2$redirect ? >>2$target :
++         // Next, fetch sequentially, from a taken branch or jump's target (decided in EX, redirecting from MEM, three
++         // transactions back), or again after a stall (in ID).
++         $next_pc[31:0] = >>3$redirect ? >>3$target :
+                           >>1$stall ? $fetch_pc :
+                                       $fetch_pc + 4;
+          // ID holds a stalled or squashed instruction by passing it to the next transaction.
+-         $pc[31:0] = >>1$stall || >>2$redirect ? >>1$pc : $fetch_pc;
+-         $instr[31:0] = >>1$stall || >>2$redirect ? >>1$instr : $_imem_data;
++         $pc[31:0] = >>1$stall || >>2$redirect || >>3$redirect ? >>1$pc : $fetch_pc;
++         $instr[31:0] = >>1$stall || >>2$redirect || >>3$redirect ? >>1$instr : $_imem_data;
+          $fetched = ! $reset;
+       @1  // ID
+-         // Squashed if a taken branch or jump was in EX when this was in IF or ID.
+-         $live = $fetched && ! >>1$redirect && ! >>2$redirect;
++         // Squashed if a taken branch or jump was in MEM when this was in IF or ID, or will be when this is in EX.
++         $live = $fetched && ! >>1$redirect && ! >>2$redirect && ! >>3$redirect;
+          $opcode[6:0] = $instr[6:0];
+          $funct3[2:0] = $instr[14:12];
+          $is_op = $opcode == 7'b0110011;
+@@ -117,6 +117,7 @@
+                             $is_lui ? $imm :
+                             $is_auipc ? $pc + $imm :
+                                         $alu;
++         // Decided here; fetch is redirected (to $target) from MEM, from the flip-flops these are staged into.
+          $redirect = $valid && ($is_jal || $is_jalr || $is_branch && $taken);
+       @3  // MEM
+          ?$valid

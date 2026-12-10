@@ -1,0 +1,612 @@
+// The five-stage RISC-V pipeline of ../SPEC.md in Filament: Riscv[NREGS] has NREGS registers (a power of 2; register
+// indices are log2(NREGS) bits), 32 for RV32I by default; riscv_dut is RV32E (16).
+//
+// Every signal is in the one-cycle interval ['G, 'G+1] of an invocation that recurs every cycle (delay 1), and the
+// pipeline registers are ContPrevs (output: the previous cycle's input) with hold muxes, as for the ring: see
+// ../../../toolchains/filament/README.md "Why the ring's timing isn't in its types". The natural Filament reading of
+// a pipeline, each instruction an invocation whose stage k is at 'G+k with Delay registers between stages, can't
+// type-check this one: forwarding reads an older instruction's later stage ('G+4 of an earlier invocation, in this
+// invocation's 'G+2), the PC and register file carry state from invocation to invocation, and the dependency stall,
+// control-transfer squash and memory wait states make an instruction's stage timing data-dependent, while timeline
+// intervals are static. So the timeline types check widths and structure here, not the pipeline's timing
+// (Filament's own RISC-V example, apps/frisc, is written the same way, with its register file in Verilog).
+// BEGIN-COMPONENT
+import "primitives/core.fil";
+import "primitives/reshape.fil";
+
+// BEGIN-CORE
+// in == V.
+comp Is[W, V]<'G: 1>(in: ['G, 'G+1] W) -> (out: ['G, 'G+1] 1) where W > 0 {
+   value := new Const[W, V]<'G>();
+   eq := new Eq[W]<'G>(in, value.out);
+   out = eq.out;
+}
+
+// in{sel}: a tree of muxes, split on sel's MSB.
+comp Pick[W, K]<'G: 1>(sel: ['G, 'G+1] K, in[N]: ['G, 'G+1] W) -> (out: ['G, 'G+1] W) with {
+   let N = pow2(K);
+} where W > 0, K > 0 {
+   assume N == pow2(K);  // (Has the solver add pow2's facts, e.g. N == 2*pow2(K-1).)
+   msb := new Select[K, K-1]<'G>(sel);
+   if K == 1 {
+      m := new Mux[W]<'G>(msb.out, in{1}, in{0});
+      out = m.out;
+   } else {
+      let H = pow2(K-1);
+      rest := new Slice[K, K-2, 0]<'G>(sel);
+      lo := new Pick[W, K-1]<'G>(rest.out, in{0..H});
+      hi := new Pick[W, K-1]<'G>(rest.out, in{H..N});
+      m := new Mux[W]<'G>(msb.out, hi.out, lo.out);
+      out = m.out;
+   }
+}
+
+// A ContPrev that keeps its value while hold is set.
+comp Hold[W, ?SAFE=0]<'G: 1>(hold: ['G, 'G+1] 1, in: ['G, 'G+1] W) -> (prev: ['G, 'G+1] W) where W > 0 {
+   d := new Mux[W]<'G>(hold, r.prev, in);
+   r := new ContPrev[W, SAFE]<'G>(d.out);
+   prev = r.prev;
+}
+
+// x1..x{NREGS-1}; x0 reads as 0. A read of the register being written bypasses the write's value (write-through).
+comp RegFile[K]<'G: 1>(
+   write: ['G, 'G+1] 1,
+   rd: ['G, 'G+1] K,
+   value: ['G, 'G+1] 32,
+   rs1: ['G, 'G+1] K,
+   rs2: ['G, 'G+1] K,
+) -> (
+   rs1_val: ['G, 'G+1] 32,
+   rs2_val: ['G, 'G+1] 32,
+) with {
+   let NREGS = pow2(K);
+} where K > 0 {
+   assume NREGS == pow2(K);
+   bundle regs[NREGS]: ['G, 'G+1] 32;
+   zero := new Const[32, 0]<'G>();
+   regs{0} = zero.out;
+   for i in 1..NREGS {
+      is_rd := new Is[K, i]<'G>(rd);
+      we := new And[1]<'G>(write, is_rd.out);
+      d := new Mux[32]<'G>(we.out, value, r.prev);
+      r := new ContPrev[32, 0]<'G>(d.out);
+      regs{i} = r.prev;
+   }
+   read1 := new Pick[32, K]<'G>(rs1, regs{0..NREGS});
+   read2 := new Pick[32, K]<'G>(rs2, regs{0..NREGS});
+   // (write implies rd != 0.)
+   is_rs1 := new Eq[K]<'G>(rd, rs1);
+   is_rs2 := new Eq[K]<'G>(rd, rs2);
+   bypass1 := new And[1]<'G>(write, is_rs1.out);
+   bypass2 := new And[1]<'G>(write, is_rs2.out);
+   val1 := new Mux[32]<'G>(bypass1.out, value, read1.out);
+   val2 := new Mux[32]<'G>(bypass2.out, value, read2.out);
+   rs1_val = val1.out;
+   rs2_val = val2.out;
+}
+
+// Register indices are the low K bits of their fields.
+comp Decode[K]<'G: 1>(instr: ['G, 'G+1] 32) -> (
+   rd: ['G, 'G+1] K,
+   rs1: ['G, 'G+1] K,
+   rs2: ['G, 'G+1] K,
+   funct3: ['G, 'G+1] 3,
+   alt: ['G, 'G+1] 1,  // SUB/SRA (instr[30]).
+   imm: ['G, 'G+1] 32,
+   reads_rs1: ['G, 'G+1] 1,
+   reads_rs2: ['G, 'G+1] 1,
+   reg_write: ['G, 'G+1] 1,
+   use_imm: ['G, 'G+1] 1,
+   is_load: ['G, 'G+1] 1,
+   is_store: ['G, 'G+1] 1,
+   is_branch: ['G, 'G+1] 1,
+   is_jal: ['G, 'G+1] 1,
+   is_jalr: ['G, 'G+1] 1,
+   is_lui: ['G, 'G+1] 1,
+   is_auipc: ['G, 'G+1] 1,
+) where K > 0, K <= 5 {
+   opcode := new Slice[32, 6, 0]<'G>(instr);
+   rd_f := new Slice[32, 6+K, 7]<'G>(instr);
+   rs1_f := new Slice[32, 14+K, 15]<'G>(instr);
+   rs2_f := new Slice[32, 19+K, 20]<'G>(instr);
+   funct3_f := new Slice[32, 14, 12]<'G>(instr);
+   op := new Is[7, 51]<'G>(opcode.out);        // 0110011
+   op_imm := new Is[7, 19]<'G>(opcode.out);    // 0010011
+   load := new Is[7, 3]<'G>(opcode.out);       // 0000011
+   store := new Is[7, 35]<'G>(opcode.out);     // 0100011
+   branch := new Is[7, 99]<'G>(opcode.out);    // 1100011
+   jal := new Is[7, 111]<'G>(opcode.out);      // 1101111
+   jalr := new Is[7, 103]<'G>(opcode.out);     // 1100111
+   lui := new Is[7, 55]<'G>(opcode.out);       // 0110111
+   auipc := new Is[7, 23]<'G>(opcode.out);     // 0010111
+
+   bit30 := new Select[32, 30]<'G>(instr);
+   shift_right := new Is[3, 5]<'G>(funct3_f.out);
+   alt_op := new Or[1]<'G>(op.out, shift_right.out);
+   alt_f := new And[1]<'G>(bit30.out, alt_op.out);
+   store_branch := new Or[1]<'G>(store.out, branch.out);
+   reads2 := new Or[1]<'G>(op.out, store_branch.out);
+   imm_load := new Or[1]<'G>(op_imm.out, load.out);
+   imm_load_jalr := new Or[1]<'G>(imm_load.out, jalr.out);
+   reads1 := new Or[1]<'G>(reads2.out, imm_load_jalr.out);
+   // (FENCE writes too, but its rd is x0.)
+   writes := new Not[1]<'G>(store_branch.out);
+   not_op := new Not[1]<'G>(op.out);
+   upper := new Or[1]<'G>(lui.out, auipc.out);
+
+   // Immediates.
+   zero1 := new Const[1, 0]<'G>();
+   zero12 := new Const[12, 0]<'G>();
+   b31 := new Select[32, 31]<'G>(instr);
+   b20 := new Select[32, 20]<'G>(instr);
+   b7 := new Select[32, 7]<'G>(instr);
+   f31_25 := new Slice[32, 31, 25]<'G>(instr);
+   f31_20 := new Slice[32, 31, 20]<'G>(instr);
+   f31_12 := new Slice[32, 31, 12]<'G>(instr);
+   f30_25 := new Slice[32, 30, 25]<'G>(instr);
+   f30_21 := new Slice[32, 30, 21]<'G>(instr);
+   f19_12 := new Slice[32, 19, 12]<'G>(instr);
+   f11_7 := new Slice[32, 11, 7]<'G>(instr);
+   f11_8 := new Slice[32, 11, 8]<'G>(instr);
+   i_imm := new SignExtend[12, 32]<'G>(f31_20.out);
+   s12 := new Concat[7, 5]<'G>(f31_25.out, f11_7.out);
+   s_imm := new SignExtend[12, 32]<'G>(s12.out);
+   b2 := new Concat[1, 1]<'G>(b31.out, b7.out);
+   b8 := new Concat[2, 6]<'G>(b2.out, f30_25.out);
+   b12 := new Concat[8, 4]<'G>(b8.out, f11_8.out);
+   b13 := new Concat[12, 1]<'G>(b12.out, zero1.out);
+   b_imm := new SignExtend[13, 32]<'G>(b13.out);
+   u_imm := new Concat[20, 12]<'G>(f31_12.out, zero12.out);
+   j9 := new Concat[1, 8]<'G>(b31.out, f19_12.out);
+   j10 := new Concat[9, 1]<'G>(j9.out, b20.out);
+   j20 := new Concat[10, 10]<'G>(j10.out, f30_21.out);
+   j21 := new Concat[20, 1]<'G>(j20.out, zero1.out);
+   j_imm := new SignExtend[21, 32]<'G>(j21.out);
+   imm_s := new Mux[32]<'G>(store.out, s_imm.out, i_imm.out);
+   imm_b := new Mux[32]<'G>(branch.out, b_imm.out, imm_s.out);
+   imm_u := new Mux[32]<'G>(upper.out, u_imm.out, imm_b.out);
+   imm_j := new Mux[32]<'G>(jal.out, j_imm.out, imm_u.out);
+
+   rd = rd_f.out;
+   rs1 = rs1_f.out;
+   rs2 = rs2_f.out;
+   funct3 = funct3_f.out;
+   alt = alt_f.out;
+   imm = imm_j.out;
+   reads_rs1 = reads1.out;
+   reads_rs2 = reads2.out;
+   reg_write = writes.out;
+   use_imm = not_op.out;
+   is_load = load.out;
+   is_store = store.out;
+   is_branch = branch.out;
+   is_jal = jal.out;
+   is_jalr = jalr.out;
+   is_lui = lui.out;
+   is_auipc = auipc.out;
+}
+
+// Signed and unsigned less-than.
+comp Compare[W]<'G: 1>(a: ['G, 'G+1] W, b: ['G, 'G+1] W) -> (lt: ['G, 'G+1] 1, ltu: ['G, 'G+1] 1) where W > 1 {
+   below := new Lt[W]<'G>(a, b);
+   a_neg := new Select[W, W-1]<'G>(a);
+   b_neg := new Select[W, W-1]<'G>(b);
+   signs_differ := new Xor[1]<'G>(a_neg.out, b_neg.out);
+   signed := new Mux[1]<'G>(signs_differ.out, a_neg.out, below.out);
+   lt = signed.out;
+   ltu = below.out;
+}
+
+// The number of zero bits before the first one bit of a 2^K-bit value, from the MSB (T = 0) or the LSB (T = 1).
+comp CountZeros[K, T]<'G: 1>(in: ['G, 'G+1] N) -> (out: ['G, 'G+1] K+1) with {
+   let N = pow2(K);
+} where K >= 0 {
+   assume N == pow2(K);
+   if K == 0 {
+      zero := new Not[1]<'G>(in);
+      out = zero.out;
+   } else {
+      let H = pow2(K-1);
+      assume H > 0;  // (The solver knows nothing of pow2's sign.)
+      lo := new Slice[N, H-1, 0]<'G>(in);
+      hi := new Slice[N, N-1, H]<'G>(in);
+      bundle half[2]: ['G, 'G+1] H;  // Scanned first, then second.
+      if T == 0 {
+         half{0} = hi.out;
+         half{1} = lo.out;
+      } else {
+         half{0} = lo.out;
+         half{1} = hi.out;
+      }
+      first := new CountZeros[K-1, T]<'G>(half{0});
+      second := new CountZeros[K-1, T]<'G>(half{1});
+      all_zero := new Select[K, K-1]<'G>(first.out);  // (Counts H.)
+      none := new Const[K, 0]<'G>();
+      more := new Mux[K]<'G>(all_zero.out, second.out, none.out);
+      sum := new Add[K, K+1]<'G>(first.out, more.out);
+      out = sum.out;
+   }
+}
+
+// The number of one bits of a 2^K-bit value.
+comp Popcount[K]<'G: 1>(in: ['G, 'G+1] N) -> (out: ['G, 'G+1] K+1) with {
+   let N = pow2(K);
+} where K >= 0 {
+   assume N == pow2(K);
+   if K == 0 {
+      out = in;
+   } else {
+      let H = pow2(K-1);
+      assume H > 0;  // (The solver knows nothing of pow2's sign.)
+      lo := new Slice[N, H-1, 0]<'G>(in);
+      hi := new Slice[N, N-1, H]<'G>(in);
+      count_lo := new Popcount[K-1]<'G>(lo.out);
+      count_hi := new Popcount[K-1]<'G>(hi.out);
+      sum := new Add[K, K+1]<'G>(count_lo.out, count_hi.out);
+      out = sum.out;
+   }
+}
+
+// RV32I's, Zba's and Zbb's register-register and register-immediate operations.
+comp Alu<'G: 1>(
+   funct3: ['G, 'G+1] 3,
+   alt: ['G, 'G+1] 1,  // SUB/SRA; ANDN/ORN/XNOR.
+   use_imm: ['G, 'G+1] 1,
+   funct7: ['G, 'G+1] 7,
+   a: ['G, 'G+1] 32,
+   b: ['G, 'G+1] 32,
+) -> (
+   out: ['G, 'G+1] 32,
+) {
+   bundle result[8]: ['G, 'G+1] 32;  // By funct3.
+   add := new Add[32]<'G>(a, b);
+   sub := new Sub[32]<'G>(a, b);
+   add_sub := new Mux[32]<'G>(alt, sub.out, add.out);
+   shamt := new Slice[32, 4, 0]<'G>(b);
+   shamt32 := new ZeroExtend[5, 32]<'G>(shamt.out);
+   sll := new ShiftLeft[32, 5]<'G>(a, shamt.out);
+   cmp := new Compare[32]<'G>(a, b);
+   slt := new ZeroExtend[1, 32]<'G>(cmp.lt);
+   sltu := new ZeroExtend[1, 32]<'G>(cmp.ltu);
+   invert := new SignExtend[1, 32]<'G>(alt);
+   b_logic := new Xor[32]<'G>(b, invert.out);  // ~b for ANDN, ORN, XNOR.
+   xor := new Xor[32]<'G>(a, b_logic.out);
+   srl := new ShiftRight[32, 5]<'G>(a, shamt.out);
+   sra := new ArithShiftRight[32]<'G>(a, shamt32.out);
+   sr := new Mux[32]<'G>(alt, sra.out, srl.out);
+   or := new Or[32]<'G>(a, b_logic.out);
+   and := new And[32]<'G>(a, b_logic.out);
+   result{0} = add_sub.out;
+   result{1} = sll.out;
+   result{2} = slt.out;
+   result{3} = sltu.out;
+   result{4} = xor.out;
+   result{5} = sr.out;
+   result{6} = or.out;
+   result{7} = and.out;
+   base := new Pick[32, 3]<'G>(funct3, result{0..8});
+
+   // Zba and Zbb (except ANDN, ORN and XNOR, above), told apart by funct3 and funct7's bits 29, 27 and 25 (only
+   // meaningful for OP, and for OP-IMM's funct3 1 and 5).
+   bundle zb_result[8]: ['G, 'G+1] 32;  // By funct3.
+   f3_lo := new Slice[3, 1, 0]<'G>(funct3);
+   f7_imm := new Is[2, 1]<'G>(f3_lo.out);
+   use_reg := new Not[1]<'G>(use_imm);
+   has_f7 := new Or[1]<'G>(use_reg.out, f7_imm.out);
+   b29 := new Select[7, 4]<'G>(funct7);
+   b27 := new Select[7, 2]<'G>(funct7);
+   b25 := new Select[7, 0]<'G>(funct7);
+   b29_27 := new Or[1]<'G>(b29.out, b27.out);
+   zb_f7 := new Or[1]<'G>(b29_27.out, b25.out);
+   zb := new And[1]<'G>(has_f7.out, zb_f7.out);
+   // SH1ADD, SH2ADD, SH3ADD: shift by funct3[2:1].
+   sh := new Slice[3, 2, 1]<'G>(funct3);
+   a_sh := new ShiftLeft[32, 2]<'G>(a, sh.out);
+   sh_add := new Add[32]<'G>(a_sh.out, b);
+   // MIN, MINU, MAX, MAXU: unsigned by funct3[0], max by funct3[1].
+   unsigned := new Select[3, 0]<'G>(funct3);
+   max := new Select[3, 1]<'G>(funct3);
+   less := new Mux[1]<'G>(unsigned.out, cmp.ltu, cmp.lt);
+   take_a := new Xor[1]<'G>(less.out, max.out);
+   minmax := new Mux[32]<'G>(take_a.out, a, b);
+   // ROL, ROR, RORI: a rotate right ({a, a} shifted), by -shamt for ROL (funct3[2] = 0).
+   right := new Select[3, 2]<'G>(funct3);
+   zero5 := new Const[5, 0]<'G>();
+   neg_shamt := new Sub[5]<'G>(zero5.out, shamt.out);
+   rot_amt := new Mux[5]<'G>(right.out, shamt.out, neg_shamt.out);
+   aa := new Concat[32, 32]<'G>(a, a);
+   rot64 := new ShiftRight[64, 5]<'G>(aa.out, rot_amt.out);
+   rot := new Slice[64, 31, 0]<'G>(rot64.out);
+   // The unary ones, by rs2 (b[2:0] for OP-IMM): CLZ, CTZ, CPOP, -, SEXT.B, SEXT.H, -, -.
+   bundle unary[8]: ['G, 'G+1] 32;
+   clz := new CountZeros[5, 0]<'G>(a);
+   ctz := new CountZeros[5, 1]<'G>(a);
+   cpop := new Popcount[5]<'G>(a);
+   lo8 := new Slice[32, 7, 0]<'G>(a);
+   lo16 := new Slice[32, 15, 0]<'G>(a);
+   clz32 := new ZeroExtend[6, 32]<'G>(clz.out);
+   ctz32 := new ZeroExtend[6, 32]<'G>(ctz.out);
+   cpop32 := new ZeroExtend[6, 32]<'G>(cpop.out);
+   sext_b := new SignExtend[8, 32]<'G>(lo8.out);
+   sext_h := new SignExtend[16, 32]<'G>(lo16.out);
+   zext_h := new ZeroExtend[16, 32]<'G>(lo16.out);
+   unary{0} = clz32.out;
+   unary{1} = ctz32.out;
+   unary{2} = cpop32.out;
+   unary{3} = clz32.out;
+   unary{4} = sext_b.out;
+   unary{5} = sext_h.out;
+   unary{6} = clz32.out;
+   unary{7} = clz32.out;
+   rs2 := new Slice[32, 2, 0]<'G>(b);
+   pick_unary := new Pick[32, 3]<'G>(rs2.out, unary{0..8});
+   // REV8 and ORC.B, by byte: ConcatBundle puts element 0 in the MSBs.
+   bundle rev8[4]: ['G, 'G+1] 8;
+   bundle orc_b[4]: ['G, 'G+1] 8;
+   for i in 0..4 {
+      byte := new Slice[32, 8*i+7, 8*i]<'G>(a);
+      rev8{i} = byte.out;
+      any := new ReduceOr[8]<'G>(byte.out);
+      ones := new SignExtend[1, 8]<'G>(any.out);
+      orc_b{3-i} = ones.out;
+   }
+   rev8_w := new ConcatBundle[8, 4]<'G>(rev8{0..4});
+   orc_b_w := new ConcatBundle[8, 4]<'G>(orc_b{0..4});
+   // By funct3: 1: ROL or the unary ones; 5: MINU, REV8, ORC.B, ROR or RORI; 2, 4, 6, 7: MIN(U)/MAX(U) (b25), ZEXT.H
+   // (b27) or SHnADD.
+   bytes := new Mux[32]<'G>(alt, rev8_w.out, orc_b_w.out);
+   f3_1 := new Mux[32]<'G>(use_imm, pick_unary.out, rot.out);
+   b27_5 := new Mux[32]<'G>(b27.out, bytes.out, rot.out);
+   f3_5 := new Mux[32]<'G>(b25.out, minmax.out, b27_5.out);
+   b27_even := new Mux[32]<'G>(b27.out, zext_h.out, sh_add.out);
+   other := new Mux[32]<'G>(b25.out, minmax.out, b27_even.out);
+   zb_result{0} = other.out;
+   zb_result{1} = f3_1.out;
+   zb_result{2} = other.out;
+   zb_result{3} = other.out;
+   zb_result{4} = other.out;
+   zb_result{5} = f3_5.out;
+   zb_result{6} = other.out;
+   zb_result{7} = other.out;
+   zb_pick := new Pick[32, 3]<'G>(funct3, zb_result{0..8});
+   result_out := new Mux[32]<'G>(zb.out, zb_pick.out, base.out);
+   out = result_out.out;
+}
+
+comp BranchTaken<'G: 1>(funct3: ['G, 'G+1] 3, a: ['G, 'G+1] 32, b: ['G, 'G+1] 32) -> (taken: ['G, 'G+1] 1) {
+   bundle test[4]: ['G, 'G+1] 1;  // By funct3[2:1]: BEQ, -, BLT, BLTU.
+   eq := new Eq[32]<'G>(a, b);
+   cmp := new Compare[32]<'G>(a, b);
+   test{0} = eq.out;
+   test{1} = eq.out;
+   test{2} = cmp.lt;
+   test{3} = cmp.ltu;
+   kind := new Slice[3, 2, 1]<'G>(funct3);
+   pick := new Pick[1, 2]<'G>(kind.out, test{0..4});
+   negate := new Select[3, 0]<'G>(funct3);  // BNE, BGE, BGEU.
+   t := new Xor[1]<'G>(pick.out, negate.out);
+   taken = t.out;
+}
+
+comp LoadExtend<'G: 1>(funct3: ['G, 'G+1] 3, offset: ['G, 'G+1] 2, rdata: ['G, 'G+1] 32) -> (out: ['G, 'G+1] 32) {
+   bundle loaded[8]: ['G, 'G+1] 32;  // By funct3: LB, LH, LW, -, LBU, LHU, -, -.
+   zero3 := new Const[3, 0]<'G>();
+   offset_bits := new Concat[2, 3]<'G>(offset, zero3.out);
+   word := new ShiftRight[32, 5]<'G>(rdata, offset_bits.out);
+   lo8 := new Slice[32, 7, 0]<'G>(word.out);
+   lo16 := new Slice[32, 15, 0]<'G>(word.out);
+   lb := new SignExtend[8, 32]<'G>(lo8.out);
+   lh := new SignExtend[16, 32]<'G>(lo16.out);
+   lbu := new ZeroExtend[8, 32]<'G>(lo8.out);
+   lhu := new ZeroExtend[16, 32]<'G>(lo16.out);
+   loaded{0} = lb.out;
+   loaded{1} = lh.out;
+   loaded{2} = word.out;
+   loaded{3} = word.out;
+   loaded{4} = lbu.out;
+   loaded{5} = lhu.out;
+   loaded{6} = word.out;
+   loaded{7} = word.out;
+   pick := new Pick[32, 3]<'G>(funct3, loaded{0..8});
+   out = pick.out;
+}
+
+// Store data replicated into the byte lanes, and the lanes written.
+comp StoreFormat<'G: 1>(size: ['G, 'G+1] 2, offset: ['G, 'G+1] 2, data: ['G, 'G+1] 32) -> (
+   wdata: ['G, 'G+1] 32,
+   lanes: ['G, 'G+1] 4,
+) {
+   bundle by_size[4]: ['G, 'G+1] 32;
+   bundle mask[4]: ['G, 'G+1] 4;
+   lo8 := new Slice[32, 7, 0]<'G>(data);
+   lo16 := new Slice[32, 15, 0]<'G>(data);
+   b2 := new Concat[8, 8]<'G>(lo8.out, lo8.out);
+   b4 := new Concat[16, 16]<'G>(b2.out, b2.out);
+   h2 := new Concat[16, 16]<'G>(lo16.out, lo16.out);
+   by_size{0} = b4.out;
+   by_size{1} = h2.out;
+   by_size{2} = data;
+   by_size{3} = data;
+   byte_mask := new Const[4, 1]<'G>();
+   half_mask := new Const[4, 3]<'G>();
+   word_mask := new Const[4, 15]<'G>();
+   mask{0} = byte_mask.out;
+   mask{1} = half_mask.out;
+   mask{2} = word_mask.out;
+   mask{3} = word_mask.out;
+   pick_data := new Pick[32, 2]<'G>(size, by_size{0..4});
+   pick_mask := new Pick[4, 2]<'G>(size, mask{0..4});
+   shifted := new ShiftLeft[4, 2]<'G>(pick_mask.out, offset);
+   wdata = pick_data.out;
+   lanes = shifted.out;
+}
+
+// An EX operand: forwarded from WB, else the value read in ID. (wb_writes includes rd != 0.)
+comp Forward[K]<'G: 1>(
+   r: ['G, 'G+1] K,
+   id_val: ['G, 'G+1] 32,
+   wb_writes: ['G, 'G+1] 1,
+   wb_rd: ['G, 'G+1] K,
+   wb_result: ['G, 'G+1] 32,
+) -> (
+   out: ['G, 'G+1] 32,
+) where K > 0 {
+   wb_match := new Eq[K]<'G>(wb_rd, r);
+   from_wb := new And[1]<'G>(wb_writes, wb_match.out);
+   v := new Mux[32]<'G>(from_wb.out, wb_result, id_val);
+   out = v.out;
+}
+// END-CORE
+
+comp Riscv[?NREGS=32]<'G: 1>(
+   imem_data: ['G, 'G+1] 32,
+   dmem_rdata: ['G, 'G+1] 32,
+   dmem_ready: ['G, 'G+1] 1,
+) -> (
+   imem_addr: ['G, 'G+1] 32,
+   dmem_addr: ['G, 'G+1] 32,
+   dmem_wstrb: ['G, 'G+1] 4,
+   dmem_wdata: ['G, 'G+1] 32,
+) with {
+   let K = log2(NREGS);
+} where K > 0, K <= 5, NREGS == pow2(K) {
+   // BEGIN-CORE
+   // Pipeline registers (Hold[W, 1] resets to 0; Hold[W, 0] isn't reset) are named for the stage they feed, and all
+   // hold while a load or store in MEM waits for dmem_ready. Valid bits are folded into the flags that use them:
+   // ex_valid, mem_writes/mem_loads/mem_stores/mem_redirect, wb_writes.
+   four := new Const[32, 4]<'G>();
+
+   // IF
+   pc := new Hold[32, 1]<'G>(wait.out, next_pc.out);
+   pc4 := new Add[32]<'G>(pc.prev, four.out);
+   pc_held := new Mux[32]<'G>(stall.out, pc.prev, pc4.out);
+   next_pc := new Mux[32]<'G>(mem_redirect.prev, mem_target.prev, pc_held.out);
+   // IF -> ID: hold on a stall, redirect or wait; squash on a redirect.
+   not_stall := new Not[1]<'G>(stall.out);
+   not_redirect := new Not[1]<'G>(mem_redirect.prev);
+   id_keep := new Or[1]<'G>(not_stall.out, id_valid.prev);
+   id_valid_in := new And[1]<'G>(not_redirect.out, id_keep.out);
+   id_valid := new Hold[1, 1]<'G>(wait.out, id_valid_in.out);
+   id_hold := new Or[1]<'G>(squash.out, wait.out);
+   id_pc := new Hold[32]<'G>(id_hold.out, pc.prev);
+   id_instr := new Hold[32]<'G>(id_hold.out, imem_data);
+
+   // ID
+   dec := new Decode[K]<'G>(id_instr.prev);
+   rf := new RegFile[K]<'G>(wb_writes.prev, wb_rd.prev, wb_result.prev, dec.rs1, dec.rs2);
+   // Stall on a dependency on the instruction in EX (no forwarding from MEM).
+   ex_rd_nonzero := new ReduceOr[K]<'G>(ex_rd.prev);
+   rs1_match := new Eq[K]<'G>(dec.rs1, ex_rd.prev);
+   rs2_match := new Eq[K]<'G>(dec.rs2, ex_rd.prev);
+   uses1 := new And[1]<'G>(dec.reads_rs1, rs1_match.out);
+   uses2 := new And[1]<'G>(dec.reads_rs2, rs2_match.out);
+   uses := new Or[1]<'G>(uses1.out, uses2.out);
+   hazard := new And[1]<'G>(ex_writes.out, uses.out);
+   stall := new And[1]<'G>(id_valid.prev, hazard.out);
+   // ID -> EX: a bubble on a stall or redirect.
+   squash := new Or[1]<'G>(stall.out, mem_redirect.prev);
+   not_squash := new Not[1]<'G>(squash.out);
+   ex_valid_in := new And[1]<'G>(id_valid.prev, not_squash.out);
+   ex_valid := new Hold[1, 1]<'G>(wait.out, ex_valid_in.out);
+   ex_pc := new Hold[32, 0]<'G>(wait.out, id_pc.prev);
+   ex_imm := new Hold[32, 0]<'G>(wait.out, dec.imm);
+   ex_rd := new Hold[K, 0]<'G>(wait.out, dec.rd);
+   ex_rs1 := new Hold[K, 0]<'G>(wait.out, dec.rs1);
+   ex_rs2 := new Hold[K, 0]<'G>(wait.out, dec.rs2);
+   ex_rs1_val := new Hold[32, 0]<'G>(wait.out, rf.rs1_val);
+   ex_rs2_val := new Hold[32, 0]<'G>(wait.out, rf.rs2_val);
+   ex_funct3 := new Hold[3, 0]<'G>(wait.out, dec.funct3);
+   ex_alt := new Hold[1, 0]<'G>(wait.out, dec.alt);
+   ex_reg_write := new Hold[1, 0]<'G>(wait.out, dec.reg_write);
+   ex_use_imm := new Hold[1, 0]<'G>(wait.out, dec.use_imm);
+   ex_is_load := new Hold[1, 0]<'G>(wait.out, dec.is_load);
+   ex_is_store := new Hold[1, 0]<'G>(wait.out, dec.is_store);
+   ex_is_branch := new Hold[1, 0]<'G>(wait.out, dec.is_branch);
+   ex_is_jal := new Hold[1, 0]<'G>(wait.out, dec.is_jal);
+   ex_is_jalr := new Hold[1, 0]<'G>(wait.out, dec.is_jalr);
+   ex_is_lui := new Hold[1, 0]<'G>(wait.out, dec.is_lui);
+   ex_is_auipc := new Hold[1, 0]<'G>(wait.out, dec.is_auipc);
+
+   // EX
+   a := new Forward[K]<'G>(ex_rs1.prev, ex_rs1_val.prev, wb_writes.prev, wb_rd.prev, wb_result.prev);
+   b := new Forward[K]<'G>(ex_rs2.prev, ex_rs2_val.prev, wb_writes.prev, wb_rd.prev, wb_result.prev);
+   op_b := new Mux[32]<'G>(ex_use_imm.prev, ex_imm.prev, b.out);
+   funct7 := new Slice[32, 11, 5]<'G>(ex_imm.prev);  // (The I-immediate holds funct7 for OP too.)
+   alu := new Alu<'G>(ex_funct3.prev, ex_alt.prev, ex_use_imm.prev, funct7.out, a.out, op_b.out);
+   branch := new BranchTaken<'G>(ex_funct3.prev, a.out, b.out);
+   jump := new Or[1]<'G>(ex_is_jal.prev, ex_is_jalr.prev);
+   branches := new And[1]<'G>(ex_is_branch.prev, branch.taken);
+   transfer := new Or[1]<'G>(jump.out, branches.out);
+   // A redirect from MEM squashes the instruction in EX.
+   ex_live := new And[1]<'G>(ex_valid.prev, not_redirect.out);
+   taken := new And[1]<'G>(ex_live.out, transfer.out);
+   a_imm := new Add[32]<'G>(a.out, ex_imm.prev);  // Load/store address; JALR target (bit 0 cleared).
+   pc_imm := new Add[32]<'G>(ex_pc.prev, ex_imm.prev);  // Branch/JAL target; AUIPC.
+   link := new Add[32]<'G>(ex_pc.prev, four.out);
+   a_imm_hi := new Slice[32, 31, 1]<'G>(a_imm.out);
+   zero1 := new Const[1, 0]<'G>();
+   jalr_target := new Concat[31, 1]<'G>(a_imm_hi.out, zero1.out);
+   target := new Mux[32]<'G>(ex_is_jalr.prev, jalr_target.out, pc_imm.out);
+   r_auipc := new Mux[32]<'G>(ex_is_auipc.prev, pc_imm.out, alu.out);
+   r_lui := new Mux[32]<'G>(ex_is_lui.prev, ex_imm.prev, r_auipc.out);
+   r_link := new Mux[32]<'G>(jump.out, link.out, r_lui.out);
+   mem_op := new Or[1]<'G>(ex_is_load.prev, ex_is_store.prev);
+   result := new Mux[32]<'G>(mem_op.out, a_imm.out, r_link.out);
+   // EX -> MEM
+   ex_rd_writes := new And[1]<'G>(ex_reg_write.prev, ex_rd_nonzero.out);
+   ex_writes := new And[1]<'G>(ex_live.out, ex_rd_writes.out);
+   ex_stores := new And[1]<'G>(ex_live.out, ex_is_store.prev);
+   ex_loads := new And[1]<'G>(ex_live.out, ex_is_load.prev);
+   mem_redirect := new Hold[1, 1]<'G>(wait.out, taken.out);
+   mem_target := new Hold[32, 0]<'G>(wait.out, target.out);
+   mem_writes := new Hold[1, 1]<'G>(wait.out, ex_writes.out);
+   mem_stores := new Hold[1, 1]<'G>(wait.out, ex_stores.out);
+   mem_loads := new Hold[1, 1]<'G>(wait.out, ex_loads.out);
+   mem_rd := new Hold[K, 0]<'G>(wait.out, ex_rd.prev);
+   mem_funct3 := new Hold[3, 0]<'G>(wait.out, ex_funct3.prev);
+   mem_result := new Hold[32, 0]<'G>(wait.out, result.out);
+   mem_store_data := new Hold[32, 0]<'G>(wait.out, b.out);
+
+   // MEM (and a taken control transfer redirects fetch, above)
+   offset := new Slice[32, 1, 0]<'G>(mem_result.prev);
+   size := new Slice[3, 1, 0]<'G>(mem_funct3.prev);
+   loaded := new LoadExtend<'G>(mem_funct3.prev, offset.out, dmem_rdata);
+   wb_value := new Mux[32]<'G>(mem_loads.prev, loaded.out, mem_result.prev);
+   store := new StoreFormat<'G>(size.out, offset.out, mem_store_data.prev);
+   no_lanes := new Const[4, 0]<'G>();
+   wstrb := new Mux[4]<'G>(mem_stores.prev, store.lanes, no_lanes.out);
+   // A load or store waits for dmem_ready, holding the whole pipeline.
+   mem_access := new Or[1]<'G>(mem_loads.prev, mem_stores.prev);
+   not_ready := new Not[1]<'G>(dmem_ready);
+   wait := new And[1]<'G>(mem_access.out, not_ready.out);
+   // MEM -> WB
+   wb_writes := new Hold[1, 1]<'G>(wait.out, mem_writes.prev);
+   wb_rd := new Hold[K, 0]<'G>(wait.out, mem_rd.prev);
+   wb_result := new Hold[32, 0]<'G>(wait.out, wb_value.out);
+   // (WB: the register file's write port, above.)
+   // END-CORE
+
+   imem_addr = pc.prev;
+   dmem_addr = mem_result.prev;
+   dmem_wdata = store.wdata;
+   dmem_wstrb = wstrb.out;
+}
+
+#[toplevel]
+comp riscv_dut<'G: 1>(
+   imem_data: ['G, 'G+1] 32,
+   dmem_rdata: ['G, 'G+1] 32,
+   dmem_ready: ['G, 'G+1] 1,
+) -> (
+   imem_addr: ['G, 'G+1] 32,
+   dmem_addr: ['G, 'G+1] 32,
+   dmem_wstrb: ['G, 'G+1] 4,
+   dmem_wdata: ['G, 'G+1] 32,
+) {
+   core := new Riscv[16]<'G>(imem_data, dmem_rdata, dmem_ready);  // RV32E.
+   imem_addr = core.imem_addr;
+   dmem_addr = core.dmem_addr;
+   dmem_wstrb = core.dmem_wstrb;
+   dmem_wdata = core.dmem_wdata;
+}
+// END-COMPONENT

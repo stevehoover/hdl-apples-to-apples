@@ -98,6 +98,6 @@ executables and dropped mains, feedback wires, `equal`).
 | | hardcaml | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 11,279 / 2,465 / 458 / 11,525 / 11,597 | 11,975 / 3,873 / 398 / 12,123 / 12,123 |
-| sky130 area (µm²) / flops | 1,247,321 / 30,112 | 1,262,318 / 30,116 |
+| sky130 area (µm²) / flops | 1,307,852 / 30,112 | 1,262,318 / 30,116 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 177.7461 / 44.8499 | 174.978 / 47.338 |
+| Power / tool-gated power (mW) | 153.7033 / 23.8814 | 174.978 / 47.338 |

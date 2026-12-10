@@ -1,0 +1,61 @@
+diff -ruN 3/Riscv.bsv 4/Riscv.bsv
+--- 3/Riscv.bsv	2026-12-09 23:58:01.015304879 -0500
++++ 4/Riscv.bsv	2026-12-09 23:59:22.622920229 -0500
+@@ -1,6 +1,6 @@
+ // The five-stage RV32I pipeline with Zba and Zbb (../SPEC.md), with nregs registers (RV32E: 16), in Bluespec
+ // SystemVerilog: a rule per stage. Stages pass instructions forward through pipeline registers (a valid bit and an
+-// unreset payload), and signals backward (WB's register write for write-through and forwarding, EX's redirect, ID's
++// unreset payload), and signals backward (WB's register write for write-through and forwarding, MEM's redirect, ID's
+ // stall) through wires, so bsc schedules the stages in reverse order (WB, MEM, EX, ID, IF): each stage reads the
+ // register it consumes before the stage before writes it.
+ package Riscv;
+@@ -42,6 +42,7 @@
+    Maybe#(RIdx#(nregs)) dst;
+    Word result;  // The ALU result, link address or load/store address.
+    Word storeData;
++   Maybe#(Word) redirect;  // A taken control transfer's target.
+ } ToMem#(numeric type nregs) deriving (Bits);
+ typedef struct {RIdx#(nregs) rd; Word value;} RegWrite#(numeric type nregs) deriving (Bits);  // To WB.
+ 
+@@ -158,7 +159,7 @@
+    Wire#(Word) imem <- mkBypassWire;
+    Wire#(Word) dmem <- mkBypassWire;
+    RWire#(RegWrite#(nregs)) wbWrite <- mkRWire;  // WB's register write, for write-through (ID) and forwarding (EX).
+-   RWire#(Word) redirect <- mkRWire;  // To the target of a taken control transfer in EX.
++   RWire#(Word) redirect <- mkRWire;  // To the target of a taken control transfer in MEM.
+    PulseWire stall <- mkPulseWire;  // ID reads EX's destination.
+ 
+    function Word readReg(RIdx#(nregs) r);
+@@ -179,6 +180,7 @@
+    endrule
+ 
+    rule doMemory;
++      if (memValid &&& mem.redirect matches tagged Valid .target) redirect.wset(target);
+       wbValid <= memValid && isValid(mem.dst);
+       wb <= RegWrite {rd: validValue(mem.dst),
+                       value: mem.op == Load ? loadValue(mem.funct3, mem.result, dmem) : mem.result};
+@@ -194,10 +196,11 @@
+          Auipc: ex.pc + ex.imm;
+          default: alu(ex.op == OpImm, ex.funct3, ex.funct7, a, ex.op == Op ? b : ex.imm);
+       endcase;
+-      if (exValid && (ex.op == Jal || ex.op == Jalr || ex.op == Branch && taken(ex.funct3, a, b)))
+-         redirect.wset(ex.op == Jalr ? (a + ex.imm) & ~1 : ex.pc + ex.imm);
+-      memValid <= exValid;
+-      mem <= ToMem {op: ex.op, funct3: ex.funct3, dst: ex.dst, result: result, storeData: b};
++      Bool jump = ex.op == Jal || ex.op == Jalr || ex.op == Branch && taken(ex.funct3, a, b);
++      Word target = ex.op == Jalr ? (a + ex.imm) & ~1 : ex.pc + ex.imm;
++      memValid <= exValid && !isValid(redirect.wget);
++      mem <= ToMem {op: ex.op, funct3: ex.funct3, dst: ex.dst, result: result, storeData: b,
++                    redirect: jump ? tagged Valid target : tagged Invalid};
+    endrule
+ 
+    rule doDecode;
+@@ -205,7 +208,7 @@
+       ToEx#(nregs) d = decode(id);
+       d.val1 = readReg(truncate(i.rs1));
+       d.val2 = readReg(truncate(i.rs2));
+-      Bool squashed = isValid(redirect.wget);  // (A redirect, e.g. by a JAL whose link ID reads, overrides the stall.)
++      Bool squashed = isValid(redirect.wget);  // (A redirect overrides the stall.)
+       Bool hazard = idValid && !squashed && exValid && isValid(ex.dst) && (ex.dst == d.src1 || ex.dst == d.src2);
+       if (hazard) stall.send;
+       exValid <= idValid && !hazard && !squashed;

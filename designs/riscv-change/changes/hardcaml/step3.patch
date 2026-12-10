@@ -1,0 +1,35 @@
+diff -ruN 2/riscv.ml 3/riscv.ml
+--- 2/riscv.ml	2026-12-09 23:57:18.309415852 -0500
++++ 3/riscv.ml	2026-12-09 23:58:37.590209631 -0500
+@@ -209,12 +209,10 @@
+       }
+     in
+     let e = ex.value in
+-    let stall = id.valid &: ex.valid &: e.kind.load &: (e.rd <>:. 0) &: ((rs1 ==: e.rd) |: (rs2 ==: e.rd)) in
+-    (* EX: operands from MEM, else WB, else as read in ID. *)
+-    let forward r v =
+-      let from valid rd = valid &: (rd ==: r) &: (r <>:. 0) in
+-      mux2 (from mem.valid mem.value.rd) mem.value.result (mux2 (from wb.valid wb.value.rd) wb.value.result v)
+-    in
++    (* ID waits for any result of the instruction in EX (there's no forwarding from MEM). *)
++    let stall = id.valid &: ex.valid &: (e.rd <>:. 0) &: ((rs1 ==: e.rd) |: (rs2 ==: e.rd)) in
++    (* EX: operands from WB, else as read in ID. *)
++    let forward r v = mux2 (wb_writes &: (wb.value.rd ==: r)) wb.value.result v in
+     let a = forward e.rs1 e.rs1_val in
+     let b = forward e.rs2 e.rs2_val in
+     let op_b = mux2 e.kind.op b e.imm in
+@@ -279,11 +277,10 @@
+     let wstrb =
+       mux size [ binary_to_onehot lane; mux lane.:[1, 1] [ of_int ~width:4 0b0011; of_int ~width:4 0b1100 ]; ones 4 ]
+     in
+-    (* Registers *)
+-    pc <== reg spec_clear ~enable:~:stall (mux2 redirect target (pc +:. 4));
+-    (* ID's payload holds on a redirect too. *)
++    (* Registers. A redirect overrides a stall (the stalled instruction is squashed); ID's payload holds on either. *)
++    pc <== reg spec_clear ~enable:(redirect |: ~:stall) (mux2 redirect target (pc +:. 4));
+     Id.Of_signal.assign id
+-      { valid = reg spec_clear ~enable:~:stall ~:redirect
++      { valid = reg spec_clear ~enable:(redirect |: ~:stall) ~:redirect
+       ; value = Fetched.Of_signal.reg ~enable:~:(stall |: redirect) spec { pc; instr = i.imem_data }
+       };
+     Ex.Of_signal.assign ex (pipe Decoded.Of_signal.reg { decoded with valid = decoded.valid &: ~:(redirect |: stall) });

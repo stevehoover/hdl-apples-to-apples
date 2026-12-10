@@ -1,0 +1,83 @@
+diff -ruN 4/riscv.py 5/riscv.py
+--- 4/riscv.py	2026-12-09 23:58:31.621225188 -0500
++++ 5/riscv.py	2026-12-09 23:59:35.272767842 -0500
+@@ -99,7 +99,7 @@
+ 
+ 
+ @block
+-def riscv_dut(clk, reset, imem_addr, imem_data, dmem_addr, dmem_wstrb, dmem_wdata, dmem_rdata, nregs=32):
++def riscv_dut(clk, reset, imem_addr, imem_data, dmem_addr, dmem_wstrb, dmem_wdata, dmem_rdata, dmem_ready, nregs=32):
+     # BEGIN-CORE
+     # nregs registers (32: RV32I; 16: RV32E), with r-bit indices (instructions naming others are unspecified).
+     r = (nregs - 1).bit_length()
+@@ -109,7 +109,7 @@
+     exe, mem = executed(r), executed(r, valid=flag())
+     ret, wb = retiring(r), retiring(r, valid=flag())
+     regs = [bits(32) for _ in range(nregs)]
+-    stall, redirect, hold = flag(), flag(), flag()
++    stall, redirect, dmem_wait, hold = flag(), flag(), flag(), flag()
+ 
+     # IF
+     # END-CORE
+@@ -355,6 +355,10 @@
+     def jump():
+         redirect.next = mem.valid and mem.jump
+ 
++    @always_comb
++    def wait_state():  # A load or store in MEM waits for dmem_ready, holding the whole pipeline.
++        dmem_wait.next = mem.valid and (mem.load or mem.store) and not dmem_ready
++
+     word, sd, offset = bits(32), mem.store_data, mem.result(2, 0)
+ 
+     @always_comb
+@@ -402,26 +406,29 @@
+         if wb.valid and wb.rd != 0:
+             regs[wb.rd].next = wb.result
+ 
+-    # Pipeline registers: the valid bits and PC (reset), and the reset-less rest; ID holds on a stall or redirect.
++    # Pipeline registers: the valid bits and PC (reset), and the reset-less rest; all hold while MEM waits, and ID
++    # also on a stall or redirect.
+     @always_comb
+     def id_hold():
+-        hold.next = stall or redirect
++        hold.next = stall or redirect or dmem_wait
+ 
+     @always_seq(clk.posedge, reset=reset)
+     def control():
+-        if redirect:
+-            pc.next = mem.target
+-            id_.valid.next = 0
+-        elif not stall:
+-            pc.next = pc + 4
+-            id_.valid.next = 1
+-        ex.valid.next = id_.valid and not stall and not redirect
+-        mem.valid.next = ex.valid and not redirect
+-        wb.valid.next = mem.valid
+-
+-    return (fetch, decode, hazard, operand, execute, bitmanip, compare, control_transfer, result, jump, align, access,
+-            data_addr, write_back, id_hold, control, register(clk, Bundle(pc=pc, instr=imem_data), id_, hold=hold),
+-            register(clk, dec, ex), register(clk, exe, mem), register(clk, ret, wb),
++        if not dmem_wait:
++            if redirect:
++                pc.next = mem.target
++                id_.valid.next = 0
++            elif not stall:
++                pc.next = pc + 4
++                id_.valid.next = 1
++            ex.valid.next = id_.valid and not stall and not redirect
++            mem.valid.next = ex.valid and not redirect
++            wb.valid.next = mem.valid
++
++    return (fetch, decode, hazard, operand, execute, bitmanip, compare, control_transfer, result, jump, wait_state,
++            align, access, data_addr, write_back, id_hold, control,
++            register(clk, Bundle(pc=pc, instr=imem_data), id_, hold=hold), register(clk, dec, ex, hold=dmem_wait),
++            register(clk, exe, mem, hold=dmem_wait), register(clk, ret, wb, hold=dmem_wait),
+             read_port(regs, rs1, wb, dec.rs1_val), read_port(regs, rs2, wb, dec.rs2_val),
+             forward(ex.rs1, ex.rs1_val, wb, a), forward(ex.rs2, ex.rs2_val, wb, b))
+     # END-CORE
+@@ -430,4 +437,4 @@
+ if __name__ == "__main__":
+     word = lambda width: Signal(intbv(0)[width:])
+     riscv_dut(Signal(bool(0)), ResetSignal(0, active=1, isasync=False), word(32), word(32), word(32), word(4),
+-              word(32), word(32), nregs=16).convert(hdl="Verilog", path=sys.argv[1], testbench=False)
++              word(32), word(32), Signal(bool(0)), nregs=16).convert(hdl="Verilog", path=sys.argv[1], testbench=False)

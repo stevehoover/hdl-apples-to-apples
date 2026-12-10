@@ -102,6 +102,13 @@ Output and quirks:
   per-state data (counters, shift registers) are separate `Always.Variable.reg`s. Constructors in `sm.switch` and
   `sm.set_next` resolve by type, unqualified. Later assignments in a `compile` block override earlier ones, as in
   a Verilog `always` block.
+- A pipeline-wide stall (riscv-change's `dmem_ready`): `Reg_spec.override ~global_enable` on the specs, ANDed with
+  each register's own `~enable`; `clear` still takes priority. The specs must then be made after the wires the
+  stall reads. (`multiport_memory` write ports ignore specs.)
+- A size parameter that sizes interface fields (`[@bits reg_bits]`) needs a functor around those interfaces and
+  `create`, and a functor argument has no default: the main applies it (`Make (struct let nregs = 16 end)`).
+- `Comb` has `leading_zeros`, `trailing_zeros`, `popcount` (result width `num_bits_to_represent` of the input's),
+  `rotl`/`rotr` (with `log_shift` for a variable amount) and `split_msb ~part_width:8` for byte operations.
 - Clock gating: none; enables are per-register (`reg spec ~enable x`). `Reg_spec.override ~global_enable` adds an
   enable to every register made from a spec, and `~clock` could take a hand-built gated clock, but there's no gate
   primitive, so there's no `@low-power` variant.

@@ -1,0 +1,87 @@
+diff -ruN 1/Riscv.scala 2/Riscv.scala
+--- 1/Riscv.scala	2026-12-09 23:42:39.867579594 -0500
++++ 2/Riscv.scala	2026-12-09 23:45:01.941254538 -0500
+@@ -1,4 +1,4 @@
+-// The five-stage RV32I/RV32E pipeline (../SPEC.md) in Chisel.
++// The five-stage RV32I/RV32E pipeline, with Zba and Zbb (../SPEC.md), in Chisel.
+ //> using scala 2.13.18
+ //> using dep org.chipsalliance::chisel:7.17.0
+ //> using plugin org.chipsalliance:::chisel-plugin:7.17.0
+@@ -22,6 +22,23 @@
+ }
+ import Opcode._
+ 
++// The Zba and Zbb operations, decoded from their RV32 encodings (`rori` is `ror` with an immediate); `Base` is any
++// other instruction (the RV32I ALU's, by funct3).
++object ZbOp extends ChiselEnum {
++  val Base, Sh1add, Sh2add, Sh3add, Andn, Orn, Xnor, Clz, Ctz, Cpop, Max, Maxu, Min, Minu, SextB, SextH, ZextH,
++    Rol, Ror, OrcB, Rev8 = Value
++  private def op(funct7: String, funct3: String) = BitPat(s"b$funct7??????????$funct3?????0110011")
++  private def opImm(imm: String, funct3: String) = BitPat(s"b$imm?????$funct3?????0010011")
++  val encodings = Seq(
++    op("0010000", "010") -> Sh1add, op("0010000", "100") -> Sh2add, op("0010000", "110") -> Sh3add,
++    op("0100000", "111") -> Andn, op("0100000", "110") -> Orn, op("0100000", "100") -> Xnor,
++    opImm("011000000000", "001") -> Clz, opImm("011000000001", "001") -> Ctz, opImm("011000000010", "001") -> Cpop,
++    op("0000101", "110") -> Max, op("0000101", "111") -> Maxu, op("0000101", "100") -> Min,
++    op("0000101", "101") -> Minu, opImm("011000000100", "001") -> SextB, opImm("011000000101", "001") -> SextH,
++    BitPat("b0000100_00000_?????_100_?????_0110011") -> ZextH, op("0110000", "001") -> Rol, op("0110000", "101") -> Ror,
++    opImm("0110000?????", "101") -> Ror, opImm("001010000111", "101") -> OrcB, opImm("011010011000", "101") -> Rev8)
++}
++
+ // Pipeline registers, named for the stage they feed, with `regBits`-bit register indices. `rd` is 0 for
+ // instructions that write no register.
+ class Fetched extends Bundle {
+@@ -34,6 +51,7 @@
+   val rd, rs1, rs2 = UInt(regBits.W)
+   val funct3 = UInt(3.W)
+   val alt = Bool()  // SUB/SRA.
++  val zb = ZbOp()
+ }
+ class Retiring(regBits: Int) extends Bundle {
+   val rd = UInt(regBits.W)
+@@ -100,6 +118,7 @@
+   dec.rd := Mux(op.isOneOf(Op, OpImm, Load, Jal, Jalr, Lui, Auipc), reg(7), 0.U)
+   dec.funct3 := funct3
+   dec.alt := inst(30) && (op === Op || funct3 === 5.U)
++  dec.zb := MuxCase(ZbOp.Base, ZbOp.encodings.map { case (pat, zb) => (inst === pat) -> zb })
+   dec.imm := MuxLookup(op, sext(inst(31, 20)))(Seq(
+     Store -> sext(Cat(inst(31, 25), inst(11, 7))),
+     Branch -> sext(Cat(inst(31), inst(7), inst(30, 25), inst(11, 8), 0.U(1.W))),
+@@ -133,6 +152,28 @@
+     5.U -> Mux(e.alt, (a.asSInt >> shamt).asUInt, a >> shamt),
+     6.U -> (a | opB),
+     7.U -> (a & opB)))
++  def bytes(x: UInt) = (0 until 4).map(i => x(8 * i + 7, 8 * i))  // Least significant first.
++  val zbAlu = MuxLookup(e.zb, alu)(Seq(
++    ZbOp.Sh1add -> ((a << 1)(31, 0) + opB),
++    ZbOp.Sh2add -> ((a << 2)(31, 0) + opB),
++    ZbOp.Sh3add -> ((a << 3)(31, 0) + opB),
++    ZbOp.Andn -> (a & ~opB),
++    ZbOp.Orn -> (a | ~opB),
++    ZbOp.Xnor -> ~(a ^ opB),
++    ZbOp.Clz -> PriorityEncoder(1.U(1.W) ## Reverse(a)),
++    ZbOp.Ctz -> PriorityEncoder(1.U(1.W) ## a),
++    ZbOp.Cpop -> PopCount(a),
++    ZbOp.Max -> Mux(a.asSInt > opB.asSInt, a, opB),
++    ZbOp.Maxu -> Mux(a > opB, a, opB),
++    ZbOp.Min -> Mux(a.asSInt < opB.asSInt, a, opB),
++    ZbOp.Minu -> Mux(a < opB, a, opB),
++    ZbOp.SextB -> sext(a(7, 0)),
++    ZbOp.SextH -> sext(a(15, 0)),
++    ZbOp.ZextH -> a(15, 0),
++    ZbOp.Rol -> a.rotateLeft(shamt),
++    ZbOp.Ror -> a.rotateRight(shamt),
++    ZbOp.OrcB -> Cat(bytes(a).reverse.map(byte => Fill(8, byte.orR))),
++    ZbOp.Rev8 -> Cat(bytes(a))))
+   val taken = MuxLookup(e.funct3, false.B)(Seq(
+     0.U -> (a === b),
+     1.U -> (a =/= b),
+@@ -174,7 +215,7 @@
+   mem.bits.load := e.op === Load
+   mem.bits.store := e.op === Store
+   mem.bits.funct3 := e.funct3
+-  mem.bits.result := MuxCase(alu, Seq(
++  mem.bits.result := MuxCase(zbAlu, Seq(
+     e.op.isOneOf(Load, Store) -> addr,
+     jump -> (e.pc + 4.U),
+     (e.op === Lui) -> e.imm,

@@ -1,0 +1,140 @@
+diff -ruN 1/riscv.prp 2/riscv.prp
+--- 1/riscv.prp	2026-12-10 00:10:03.053325548 -0500
++++ 2/riscv.prp	2026-12-10 00:12:16.543496808 -0500
+@@ -1,6 +1,6 @@
+-// The five-stage RV32I pipeline (../SPEC.md) in Pyrope: a register (a tuple) per stage boundary, read as its
+-// current value wherever the code is (a write lands at the cycle boundary), and `wire`s for the signals that earlier
+-// stages need from later ones.
++// The five-stage RV32I/RV32E pipeline with Zba and Zbb (../SPEC.md) in Pyrope: a register (a tuple) per stage
++// boundary, read as its current value wherever the code is (a write lands at the cycle boundary), and `wire`s for the
++// signals that earlier stages need from later ones.
+ 
+ // BEGIN-COMPONENT
+ // BEGIN-CORE
+@@ -9,7 +9,7 @@
+ // Pipeline registers, named for the stage they feed, with register numbers of type R. Register numbers are 0 for
+ // none (x0 reads 0, writes vanish); the register file is read with the raw fields.
+ type Id = (valid:Bool, pc:U32, instr:U32)
+-type Ex<R> = (valid:Bool, kind:Kind, pc:U32, imm:U32, rs1:R, rs2:R, rd:R, a:U32, b:U32, funct3:U3, alt:Bool)
++type Ex<R> = (valid:Bool, kind:Kind, pc:U32, imm:U32, rs1:R, rs2:R, rd:R, a:U32, b:U32, funct3:U3, f7:U7)
+ type Mem<R> = (valid:Bool, kind:Kind, rd:R, funct3:U3, result:U32, data:U32)
+ type Wb<R> = (valid:Bool, rd:R, result:U32)
+ // A register write in flight, for forwarding.
+@@ -20,17 +20,80 @@
+   o = if r != 0 and r == mem_w.rd { mem_w.value } elif r != 0 and r == wb_w.rd { wb_w.value } else { v }
+ }
+ 
+-comb alu(funct3:U3, alt:Bool, a:U32, b:U32) -> (r:U32) {
++// Zbb's unary instructions (OP-IMM, funct3 = 1, funct7 = 0ub0110000), selected by the rs2 field.
++comb unary(sel:U5, a:U32) -> (r:U32) {
++  mut clz:U6 = 32
++  mut ctz:U6 = 32
++  mut cpop:U6 = 0
++  for i in 0..<32 {
++    if a#[i] == 1 { clz = 31 - i }            // The highest set bit wins.
++    if a#[31 - i] == 1 { ctz = 31 - i }       // The lowest set bit wins.
++    wrap cpop = cpop + a#[i]
++  }
++  wrap r = match sel {
++    == 0 { clz }
++    == 1 { ctz }
++    == 2 { cpop }
++    == 4 { a#sext[0..<8] }
++    else { a#sext[0..<16] }
++  }
++}
++
++// The ALU, selected by funct3 and funct7 (f7: 0 for immediate instructions other than shifts and Zbb's, whose bits
++// there are immediate); imm marks OP-IMM.
++comb alu(funct3:U3, f7:U7, imm:Bool, a:U32, b:U32) -> (r:U32) {
+   const sh = b#[0..<5]
++  const sa = a#sext[0..<32]
++  const sb = b#sext[0..<32]
++  const rev8:U32 = (a#[24..<32], a#[16..<24], a#[8..<16], a#[0..<8])#[..]
++  mut orc:U32 = 0
++  for i in 0..<4 {
++    if a#[(8 * i)..<(8 * i + 8)] != 0 { orc |= 0xff << (8 * i) }
++  }
+   wrap r = match funct3 {
+-    == 0 { if alt { a - b } else { a + b } }
+-    == 1 { a << sh }
+-    == 2 { U32(a#sext[0..<32] < b#sext[0..<32]) }
++    == 0 { if f7 == 0ub0100000 { a - b } else { a + b } }
++    == 1 {
++      match f7 {
++        == 0ub0110000 { if imm { unary(sel=sh, a) } else { (a << sh) | (a >> (32 - sh)) } }
++        else { a << sh }
++      }
++    }
++    == 2 { if f7 == 0ub0010000 { (a << 1) + b } else { U32(sa < sb) } }
+     == 3 { U32(a < b) }
+-    == 4 { a ^ b }
+-    == 5 { if alt { a#sext[0..<32] >> sh } else { a >> sh } }
+-    == 6 { a | b }
+-    == 7 { a & b }
++    == 4 {
++      match f7 {
++        == 0ub0010000 { (a << 2) + b }
++        == 0ub0100000 { ~(a ^ b) }
++        == 0ub0000101 { if sa < sb { a } else { b } }
++        == 0ub0000100 { a#[0..<16] }
++        else { a ^ b }
++      }
++    }
++    == 5 {
++      match f7 {
++        == 0ub0100000 { sa >> sh }
++        == 0ub0110000 { (a >> sh) | (a << (32 - sh)) }
++        == 0ub0000101 { if a < b { a } else { b } }
++        == 0ub0010100 { orc }
++        == 0ub0110100 { rev8 }
++        else { a >> sh }
++      }
++    }
++    == 6 {
++      match f7 {
++        == 0ub0010000 { (a << 3) + b }
++        == 0ub0100000 { a | ~b }
++        == 0ub0000101 { if sa < sb { b } else { a } }
++        else { a | b }
++      }
++    }
++    == 7 {
++      match f7 {
++        == 0ub0100000 { a & ~b }
++        == 0ub0000101 { if a < b { b } else { a } }
++        else { a & b }
++      }
++    }
+   }
+ }
+ 
+@@ -53,7 +116,7 @@
+   type Reg = Unsigned(bits=std.clog2(NREGS))
+   reg pc:U32 = 0
+   reg id:Id = (valid=false, pc=nil, instr=nil)
+-  reg ex:Ex<Reg> = (valid=false, kind=nil, pc=nil, imm=nil, rs1=nil, rs2=nil, rd=nil, a=nil, b=nil, funct3=nil, alt=nil)
++  reg ex:Ex<Reg> = (valid=false, kind=nil, pc=nil, imm=nil, rs1=nil, rs2=nil, rd=nil, a=nil, b=nil, funct3=nil, f7=nil)
+   reg mem:Mem<Reg> = (valid=false, kind=nil, rd=nil, funct3=nil, result=nil, data=nil)
+   reg wb:Wb<Reg> = (valid=false, rd=nil, result=nil)
+   reg regs:[NREGS]U32:[ordering="fwd"] = nil  // Write-through: ID's reads see WB's write.
+@@ -107,7 +170,7 @@
+   stall = id.valid and ex.valid and ex.kind == Kind.Load and ex.rd != 0 and (rs1 == ex.rd or rs2 == ex.rd)
+   ex = (valid=id.valid and not stall and not redirect, kind=kind, pc=id.pc, imm=imm, rs1=rs1, rs2=rs2, rd=rd,
+         a=if ra == 0 { 0 } else { regs[ra] }, b=if rb == 0 { 0 } else { regs[rb] },
+-        funct3=funct3, alt=instr#[30] == 1 and (kind == Kind.Op or funct3 == 5))
++        funct3=funct3, f7=if kind == Kind.Op or funct3 in (1, 5) { instr#[25..<32] } else { 0 })
+ 
+   // ==== EX
+   const mem_w:Write<Reg> = (rd=if mem.valid { mem.rd } else { 0 }, value=mem.result)  // (A load's: see the stall.)
+@@ -118,8 +181,8 @@
+   wrap const pc_imm:U32 = ex.pc + ex.imm
+   wrap const addr:U32 = a + ex.imm
+   const result:U32 = match ex.kind {
+-    == Kind.Op { alu(funct3=ex.funct3, alt=ex.alt, a, b) }
+-    == Kind.Op_imm { alu(funct3=ex.funct3, alt=ex.alt, a, b=ex.imm) }
++    == Kind.Op { alu(funct3=ex.funct3, f7=ex.f7, imm=false, a, b) }
++    == Kind.Op_imm { alu(funct3=ex.funct3, f7=ex.f7, imm=true, a, b=ex.imm) }
+     in (Kind.Jal, Kind.Jalr) { link }
+     == Kind.Lui { ex.imm }
+     == Kind.Auipc { pc_imm }

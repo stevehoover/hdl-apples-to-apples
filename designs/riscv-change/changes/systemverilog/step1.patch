@@ -1,0 +1,93 @@
+diff -ruN 0/riscv.sv 1/riscv.sv
+--- 0/riscv.sv	2026-12-01 16:59:43.517591760 -0500
++++ 1/riscv.sv	2026-12-09 23:36:21.918342667 -0500
+@@ -1,6 +1,6 @@
+-// The five-stage RV32I pipeline (../SPEC.md) in SystemVerilog.
++// The five-stage RV32I pipeline (../SPEC.md) in SystemVerilog, with NREGS registers (RV32E: 16).
+ // BEGIN-COMPONENT
+-module riscv_dut (
++module riscv #(parameter int NREGS = 32, localparam int RW = $clog2(NREGS)) (
+    input  logic        clk, reset,
+    output logic [31:0] imem_addr,
+    input  logic [31:0] imem_data,
+@@ -23,20 +23,20 @@
+    typedef struct packed {
+       logic valid;
+       logic [31:0] pc, imm, rs1_val, rs2_val;
+-      logic [4:0] rd, rs1, rs2;
++      logic [RW-1:0] rd, rs1, rs2;
+       logic [2:0] funct3;
+       logic alt;  // SUB/SRA (instr[30]).
+       logic reg_write, use_imm, load, store, branch, jal, jalr, lui, auipc;
+    } ex_t;
+    typedef struct packed {
+       logic valid, reg_write, load, store;
+-      logic [4:0] rd;
++      logic [RW-1:0] rd;
+       logic [2:0] funct3;
+       logic [31:0] result, store_data;  // result: the ALU result, link address or load/store address.
+    } mem_t;
+    typedef struct packed {
+       logic valid, reg_write;
+-      logic [4:0] rd;
++      logic [RW-1:0] rd;
+       logic [31:0] result;
+    } wb_t;
+ 
+@@ -45,7 +45,7 @@
+    ex_t ex;
+    mem_t mem;
+    wb_t wb;
+-   logic [31:0] regs [1:31];
++   logic [31:0] regs [1:NREGS-1];
+ 
+    // IF
+    assign imem_addr = pc;
+@@ -54,7 +54,7 @@
+    ex_t dec;
+    logic [6:0] opcode;
+    logic reads_rs1, reads_rs2, stall;
+-   function automatic logic [31:0] read_reg(logic [4:0] r);
++   function automatic logic [31:0] read_reg(logic [RW-1:0] r);
+       return r == 0 ? 0 : wb.valid && wb.reg_write && wb.rd == r ? wb.result : regs[r];
+    endfunction
+    always_comb begin
+@@ -64,9 +64,9 @@
+       dec = '0;
+       dec.valid = id.valid;
+       dec.pc = id.pc;
+-      dec.rd = i[11:7];
+-      dec.rs1 = i[19:15];
+-      dec.rs2 = i[24:20];
++      dec.rd = i[7 +: RW];
++      dec.rs1 = i[15 +: RW];
++      dec.rs2 = i[20 +: RW];
+       dec.funct3 = i[14:12];
+       dec.alt = i[30] && (opcode == OP || i[14:12] == 3'b101);
+       dec.load = opcode == LOAD;
+@@ -97,7 +97,7 @@
+    // EX
+    logic [31:0] a, b, op_b, alu, target;
+    logic taken, redirect;
+-   function automatic logic [31:0] forward(logic [4:0] r, logic [31:0] val);
++   function automatic logic [31:0] forward(logic [RW-1:0] r, logic [31:0] val);
+       if (r != 0 && mem.valid && mem.reg_write && mem.rd == r) return mem.result;
+       if (r != 0 && wb.valid && wb.reg_write && wb.rd == r) return wb.result;
+       return val;
+@@ -178,3 +178,16 @@
+    // END-CORE
+ endmodule
+ // END-COMPONENT
++
++// The spec's riscv_dut: RV32E.
++module riscv_dut (
++   input  logic        clk, reset,
++   output logic [31:0] imem_addr,
++   input  logic [31:0] imem_data,
++   output logic [31:0] dmem_addr,
++   output logic [3:0]  dmem_wstrb,
++   output logic [31:0] dmem_wdata,
++   input  logic [31:0] dmem_rdata
++);
++   riscv #(.NREGS(16)) riscv (.*);
++endmodule

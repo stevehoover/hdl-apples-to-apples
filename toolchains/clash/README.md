@@ -75,6 +75,12 @@ Output goes to `<hdldir>/<Module>.<topEntity>/<name>.v` (plus a manifest), so `b
   flow's ABC (`&fraig -x`) ran for over 30 minutes. Type such operands at their width (`Signed 13`) and multiply
   with `mul` and `truncateB`, which keeps the 32-bit wraparound.
 - `rotateRight` takes the vector first (`rotateRight v 1`), unlike `shiftR`-style partial application.
+- `countLeadingZeros`, `countTrailingZeros` and `popCount` on a `BitVector` synthesize (riscv-change's Zbb), but
+  return `Int`, so `fromIntegral` leaves 64-bit nets in the Verilog for synthesis to trim. A `map` whose lambda
+  returns only literals (`\b -> if b == 0 then 0 else maxBound`) has an ambiguous element type: annotate the `Vec`.
+- One `Enable` for a whole pipeline (a stall that holds every stage, riscv-change's `dmem_ready`): `andEnable` scopes
+  the hidden enable over an expression, not a `where` block's bindings, so the riscv core passes `regEn ... advance`
+  to each register instead.
 - Backquoted `shiftR` is `infixl 8`, tighter than `*`: ``c * k `shiftR` 12`` is ``c * (k `shiftR` 12)``
   (jpeg-output's color conversion; it compiled and simulated wrong). Parenthesize.
 - `build.sh` compiles every top-level `.hs` as a design, and Clash rejects a module without a top entity, so a

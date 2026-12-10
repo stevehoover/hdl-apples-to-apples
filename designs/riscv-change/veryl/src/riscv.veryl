@@ -1,0 +1,323 @@
+// The five-stage RV32I pipeline (../../SPEC.md) in Veryl, with NREGS registers (RV32E: 16) and Zba/Zbb.
+// BEGIN-COMPONENT
+module Riscv #(
+    param NREGS: u32 = 32,
+) (
+    clk       : input  clock    ,
+    rst       : input  reset    ,
+    imem_addr : output logic<32>,
+    imem_data : input  logic<32>,
+    dmem_addr : output logic<32>,
+    dmem_wstrb: output logic<4> ,
+    dmem_wdata: output logic<32>,
+    dmem_rdata: input  logic<32>,
+    dmem_ready: input  logic    ,
+) {
+    // BEGIN-CORE
+    const RW: u32 = $clog2(NREGS); // Register index width.
+
+    enum Opcode: logic<7> {
+        OP = 7'b0110011,
+        OP_IMM = 7'b0010011,
+        LOAD = 7'b0000011,
+        STORE = 7'b0100011,
+        BRANCH = 7'b1100011,
+        JAL = 7'b1101111,
+        JALR = 7'b1100111,
+        LUI = 7'b0110111,
+        AUIPC = 7'b0010111,
+        MISC_MEM = 7'b0001111, // FENCE: a no-op.
+    }
+
+    // Pipeline registers, named for the stage they feed, and their valid bits (reset, unlike the payloads). rd is 0
+    // for instructions that write no register.
+    struct IdReg {
+        pc   : logic<32>,
+        instr: logic<32>,
+    }
+    struct ExReg {
+        op     : Opcode    ,
+        pc     : logic <32>,
+        imm    : logic <32>,
+        rs1_val: logic <32>,
+        rs2_val: logic <32>,
+        rs1    : logic <RW>,
+        rs2    : logic <RW>,
+        rd     : logic <RW>,
+        funct3 : logic <3> ,
+        funct7 : logic <7> , // instr[31:25] for register-register ops and shifts/rotates (Zbb's unary ops too), else 0.
+    }
+    struct MemReg {
+        op        : Opcode    ,
+        rd        : logic <RW>,
+        funct3    : logic <3> ,
+        result    : logic <32>, // The ALU result, link address or load/store address.
+        store_data: logic <32>,
+        jump      : logic     , // A taken control transfer, to target (resolved in EX, redirecting from MEM).
+        target    : logic <32>,
+    }
+    struct WbReg {
+        rd    : logic<RW>,
+        result: logic<32>,
+    }
+
+    var pc       : logic <32>        ;
+    var id_valid : logic             ;
+    var ex_valid : logic             ;
+    var mem_valid: logic             ;
+    var wb_valid : logic             ;
+    var id       : IdReg             ;
+    var ex       : ExReg             ;
+    var mem      : MemReg            ;
+    var wb       : WbReg             ;
+    var regs     : logic <32> [NREGS];
+
+    let wb_writes: logic = wb_valid && wb.rd != 0;
+
+    // ID
+    let instr    : logic <32> = id.instr;
+    let opcode   : Opcode     = instr[6:0] as Opcode;
+    let reads_rs1: logic      = inside opcode {
+        Opcode::OP, Opcode::OP_IMM, Opcode::LOAD, Opcode::STORE, Opcode::BRANCH, Opcode::JALR
+    };
+    let reads_rs2: logic      = inside opcode {Opcode::OP, Opcode::STORE, Opcode::BRANCH};
+    var dec      : ExReg     ;
+    var stall    : logic     ;
+
+    function read_reg (
+        r: input logic<RW>,
+    ) -> logic<32> {
+        return switch {
+            r == 0                 : 0,
+            wb_writes && wb.rd == r: wb.result,
+            default                : regs[r],
+        };
+    }
+
+    always_comb {
+        dec.op     = opcode;
+        dec.pc     = id.pc;
+        dec.rs1    = instr[15+:RW];
+        dec.rs2    = instr[20+:RW];
+        dec.rd     = if inside opcode {Opcode::STORE, Opcode::BRANCH, Opcode::MISC_MEM} ? 0 : instr[7+:RW];
+        dec.funct3 = instr[14:12];
+        dec.funct7 = if opcode == Opcode::OP || dec.funct3[1:0] == 2'b01 ? instr[31:25] : 0;
+        dec.imm    = case opcode {
+            Opcode::STORE             : {instr[31] repeat 20, instr[31:25], instr[11:7]},
+            Opcode::BRANCH            : {instr[31] repeat 20, instr[7], instr[30:25], instr[11:8], 1'b0},
+            Opcode::LUI, Opcode::AUIPC: {instr[31:12], 12'b0},
+            Opcode::JAL               : {instr[31] repeat 12, instr[19:12], instr[20], instr[30:21], 1'b0},
+            default                   : {instr[31] repeat 20, instr[31:20]},
+        };
+        dec.rs1_val = read_reg(dec.rs1);
+        dec.rs2_val = read_reg(dec.rs2);
+        // EX's result is forwarded only from WB, so an instruction depending on EX's waits a cycle.
+        stall = id_valid && ex_valid && ex.rd != 0 && (reads_rs1 && dec.rs1 == ex.rd || reads_rs2 && dec.rs2 == ex.rd);
+    }
+
+    // EX
+    function forward (
+        r  : input logic<RW>,
+        val: input logic<32>,
+    ) -> logic<32> {
+        return if wb_writes && wb.rd == r ? wb.result : val;
+    }
+
+    let a      : logic<32> = forward(ex.rs1, ex.rs1_val);
+    let b      : logic<32> = forward(ex.rs2, ex.rs2_val);
+    let op_b   : logic<32> = if ex.op == Opcode::OP ? b : ex.imm;
+    let shamt  : logic<5>  = op_b[4:0];
+    let alt    : logic     = ex.funct7[5]; // SUB, SRA, ANDN, ORN, XNOR.
+    let lt     : logic     = $signed(a) <: $signed(op_b);
+    let ltu    : logic     = a <: op_b;
+    let logic_b: logic<32> = if alt ? ~op_b : op_b;
+    let rot_amt: logic<5>  = if ex.funct3[2] ? shamt : 0 - shamt; // Right (ROR, RORI), else left (ROL).
+    let rotated: logic<64> = {a, a} >> rot_amt;
+
+    // Zbb's bit counts.
+    function clz (
+        x: input logic<32>,
+    ) -> logic<32> {
+        var n: logic<32>;
+        n = 32;
+        for i in 0..32 {
+            if x[i] {
+                n = 31 - i;
+            }
+        }
+        return n;
+    }
+    function ctz (
+        x: input logic<32>,
+    ) -> logic<32> {
+        var n: logic<32>;
+        n = 32;
+        for i in 0..32 {
+            if x[31 - i] {
+                n = 31 - i;
+            }
+        }
+        return n;
+    }
+    function cpop (
+        x: input logic<32>,
+    ) -> logic<32> {
+        var n: logic<32>;
+        n = 0;
+        for i in 0..32 {
+            n += x[i];
+        }
+        return n;
+    }
+
+    let unary: logic<32> = case ex.imm[2:0] { // Selected by rs2's field.
+        3'b000 : clz(a),
+        3'b001 : ctz(a),
+        3'b010 : cpop(a),
+        3'b100 : {a[7] repeat 24, a[7:0]}, // SEXT.B
+        default: {a[15] repeat 16, a[15:0]}, // SEXT.H
+    };
+    let alu: logic<32> = case ex.funct7 {
+        7'b0010000: (a << ex.funct3[2:1]) + b, // SH1ADD, SH2ADD, SH3ADD
+        7'b0000101: if (if ex.funct3[0] ? ltu : lt) ^ ex.funct3[1] ? a : b, // MIN, MINU, MAX, MAXU
+        7'b0000100: {16'b0, a[15:0]}, // ZEXT.H
+        7'b0010100: {a[31:24] != 0 repeat 8, a[23:16] != 0 repeat 8, a[15:8] != 0 repeat 8, a[7:0] != 0 repeat 8}, // ORC.B
+        7'b0110100: {a[7:0], a[15:8], a[23:16], a[31:24]}, // REV8
+        7'b0110000: if ex.op == Opcode::OP || ex.funct3[2] ? rotated[31:0] : unary, // ROL, ROR, RORI; CLZ, CTZ, ...
+        default   : case ex.funct3 {
+            3'b000 : if alt ? a - op_b : a + op_b,
+            3'b001 : a << shamt,
+            3'b010 : {31'b0, lt},
+            3'b011 : {31'b0, ltu},
+            3'b100 : a ^ logic_b,
+            3'b101 : if alt ? ($signed(a) >>> shamt) as 32 : a >> shamt, // (Cast: an unsigned branch would make >>> logical.)
+            3'b110 : a | logic_b,
+            default: a & logic_b,
+        },
+    };
+    let taken: logic = case ex.funct3 {
+        3'b000 : a == b,
+        3'b001 : a != b,
+        3'b100 : $signed(a) <: $signed(b),
+        3'b101 : $signed(a) >= $signed(b),
+        3'b110 : a <: b,
+        default: a >= b,
+    };
+    let jump  : logic     = inside ex.op {Opcode::JAL, Opcode::JALR} || ex.op == Opcode::BRANCH && taken;
+    let target: logic<32> = if ex.op == Opcode::JALR ? (a + ex.imm) & ~32'b1 : ex.pc + ex.imm;
+    let result: logic<32> = case ex.op {
+        Opcode::LOAD, Opcode::STORE: a + ex.imm,
+        Opcode::JAL, Opcode::JALR  : ex.pc + 4,
+        Opcode::LUI                : ex.imm,
+        Opcode::AUIPC              : ex.pc + ex.imm,
+        default                    : alu,
+    };
+
+    // MEM
+    let redirect : logic     = mem_valid && mem.jump; // Squashes IF, ID and EX.
+    let hold     : logic     = mem_valid && inside mem.op {Opcode::LOAD, Opcode::STORE} && !dmem_ready; // Holds every stage.
+    let word     : logic<32> = dmem_rdata >> {mem.result[1:0], 3'b0};
+    let load_data: logic<32> = case mem.funct3 {
+        3'b000 : {word[7] repeat 24, word[7:0]},
+        3'b001 : {word[15] repeat 16, word[15:0]},
+        3'b100 : {24'b0, word[7:0]},
+        3'b101 : {16'b0, word[15:0]},
+        default: word,
+    };
+    assign dmem_wdata = case mem.funct3[1:0] {
+        2'b00  : {mem.store_data[7:0] repeat 4},
+        2'b01  : {mem.store_data[15:0] repeat 2},
+        default: mem.store_data,
+    };
+    let strobe: logic<4> = case mem.funct3[1:0] {
+        2'b00  : 4'b0001,
+        2'b01  : 4'b0011,
+        default: 4'b1111,
+    };
+    assign dmem_wstrb = if mem_valid && mem.op == Opcode::STORE ? strobe << mem.result[1:0] : 0;
+
+    always_ff {
+        if_reset {
+            pc        = 0;
+            id_valid  = 0;
+            ex_valid  = 0;
+            mem_valid = 0;
+            wb_valid  = 0;
+        } else if !hold {
+            pc = switch {
+                redirect: mem.target,
+                stall   : pc,
+                default : pc + 4,
+            };
+            if redirect {
+                id_valid = 0;
+            } else if !stall {
+                id_valid = 1;
+            }
+            ex_valid  = id_valid && !redirect && !stall;
+            mem_valid = ex_valid && !redirect;
+            wb_valid  = mem_valid;
+        }
+    }
+    always_ff {
+        if !hold {
+            // IF -> ID
+            if !redirect && !stall {
+                id.pc    = pc;
+                id.instr = imem_data;
+            }
+            // ID -> EX
+            ex = dec;
+            // EX -> MEM
+            mem.op         = ex.op;
+            mem.rd         = ex.rd;
+            mem.funct3     = ex.funct3;
+            mem.result     = result;
+            mem.store_data = b;
+            mem.jump       = jump;
+            if ex_valid && jump {
+                mem.target = target;
+            }
+            // MEM -> WB
+            wb.rd     = mem.rd;
+            wb.result = if mem.op == Opcode::LOAD ? load_data : mem.result;
+        }
+    }
+
+    // WB
+    always_ff {
+        if wb_writes {
+            regs[wb.rd] = wb.result;
+        }
+    }
+    // END-CORE
+    assign imem_addr = pc;
+    assign dmem_addr = mem.result;
+}
+// END-COMPONENT
+
+module riscv_dut (
+    clk       : input  clock    ,
+    r#reset   : input  reset    ,
+    imem_addr : output logic<32>,
+    imem_data : input  logic<32>,
+    dmem_addr : output logic<32>,
+    dmem_wstrb: output logic<4> ,
+    dmem_wdata: output logic<32>,
+    dmem_rdata: input  logic<32>,
+    dmem_ready: input  logic    ,
+) {
+    inst u: Riscv #(
+        NREGS: 16,
+    ) (
+        clk                ,
+        rst       : r#reset,
+        imem_addr          ,
+        imem_data          ,
+        dmem_addr          ,
+        dmem_wstrb         ,
+        dmem_wdata         ,
+        dmem_rdata         ,
+        dmem_ready         ,
+    );
+}

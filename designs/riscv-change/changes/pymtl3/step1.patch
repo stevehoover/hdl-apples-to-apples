@@ -1,0 +1,126 @@
+diff -ruN 0/riscv.py 1/riscv.py
+--- 0/riscv.py	2026-12-03 17:10:55.911197596 -0500
++++ 1/riscv.py	2026-12-09 23:54:30.595848672 -0500
+@@ -1,12 +1,12 @@
+-# The five-stage RV32I pipeline (../SPEC.md) in PyMTL3.
++# The five-stage RV32I pipeline (../SPEC.md) in PyMTL3, with its register count a parameter (RV32E: 16).
+ import os
+ import sys
+ 
+ from pymtl3.passes.backends.verilog import VerilogTranslationPass
+ 
+ # BEGIN-COMPONENT
+-from pymtl3 import (Bits1, Bits3, Bits4, Bits5, Bits7, Bits12, Bits32, Component, InPort, OutPort, Wire, bitstruct, concat,
+-                    sext, trunc, update, update_ff, zext)
++from pymtl3 import (Bits1, Bits3, Bits4, Bits7, Bits12, Bits32, Component, InPort, OutPort, Wire, bitstruct, clog2,
++                    concat, mk_bits, sext, trunc, update, update_ff, zext)
+ from pymtl3.stdlib.basic_rtl import RegisterFile
+ 
+ # BEGIN-CORE
+@@ -26,39 +26,40 @@
+     instr: Bits32
+ 
+ 
+-@bitstruct
+-class Decoded:
+-    pc: Bits32
+-    opcode: Bits7
+-    funct3: Bits3
+-    alt: Bits1  # SUB/SRA (instr[30]).
+-    rd: Bits5
+-    rs1: Bits5
+-    rs2: Bits5
+-    rs1_val: Bits32
+-    rs2_val: Bits32
+-    imm: Bits32
++def pipeline_records(Reg):  # Those holding register indices, of type Reg.
++    @bitstruct
++    class Decoded:
++        pc: Bits32
++        opcode: Bits7
++        funct3: Bits3
++        alt: Bits1  # SUB/SRA (instr[30]).
++        rd: Reg
++        rs1: Reg
++        rs2: Reg
++        rs1_val: Bits32
++        rs2_val: Bits32
++        imm: Bits32
++
++    @bitstruct
++    class Executed:
++        load: Bits1
++        store: Bits1
++        funct3: Bits3
++        rd: Reg
++        result: Bits32  # The ALU result, link address or load/store address.
++        store_data: Bits32
++
++    @bitstruct
++    class Retiring:
++        rd: Reg
++        result: Bits32
+ 
+-
+-@bitstruct
+-class Executed:
+-    load: Bits1
+-    store: Bits1
+-    funct3: Bits3
+-    rd: Bits5
+-    result: Bits32  # The ALU result, link address or load/store address.
+-    store_data: Bits32
+-
+-
+-@bitstruct
+-class Retiring:
+-    rd: Bits5
+-    result: Bits32
++    return Decoded, Executed, Retiring
+ # END-CORE
+ 
+ 
+ class RiscV(Component):
+-    def construct(s):
++    def construct(s, nregs=32):
+         s.imem_addr = OutPort(Bits32)
+         s.imem_data = InPort(Bits32)
+         s.dmem_addr = OutPort(Bits32)
+@@ -67,12 +68,14 @@
+         s.dmem_rdata = InPort(Bits32)
+ 
+         # BEGIN-CORE
++        r = clog2(nregs)  # Register index width (instruction fields are narrowed to it).
++        Decoded, Executed, Retiring = pipeline_records(mk_bits(r))
+         s.pc = Wire(Bits32)
+         s.id_valid, s.ex_valid, s.mem_valid, s.wb_valid = (Wire() for _ in range(4))
+         s.id, s.dec, s.ex = Wire(Fetched), Wire(Decoded), Wire(Decoded)
+         s.exe, s.mem = Wire(Executed), Wire(Executed)
+         s.ret, s.wb = Wire(Retiring), Wire(Retiring)
+-        s.regs = RegisterFile(Bits32, nregs=32, rd_ports=2, const_zero=True)
++        s.regs = RegisterFile(Bits32, nregs=nregs, rd_ports=2, const_zero=True)
+         s.stall, s.redirect, s.target = Wire(), Wire(), Wire(Bits32)
+ 
+         # IF
+@@ -91,9 +94,9 @@
+             s.dec.pc @= s.id.pc
+             s.dec.opcode @= inst[0:7]
+             s.dec.funct3 @= inst[12:15]
+-            s.dec.rs1 @= inst[15:20]
+-            s.dec.rs2 @= inst[20:25]
+-            s.dec.rd @= inst[7:12]
++            s.dec.rs1 @= inst[15:15 + r]
++            s.dec.rs2 @= inst[20:20 + r]
++            s.dec.rd @= inst[7:7 + r]
+             s.dec.imm @= sext(inst[20:32], 32)
+             s.dec.alt @= 0
+             s.reads_rs1 @= 1
+@@ -290,7 +293,7 @@
+ 
+ if __name__ == "__main__":
+     os.chdir(sys.argv[1])  # The translation pass writes to the working directory.
+-    cpu = RiscV()
++    cpu = RiscV(nregs=16)
+     cpu.set_metadata(VerilogTranslationPass.enable, True)
+     cpu.set_metadata(VerilogTranslationPass.explicit_module_name, "riscv_dut")
+     cpu.set_metadata(VerilogTranslationPass.explicit_file_name, "riscv.v")

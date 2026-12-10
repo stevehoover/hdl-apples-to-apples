@@ -1,0 +1,107 @@
+diff -ruN 1/Riscv.bsv 2/Riscv.bsv
+--- 1/Riscv.bsv	2026-12-09 23:54:53.556789734 -0500
++++ 2/Riscv.bsv	2026-12-09 23:56:39.913515383 -0500
+@@ -1,13 +1,14 @@
+-// The five-stage RV32I pipeline (../SPEC.md), with nregs registers (RV32E: 16), in Bluespec SystemVerilog: a rule per
+-// stage. Stages pass instructions
+-// forward through pipeline registers (a valid bit and an unreset payload), and signals backward (WB's register write
+-// for write-through and forwarding, EX's redirect, ID's stall) through wires, so bsc schedules the stages in reverse
+-// order (WB, MEM, EX, ID, IF): each stage reads the register it consumes before the stage before writes it.
++// The five-stage RV32I pipeline with Zba and Zbb (../SPEC.md), with nregs registers (RV32E: 16), in Bluespec
++// SystemVerilog: a rule per stage. Stages pass instructions forward through pipeline registers (a valid bit and an
++// unreset payload), and signals backward (WB's register write for write-through and forwarding, EX's redirect, ID's
++// stall) through wires, so bsc schedules the stages in reverse order (WB, MEM, EX, ID, IF): each stage reads the
++// register it consumes before the stage before writes it.
+ package Riscv;
+ 
+ import Clocks::*;
+ // BEGIN-COMPONENT
+ import RegFile::*;
++import Vector::*;
+ 
+ // BEGIN-CORE
+ typedef Bit#(32) Word;
+@@ -28,7 +29,7 @@
+    Word pc;
+    Word imm;
+    Bit#(3) funct3;
+-   Bool alt;  // SUB/SRA (instr[30]).
++   Bit#(7) funct7;  // instr[31:25] where it selects the ALU operation (OP; OP-IMM's shifts and Zbb ops), else 0.
+    Maybe#(RIdx#(nregs)) src1;  // The registers read and written (Invalid if none, or for x0 as destination).
+    Maybe#(RIdx#(nregs)) src2;
+    Maybe#(RIdx#(nregs)) dst;
+@@ -61,7 +62,7 @@
+               default: signExtend(b[31:20]);
+            endcase,
+       funct3: i.funct3,
+-      alt: b[30] == 1 && (i.opcode == Op || i.funct3 == 3'b101),
++      funct7: i.opcode == Op || i.opcode == OpImm && i.funct3[1:0] == 2'b01 ? i.funct7 : 0,
+       src1: readsRs1 ? tagged Valid truncate(i.rs1) : tagged Invalid,
+       src2: readsRs2 ? tagged Valid truncate(i.rs2) : tagged Invalid,
+       dst: writes ? tagged Valid truncate(i.rd) : tagged Invalid,
+@@ -69,18 +70,45 @@
+       val2: ?};
+ endfunction
+ 
+-function Word alu(Bit#(3) funct3, Bool alt, Word a, Word b);
++// b is rs2's value or the immediate (imm: OP-IMM, whose unary Zbb ops are selected by the immediate's low bits).
++function Word alu(Bool imm, Bit#(3) funct3, Bit#(7) funct7, Word a, Word b);
+    Bit#(5) shamt = b[4:0];
+-   return case (funct3)
+-      3'b000: alt ? a - b : a + b;
+-      3'b001: a << shamt;
+-      3'b010: zeroExtend(pack(signedLT(a, b)));
+-      3'b011: zeroExtend(pack(a < b));
+-      3'b100: a ^ b;
+-      3'b101: alt ? signedShiftRight(a, shamt) : a >> shamt;
+-      3'b110: a | b;
+-      default: a & b;
+-   endcase;
++   Bool alt = funct7 == 7'b0100000;  // SUB, SRA, and ANDN, ORN, XNOR (b inverted).
++   Word bn = alt ? ~b : b;
++   Vector#(4, Bit#(8)) bytes = unpack(a);
++   function Bit#(8) orc(Bit#(8) x) = signExtend(pack(x != 0));
++   case (funct7)
++      7'b0010000: return (a << funct3[2:1]) + b;  // SH1ADD, SH2ADD, SH3ADD.
++      7'b0000101: return case (funct3)  // MIN, MINU, MAX, MAXU.
++            3'b100: signedLT(a, b) ? a : b;
++            3'b101: a < b ? a : b;
++            3'b110: signedLT(a, b) ? b : a;
++            default: a < b ? b : a;
++         endcase;
++      7'b0000100: return zeroExtend(a[15:0]);  // ZEXT.H.
++      7'b0110000:
++         if (funct3 == 3'b101) return truncate({a, a} >> shamt);  // ROR, RORI.
++         else if (!imm) return truncate({a, a} >> (0 - shamt));  // ROL.
++         else return case (shamt)  // The unary ops.
++            0: zeroExtend(pack(countZerosMSB(a)));  // CLZ.
++            1: zeroExtend(pack(countZerosLSB(a)));  // CTZ.
++            2: zeroExtend(pack(countOnes(a)));  // CPOP.
++            4: signExtend(a[7:0]);  // SEXT.B.
++            default: signExtend(a[15:0]);  // SEXT.H.
++         endcase;
++      7'b0010100: return pack(map(orc, bytes));  // ORC.B.
++      7'b0110100: return pack(reverse(bytes));  // REV8.
++      default: return case (funct3)
++            3'b000: alt ? a - b : a + b;
++            3'b001: a << shamt;
++            3'b010: zeroExtend(pack(signedLT(a, b)));
++            3'b011: zeroExtend(pack(a < b));
++            3'b100: a ^ bn;
++            3'b101: alt ? signedShiftRight(a, shamt) : a >> shamt;
++            3'b110: a | bn;
++            default: a & bn;
++         endcase;
++   endcase
+ endfunction
+ 
+ function Bool taken(Bit#(3) funct3, Word a, Word b) = case (funct3)
+@@ -165,7 +193,7 @@
+          Jal, Jalr: ex.pc + 4;
+          Lui: ex.imm;
+          Auipc: ex.pc + ex.imm;
+-         default: alu(ex.funct3, ex.alt, a, ex.op == Op ? b : ex.imm);
++         default: alu(ex.op == OpImm, ex.funct3, ex.funct7, a, ex.op == Op ? b : ex.imm);
+       endcase;
+       if (exValid && (ex.op == Jal || ex.op == Jalr || ex.op == Branch && taken(ex.funct3, a, b)))
+          redirect.wset(ex.op == Jalr ? (a + ex.imm) & ~1 : ex.pc + ex.imm);

@@ -1,0 +1,46 @@
+diff -ruN 4/riscv.ml 5/riscv.ml
+--- 4/riscv.ml	2026-12-09 23:59:42.133686208 -0500
++++ 5/riscv.ml	2026-12-10 00:00:55.086859836 -0500
+@@ -1,5 +1,5 @@
+-(* The five-stage pipelined RV32I core with Zba and Zbb (../SPEC.md) in Hardcaml, for any register count. Prints
+-   the Verilog of RV32E's. *)
++(* The five-stage pipelined RV32I core with Zba and Zbb and data-memory wait states (../SPEC.md) in Hardcaml, for any
++   register count. Prints the Verilog of RV32E's. *)
+ (* BEGIN-COMPONENT *)
+ open! Core
+ open Hardcaml
+@@ -11,6 +11,7 @@
+     ; reset : 'a
+     ; imem_data : 'a [@bits 32]
+     ; dmem_rdata : 'a [@bits 32]
++    ; dmem_ready : 'a
+     }
+   [@@deriving hardcaml]
+ end
+@@ -144,18 +145,20 @@
+ 
+   let create (i : _ I.t) : _ O.t =
+     (* BEGIN-CORE *)
+-    let spec = Reg_spec.create ~clock:i.clk () in
+-    let spec_clear = Reg_spec.create ~clock:i.clk ~clear:i.reset () in
+-    (* A pipeline register: only the valid bit is reset (a bubble's payload is don't-care). *)
+-    let pipe (type v) (reg_value : ?enable:t -> Reg_spec.t -> v -> v) (x : (t, v) With_valid.t2) =
+-      { With_valid.valid = reg spec_clear x.valid; value = reg_value spec x.value }
+-    in
+     (* Register outputs are read before their inputs are computed, so they're wires, assigned at the end. *)
+     let pc = wire 32 in
+     let id = Id.Of_signal.wires () in
+     let ex = Ex.Of_signal.wires () in
+     let mem = Mem.Of_signal.wires () in
+     let wb = Wb.Of_signal.wires () in
++    (* The whole pipeline holds while a load or store in MEM waits for dmem_ready: every register's enable. *)
++    let hold = mem.valid &: (mem.value.load |: mem.value.store) &: ~:(i.dmem_ready) in
++    let spec = Reg_spec.create ~clock:i.clk () |> Reg_spec.override ~global_enable:~:hold in
++    let spec_clear = Reg_spec.create ~clock:i.clk ~clear:i.reset () |> Reg_spec.override ~global_enable:~:hold in
++    (* A pipeline register: only the valid bit is reset (a bubble's payload is don't-care). *)
++    let pipe (type v) (reg_value : ?enable:t -> Reg_spec.t -> v -> v) (x : (t, v) With_valid.t2) =
++      { With_valid.valid = reg spec_clear x.valid; value = reg_value spec x.value }
++    in
+     let wb_writes = wb.valid &: (wb.value.rd <>:. 0) in
+     (* ID *)
+     let instr = id.value.instr in

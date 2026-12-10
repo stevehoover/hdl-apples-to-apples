@@ -1,0 +1,62 @@
+diff -ruN 4/riscv.py 5/riscv.py
+--- 4/riscv.py	2026-12-09 23:58:31.338225925 -0500
++++ 5/riscv.py	2026-12-09 23:59:07.090110743 -0500
+@@ -1,5 +1,5 @@
+ # The five-stage RISC-V pipeline (../SPEC.md) in PyMTL3: RV32I with its register count a parameter (RV32E: 16), Zba
+-# and Zbb, forwarding from WB only and branches resolved in MEM.
++# and Zbb, forwarding from WB only, branches resolved in MEM and data-memory wait states.
+ import os
+ import sys
+ 
+@@ -74,6 +74,7 @@
+         s.dmem_wstrb = OutPort(Bits4)
+         s.dmem_wdata = OutPort(Bits32)
+         s.dmem_rdata = InPort(Bits32)
++        s.dmem_ready = InPort()
+ 
+         # BEGIN-CORE
+         r = clog2(nregs)  # Register index width (instruction fields are narrowed to it).
+@@ -84,7 +85,7 @@
+         s.exe, s.mem = Wire(Executed), Wire(Executed)
+         s.ret, s.wb = Wire(Retiring), Wire(Retiring)
+         s.regs = RegisterFile(Bits32, nregs=nregs, rd_ports=2, const_zero=True)
+-        s.stall, s.redirect = Wire(), Wire()
++        s.stall, s.redirect, s.hold = Wire(), Wire(), Wire()
+ 
+         # IF
+         # END-CORE
+@@ -269,6 +270,7 @@
+ 
+         # MEM
+         s.redirect //= lambda: s.mem_valid & s.mem.redirect
++        s.hold //= lambda: s.mem_valid & (s.mem.load | s.mem.store) & ~s.dmem_ready  # Holds the whole pipeline.
+ 
+         @update
+         def access():
+@@ -319,7 +321,7 @@
+                 s.ex_valid <<= 0
+                 s.mem_valid <<= 0
+                 s.wb_valid <<= 0
+-            else:
++            elif ~s.hold:
+                 if s.redirect:
+                     s.pc <<= s.mem.target
+                     s.id_valid <<= 0
+@@ -329,11 +331,12 @@
+                 s.ex_valid <<= s.id_valid & ~s.stall & ~s.redirect
+                 s.mem_valid <<= s.ex_valid & ~s.redirect
+                 s.wb_valid <<= s.mem_valid
+-            if ~s.stall & ~s.redirect:
+-                s.id <<= Fetched(s.pc, s.imem_data)
+-            s.ex <<= s.dec
+-            s.mem <<= s.exe
+-            s.wb <<= s.ret
++            if ~s.hold:
++                if ~s.stall & ~s.redirect:
++                    s.id <<= Fetched(s.pc, s.imem_data)
++                s.ex <<= s.dec
++                s.mem <<= s.exe
++                s.wb <<= s.ret
+         # END-CORE
+ # END-COMPONENT
+ 

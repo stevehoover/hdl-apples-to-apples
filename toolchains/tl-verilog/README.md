@@ -88,6 +88,16 @@ sandpiper-saas -i ring.tlv -o ring.sv --outdir out   # Also: --sphelp (SandPiper
 - The flow library's FIFOs (`flop_fifo_v2`, `simple_bypass_fifo_v2` in `tlv_flow_lib`) bypass when empty (an entry
   can leave in the cycle it arrives) and accept when full if the output drains, so the UART (whose spec forbids both)
   has its own `\TLV fifo(...)` macro (a `/entry[7:0]` scope and wrap-bit write and read pointers), instantiated twice.
+- A macro parameter can be optional with a default: `m5_var(NRegs, m5_if_eq(['#_nregs'], [''], 32, #_nregs))`. A
+  width derived from it is an M5 variable (`m5_var(RegBits, \$clog2(m5_NRegs))`, unquoted: quoted, `m5_get` is
+  emitted verbatim), used as `$rd[m5_RegBits-1:0]`; not a `\SV_plus` localparam, which lands after the generated
+  declarations that would use it. A streaming concatenation (`{<<{$x}}`, bit reversal) needs its own pipesignal
+  (Verilator rejects it as a `?:` operand).
+- `$ANY` sizes each signal it carries by its *ranged* uses only, so a signal used both whole and in part
+  (`$result` and `$result[1:0]`) is silently truncated to the part: give one whole use an explicit range
+  (`$result[31:0]`). A pipeline-wide hold is a scope per stage whose instruction recirculates
+  (`/mem` at @2: `$ANY = |cpu>>1$hold ? >>1$ANY : |cpu/ex$ANY;`); inside the scope, the pipeline's hold is
+  `|cpu$hold` (`$hold` would be the scope's own, which `$ANY` then supplies).
 - No memory primitive: a RAM is a replicated scope of state signals, each entry decoding its write
   (`$write = $wr && $addr == #entry; ?$write $Value <= ...`), read by indexing the scope (`/entry[$rd_addr]$Value`)
   into a register (library code, METRICS.md "Code tiers"). The flow library's `array1r1w` (`arrays.tlv`) opens its

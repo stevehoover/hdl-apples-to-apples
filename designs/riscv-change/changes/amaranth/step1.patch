@@ -1,0 +1,132 @@
+diff -ruN 0/riscv.py 1/riscv.py
+--- 0/riscv.py	2026-12-01 17:02:30.452948853 -0500
++++ 1/riscv.py	2026-12-09 23:43:42.162438954 -0500
+@@ -1,5 +1,6 @@
+-# The five-stage RV32I pipeline (../SPEC.md) in Amaranth: a component with a signature per memory port, wrapped as
+-# riscv_dut, whose sync domain is clocked and reset from its clk and reset ports.
++# The five-stage RV32I pipeline (../SPEC.md) in Amaranth: a component with a signature per memory port and its number
++# of registers as a constructor argument, wrapped as riscv_dut (RV32E: 16 registers), whose sync domain is clocked and
++# reset from its clk and reset ports.
+ import sys
+ 
+ from amaranth import ClockDomain, ClockSignal, ResetSignal
+@@ -10,6 +11,7 @@
+ from amaranth.lib import data, enum, wiring
+ from amaranth.lib.memory import Memory
+ from amaranth.lib.wiring import In, Out
++from amaranth.utils import ceil_log2
+ 
+ 
+ # BEGIN-CORE
+@@ -70,31 +72,33 @@
+     instr: Instr
+ 
+ 
+-class Decoded(data.Struct):
+-    pc: 32
+-    op: Opcode
+-    funct3: 3
+-    alt: 1  # SUB/SRA (instr[30]).
+-    rd: 5
+-    rs1: 5
+-    rs2: 5
+-    rs1_val: 32
+-    rs2_val: 32
+-    imm: 32
+-
++def stage_layouts(rw):
++    """The pipeline registers after ID, whose register indices are rw bits."""
++    class Decoded(data.Struct):
++        pc: 32
++        op: Opcode
++        funct3: 3
++        alt: 1  # SUB/SRA (instr[30]).
++        rd: rw
++        rs1: rw
++        rs2: rw
++        rs1_val: 32
++        rs2_val: 32
++        imm: 32
++
++    class Executed(data.Struct):
++        load: 1
++        store: 1
++        width: Width
++        rd: rw
++        result: 32  # The ALU result, link address or load/store address.
++        store_data: 32
++
++    class Retiring(data.Struct):
++        rd: rw
++        result: 32
+ 
+-class Executed(data.Struct):
+-    load: 1
+-    store: 1
+-    width: Width
+-    rd: 5
+-    result: 32  # The ALU result, link address or load/store address.
+-    store_data: 32
+-
+-
+-class Retiring(data.Struct):
+-    rd: 5
+-    result: 32
++    return Decoded, Executed, Retiring
+ # END-CORE
+ 
+ 
+@@ -102,16 +106,21 @@
+     imem: Out(wiring.Signature({"addr": Out(32), "data": In(32)}))
+     dmem: Out(wiring.Signature({"addr": Out(32), "wstrb": Out(4), "wdata": Out(32), "rdata": In(32)}))
+ 
++    def __init__(self, nregs=32):
++        self.nregs = nregs
++        super().__init__()
++
+     def elaborate(self, platform):
+         m = Module()
+         # BEGIN-CORE
++        Decoded, Executed, Retiring = stage_layouts(ceil_log2(self.nregs))
+         pc = Signal(32)
+         id_valid, ex_valid, mem_valid, wb_valid = (Signal(name=f"{s}_valid") for s in ("id", "ex", "mem", "wb"))
+         id = Signal(Fetched, reset_less=True)
+         ex = Signal(Decoded, reset_less=True)
+         mem = Signal(Executed, reset_less=True)
+         wb = Signal(Retiring, reset_less=True)
+-        m.submodules.regs = regs = Memory(shape=32, depth=32, init=[])
++        m.submodules.regs = regs = Memory(shape=32, depth=self.nregs, init=[])
+         write = regs.write_port()
+ 
+         # IF
+@@ -123,6 +132,7 @@
+         dec = Signal(Decoded)
+         reads_rs1, reads_rs2, stall = Signal(), Signal(), Signal()
+         i, bits = id.instr, id.instr.as_value()
++        # Assignments to the narrower index fields truncate the instruction's.
+         m.d.comb += [dec.pc.eq(id.pc), dec.op.eq(i.opcode), dec.funct3.eq(i.funct3), dec.rs1.eq(i.rs1),
+                      dec.rs2.eq(i.rs2)]
+         imm_i = bits[20:].as_signed()
+@@ -149,10 +159,10 @@
+             port = regs.read_port(domain="comb")
+             m.d.comb += [port.addr.eq(r),
+                          field.eq(Mux(r == 0, 0, Mux(wb_valid & (wb.rd == r), wb.result, port.data)))]
+-        read(i.rs1, dec.rs1_val)
+-        read(i.rs2, dec.rs2_val)
++        read(dec.rs1, dec.rs1_val)
++        read(dec.rs2, dec.rs2_val)
+         m.d.comb += stall.eq(id_valid & ex_valid & (ex.op == Opcode.LOAD) & (ex.rd != 0) &
+-                             (reads_rs1 & (i.rs1 == ex.rd) | reads_rs2 & (i.rs2 == ex.rd)))
++                             (reads_rs1 & (dec.rs1 == ex.rd) | reads_rs2 & (dec.rs2 == ex.rd)))
+ 
+         # EX
+         def forward(r, val):
+@@ -263,7 +273,7 @@
+         m = Module()
+         m.domains.sync = ClockDomain()
+         m.d.comb += [ClockSignal().eq(self.clk), ResetSignal().eq(self.reset)]
+-        m.submodules.cpu = cpu = RiscV()
++        m.submodules.cpu = cpu = RiscV(nregs=16)
+         m.d.comb += [
+             self.imem_addr.eq(cpu.imem.addr), cpu.imem.data.eq(self.imem_data),
+             self.dmem_addr.eq(cpu.dmem.addr), self.dmem_wstrb.eq(cpu.dmem.wstrb), self.dmem_wdata.eq(cpu.dmem.wdata),

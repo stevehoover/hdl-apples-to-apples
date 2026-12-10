@@ -1,0 +1,82 @@
+diff -ruN 4/adapter.sv 5/adapter.sv
+--- 4/adapter.sv	2026-12-01 18:01:04.380149596 -0500
++++ 5/adapter.sv	2026-12-10 00:38:59.715493996 -0500
+@@ -9,11 +9,12 @@
+    output logic [31:0] dmem_addr,
+    output logic [3:0]  dmem_wstrb,
+    output logic [31:0] dmem_wdata,
+-   input  logic [31:0] dmem_rdata
++   input  logic [31:0] dmem_rdata,
++   input  logic        dmem_ready
+ );
+    riscv riscv (.clk, .rst(1'b0), .tick_valid_in(1'b1), .tick_reset_in(reset),
+       .imem_valid_out(), .imem_addr_out(imem_addr), .imem_result_in(imem_data),
+       .dmem_valid_out(), .dmem_addr_out(dmem_addr), .dmem_wstrb_out(dmem_wstrb), .dmem_wdata_out(dmem_wdata),
+-      .dmem_result_in(dmem_rdata),
++      .dmem_result_in({dmem_rdata, dmem_ready}),  // optional<uint32>: is_valid in the LSB
+       .stall_rate_in(3'b0), .stall_rate_valid_in(1'b0), .rst_and_startup_done_out(), .stall_rate_supported_out());
+ endmodule
+diff -ruN 4/riscv.k 5/riscv.k
+--- 4/riscv.k	2026-12-10 00:37:09.434553683 -0500
++++ 5/riscv.k	2026-12-10 00:38:59.715493996 -0500
+@@ -291,8 +291,9 @@
+ {
+ private:
+     (uint32 addr) -> uint32 imem;
+-    // Stores the bytes of wdata selected by wstrb (at the end of the cycle); returns the aligned word at addr.
+-    (uint32 addr, uint4 wstrb, uint32 wdata) -> uint32 dmem;
++    // Stores the bytes of wdata selected by wstrb (at the end of the cycle) and returns the aligned word at addr, valid
++    // when the memory is ready: an access completes, and a store writes, only then.
++    (uint32 addr, uint4 wstrb, uint32 wdata) -> optional<uint32> dmem;
+ 
+     // BEGIN-CORE
+     uint32 _pc = 0;
+@@ -342,23 +343,28 @@
+         const Executed<NREGS> executed = {ex.value.op, ex.value.funct3, ex.value.rd, result(ex.value, a, b), b,
+                                           redirect(ex.value, a, b)};
+ 
+-        // MEM, squashing the three younger instructions on a redirect.
++        // MEM, squashing the three younger instructions on a redirect, and holding the whole pipeline while its load or
++        // store waits for the memory.
+         const auto m = mem.value;
+         const bool squash = mem.is_valid && m.target.is_valid;
+         const auto rdata = dmem(m.result, mem.is_valid && m.op == Opcode::STORE ? wstrb(m) : 0, wdata(m));
++        const bool hold = mem.is_valid && (m.op == Opcode::LOAD || m.op == Opcode::STORE) && !rdata.is_valid;
+ 
+-        _pc = squash ? m.target.value : stall ? pc : pc + 4;
+-        if (squash)
++        if (!hold)
+         {
+-            _id.is_valid = false;
+-        }
+-        else if (!stall)
+-        {
+-            _id = make_optional(true, fetched);
++            _pc = squash ? m.target.value : stall ? pc : pc + 4;
++            if (squash)
++            {
++                _id.is_valid = false;
++            }
++            else if (!stall)
++            {
++                _id = make_optional(true, fetched);
++            }
++            _ex = make_optional(id.is_valid && !stall && !squash, decoded);
++            _mem = make_optional(ex.is_valid && !squash, executed);
++            _wb = make_optional(mem.is_valid, {m.rd, m.op == Opcode::LOAD ? load(m, rdata.value) : m.result});
+         }
+-        _ex = make_optional(id.is_valid && !stall && !squash, decoded);
+-        _mem = make_optional(ex.is_valid && !squash, executed);
+-        _wb = make_optional(mem.is_valid, {m.rd, m.op == Opcode::LOAD ? load(m, rdata) : m.result});
+ 
+         if (reset)
+         {
+@@ -379,7 +385,7 @@
+ {
+ private:
+     [[latency(0)]] (uint32 addr) -> uint32 imem;
+-    [[latency(0)]] (uint32 addr, uint4 wstrb, uint32 wdata) -> uint32 dmem;
++    [[latency(0)]] (uint32 addr, uint4 wstrb, uint32 wdata) -> optional<uint32> dmem;
+     Riscv<16> _riscv = {.imem = imem, .dmem = dmem};  // RV32E
+ 
+ public:

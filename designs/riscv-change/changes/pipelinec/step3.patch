@@ -1,0 +1,42 @@
+diff -ruN 2/riscv.c 3/riscv.c
+--- 2/riscv.c	2026-12-10 00:40:04.848427663 -0500
++++ 3/riscv.c	2026-12-10 00:42:37.909198328 -0500
+@@ -244,15 +244,12 @@
+   return r;
+ }
+ 
+-// The operand for register r in EX: forwarded from MEM (not a load: see the stall), then WB, else read in ID.
+-uint32_t forward(reg_t r, uint32_t id_val, mem_t mem, wb_t wb) {
++// The operand for register r in EX: forwarded from WB, else read in ID (none from MEM: see the stall).
++uint32_t forward(reg_t r, uint32_t id_val, wb_t wb) {
+   uint32_t v = id_val;
+   if ((r != 0) & wb.valid & wb.reg_write & (wb.rd == r)) {
+     v = wb.result;
+   }
+-  if ((r != 0) & mem.valid & mem.reg_write & (mem.rd == r)) {
+-    v = mem.result;
+-  }
+   return v;
+ }
+ // END-CORE
+@@ -290,8 +287,8 @@
+   o.dmem_wstrb = (mem.valid & mem.is_store) ? (uint4_t)(lanes << offset) : 0;
+ 
+   // EX
+-  uint32_t a = forward(ex.rs1, ex.rs1_val, mem, wb);
+-  uint32_t b = forward(ex.rs2, ex.rs2_val, mem, wb);
++  uint32_t a = forward(ex.rs1, ex.rs1_val, wb);
++  uint32_t b = forward(ex.rs2, ex.rs2_val, wb);
+   uint1_t redirect = ex.valid & (ex.is_jal | ex.is_jalr | (ex.is_branch & branch_taken(ex.funct3, a, b)));
+   uint32_t target = ex.is_jalr ? (a + ex.imm) & 0xFFFFFFFE : ex.pc + ex.imm;
+   mem_t to_mem = {.valid = ex.valid, .reg_write = ex.reg_write, .is_load = ex.is_load, .is_store = ex.is_store,
+@@ -314,7 +311,8 @@
+   uint1_t wb_write = wb.valid & wb.reg_write & (wb.rd != 0);
+   dec.rs1_val = dec.rs1 == 0 ? 0 : wb_write & (wb.rd == dec.rs1) ? wb.result : regs[dec.rs1];
+   dec.rs2_val = dec.rs2 == 0 ? 0 : wb_write & (wb.rd == dec.rs2) ? wb.result : regs[dec.rs2];
+-  uint1_t stall = id.valid & ex.valid & ex.is_load & (ex.rd != 0) &
++  // Stall on any dependency on the instruction in EX (no MEM-to-EX forwarding).
++  uint1_t stall = id.valid & ex.valid & ex.reg_write & (ex.rd != 0) &
+                   ((dec.reads_rs1 & (dec.rs1 == ex.rd)) | (dec.reads_rs2 & (dec.rs2 == ex.rd)));
+ 
+   // WB, and clock the pipeline registers.

@@ -1,0 +1,140 @@
+diff -ruN 1/riscv.py 2/riscv.py
+--- 1/riscv.py	2026-12-09 23:54:30.595848672 -0500
++++ 2/riscv.py	2026-12-09 23:56:52.438482942 -0500
+@@ -1,12 +1,13 @@
+-# The five-stage RV32I pipeline (../SPEC.md) in PyMTL3, with its register count a parameter (RV32E: 16).
++# The five-stage RV32I pipeline (../SPEC.md) in PyMTL3, with its register count a parameter (RV32E: 16), and Zba and
++# Zbb.
+ import os
+ import sys
+ 
+ from pymtl3.passes.backends.verilog import VerilogTranslationPass
+ 
+ # BEGIN-COMPONENT
+-from pymtl3 import (Bits1, Bits3, Bits4, Bits7, Bits12, Bits32, Component, InPort, OutPort, Wire, bitstruct, clog2,
+-                    concat, mk_bits, sext, trunc, update, update_ff, zext)
++from pymtl3 import (Bits1, Bits3, Bits4, Bits5, Bits6, Bits7, Bits8, Bits12, Bits32, Component, InPort, OutPort, Wire,
++                    bitstruct, clog2, concat, mk_bits, reduce_or, sext, trunc, update, update_ff, zext)
+ from pymtl3.stdlib.basic_rtl import RegisterFile
+ 
+ # BEGIN-CORE
+@@ -15,6 +16,11 @@
+ ADD, SLL, SLT, SLTU, XOR, SR, OR, AND = (Bits3(x) for x in range(8))  # funct3 of OP/OP-IMM
+ BEQ, BNE, BLT, BGE, BLTU = (Bits3(x) for x in (0, 1, 4, 5, 6))  # funct3 of BRANCH (else BGEU)
+ B, H, BU, HU = (Bits3(x) for x in (0, 1, 4, 5))  # funct3 of LOAD/STORE (else W)
++# funct7 of OP and of OP-IMM's shifts (else 0): BASE's ops, ALT's (SUB, SRA, ANDN, ORN, XNOR), and Zba/Zbb groups.
++# ROT is ROL/ROR/RORI, and under OP-IMM's SLL the unary ops (by rs2: CLZ, CTZ, CPOP, SEXT_B, SEXT_H).
++BASE, ALT, SH_ADD, MIN_MAX, ZEXT_H, ROT, ORC_B, REV8 = (Bits7(x) for x in (
++    0b0000000, 0b0100000, 0b0010000, 0b0000101, 0b0000100, 0b0110000, 0b0010100, 0b0110100))
++CLZ, CTZ, CPOP, SEXT_B, SEXT_H = (Bits5(x) for x in (0, 1, 2, 4, 5))
+ SIGN = Bits32(0x80000000)  # (Bits are unsigned: a signed comparison flips the sign bits.)
+ 
+ 
+@@ -32,7 +38,7 @@
+         pc: Bits32
+         opcode: Bits7
+         funct3: Bits3
+-        alt: Bits1  # SUB/SRA (instr[30]).
++        funct7: Bits7
+         rd: Reg
+         rs1: Reg
+         rs2: Reg
+@@ -98,14 +104,15 @@
+             s.dec.rs2 @= inst[20:20 + r]
+             s.dec.rd @= inst[7:7 + r]
+             s.dec.imm @= sext(inst[20:32], 32)
+-            s.dec.alt @= 0
++            s.dec.funct7 @= BASE
+             s.reads_rs1 @= 1
+             s.reads_rs2 @= 0
+             if s.dec.opcode == OP:
+-                s.dec.alt @= inst[30]
++                s.dec.funct7 @= inst[25:32]
+                 s.reads_rs2 @= 1
+             elif s.dec.opcode == OP_IMM:
+-                s.dec.alt @= inst[30] & (s.dec.funct3 == SR)
++                if (s.dec.funct3 == SLL) | (s.dec.funct3 == SR):
++                    s.dec.funct7 @= inst[25:32]
+             elif s.dec.opcode == STORE:
+                 s.dec.rd @= 0
+                 s.dec.imm @= sext(concat(inst[25:32], inst[7:12]), 32)
+@@ -146,6 +153,7 @@
+ 
+         # EX
+         s.a, s.b, s.op_b, s.alu, s.taken = Wire(Bits32), Wire(Bits32), Wire(Bits32), Wire(Bits32), Wire()
++        s.clz, s.ctz, s.cpop = Wire(Bits6), Wire(Bits6), Wire(Bits6)
+ 
+         @update
+         def forward():  # From the instruction in MEM, else WB, else the value read in ID.
+@@ -163,11 +171,51 @@
+                 s.b @= s.ex.rs2_val
+ 
+         @update
++        def count():  # Of rs1's bits.
++            s.clz @= 32
++            s.ctz @= 32
++            s.cpop @= 0
++            for i in range(32):
++                if s.a[i]:
++                    s.clz @= Bits6(31 - i)
++                if s.a[31 - i]:
++                    s.ctz @= Bits6(31 - i)
++                s.cpop @= s.cpop + zext(s.a[i], 6)
++
++        @update
+         def arithmetic():
+             s.op_b @= s.b if s.ex.opcode == OP else s.ex.imm
+             shamt = zext(s.op_b[0:5], 32)
+-            if s.ex.funct3 == ADD:
+-                s.alu @= s.a - s.op_b if s.ex.alt else s.a + s.op_b
++            alt = s.ex.funct7 == ALT
++            if s.ex.funct7 == SH_ADD:
++                s.alu @= (s.a << zext(s.ex.funct3[1:3], 32)) + s.op_b
++            elif s.ex.funct7 == MIN_MAX:  # funct3: MIN, MINU, MAX, MAXU.
++                less = s.a < s.op_b if s.ex.funct3[0] else (s.a ^ SIGN) < (s.op_b ^ SIGN)
++                s.alu @= s.op_b if less == s.ex.funct3[1] else s.a
++            elif s.ex.funct7 == ZEXT_H:
++                s.alu @= zext(s.a[0:16], 32)
++            elif s.ex.funct7 == ORC_B:
++                for i in range(0, 32, 8):
++                    s.alu[i:i + 8] @= Bits8(0xff) if reduce_or(s.a[i:i + 8]) else Bits8(0)
++            elif s.ex.funct7 == REV8:
++                s.alu @= concat(s.a[0:8], s.a[8:16], s.a[16:24], s.a[24:32])
++            elif (s.ex.funct7 == ROT) & (s.ex.funct3 == SR):
++                s.alu @= (s.a >> shamt) | (s.a << (32 - shamt))
++            elif (s.ex.funct7 == ROT) & (s.ex.opcode == OP):
++                s.alu @= (s.a << shamt) | (s.a >> (32 - shamt))
++            elif s.ex.funct7 == ROT:
++                if s.op_b[0:5] == CLZ:
++                    s.alu @= zext(s.clz, 32)
++                elif s.op_b[0:5] == CTZ:
++                    s.alu @= zext(s.ctz, 32)
++                elif s.op_b[0:5] == CPOP:
++                    s.alu @= zext(s.cpop, 32)
++                elif s.op_b[0:5] == SEXT_B:
++                    s.alu @= sext(s.a[0:8], 32)
++                else:
++                    s.alu @= sext(s.a[0:16], 32)
++            elif s.ex.funct3 == ADD:
++                s.alu @= s.a - s.op_b if alt else s.a + s.op_b
+             elif s.ex.funct3 == SLL:
+                 s.alu @= s.a << shamt
+             elif s.ex.funct3 == SLT:
+@@ -175,13 +223,13 @@
+             elif s.ex.funct3 == SLTU:
+                 s.alu @= zext(s.a < s.op_b, 32)
+             elif s.ex.funct3 == XOR:
+-                s.alu @= s.a ^ s.op_b
++                s.alu @= s.a ^ ~s.op_b if alt else s.a ^ s.op_b
+             elif s.ex.funct3 == SR:
+-                s.alu @= trunc(sext(s.a, 64) >> zext(shamt, 64), 32) if s.ex.alt else s.a >> shamt
++                s.alu @= trunc(sext(s.a, 64) >> zext(shamt, 64), 32) if alt else s.a >> shamt
+             elif s.ex.funct3 == OR:
+-                s.alu @= s.a | s.op_b
++                s.alu @= s.a | ~s.op_b if alt else s.a | s.op_b
+             else:
+-                s.alu @= s.a & s.op_b
++                s.alu @= s.a & ~s.op_b if alt else s.a & s.op_b
+ 
+         @update
+         def branch():

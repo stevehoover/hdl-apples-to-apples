@@ -1,0 +1,43 @@
+diff -ruN 4/riscv.vhd 5/riscv.vhd
+--- 4/riscv.vhd	2026-12-09 23:48:07.130811333 -0500
++++ 5/riscv.vhd	2026-12-09 23:49:08.059661781 -0500
+@@ -16,7 +16,8 @@
+     dmem_addr  : out std_logic_vector(31 downto 0);
+     dmem_wstrb : out std_logic_vector(3 downto 0);
+     dmem_wdata : out std_logic_vector(31 downto 0);
+-    dmem_rdata : in  std_logic_vector(31 downto 0));
++    dmem_rdata : in  std_logic_vector(31 downto 0);
++    dmem_ready : in  std_logic);
+ end entity;
+ 
+ architecture rtl of riscv_core is
+@@ -331,6 +332,10 @@
+       v.pc := r.pc + 4;
+       v.id := (valid => true, pc => r.pc, instr => unsigned(imem_data));
+     end if;
++    -- A load or store waiting in MEM holds the whole pipeline.
++    if r.mem.valid and (r.mem.op = LOAD or r.mem.op = STORE) and dmem_ready = '0' then
++      v := r;
++    end if;
+ 
+     -- Reset only the control state, so data registers need no reset logic.
+     if reset then
+@@ -371,7 +376,8 @@
+     dmem_addr  : out std_logic_vector(31 downto 0);
+     dmem_wstrb : out std_logic_vector(3 downto 0);
+     dmem_wdata : out std_logic_vector(31 downto 0);
+-    dmem_rdata : in  std_logic_vector(31 downto 0));
++    dmem_rdata : in  std_logic_vector(31 downto 0);
++    dmem_ready : in  std_logic);
+ end entity;
+ 
+ architecture rtl of riscv_dut is
+@@ -379,6 +385,7 @@
+   core : entity work.riscv_core
+     generic map (NREGS => 16)
+     port map (clk => clk, reset => reset, imem_addr => imem_addr, imem_data => imem_data, dmem_addr => dmem_addr,
+-              dmem_wstrb => dmem_wstrb, dmem_wdata => dmem_wdata, dmem_rdata => dmem_rdata);
++              dmem_wstrb => dmem_wstrb, dmem_wdata => dmem_wdata, dmem_rdata => dmem_rdata,
++              dmem_ready => dmem_ready);
+ end architecture;
+ -- END-COMPONENT

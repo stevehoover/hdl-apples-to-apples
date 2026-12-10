@@ -180,6 +180,21 @@ one file):
 - A `wire` closes each backward handshake between sibling calls (`wire bits_pop:U6 = nil`, driven after the
   consumer's call); no false combinational loops.
 
+Changing the riscv (`designs/riscv-change/pyrope/riscv.prp`):
+
+- A size parameter is a constant generic with a default, `pub mod riscv<NREGS=32>(...)`, bound at the call
+  (`riscv<NREGS=16>(clock=clk, ...)`). Without `--top`, lhd emits the default binding (`module riscv`) as well as the
+  bound one (`riscv__U32_U32_NREGS_16_h...`). A body-local `type Reg = Unsigned(bits=std.clog2(NREGS))` types the
+  register numbers; the file-scope pipeline tuples take it as a type generic (`type Ex<R> = (..., rd:R)`, used as
+  `Ex<Reg>`), and a `comb forward<R>(r:R, ...)` infers `R` from its typed arguments.
+- Binary literals need a sign: `0b0100000` is an error ("use `0ub0100000`"); write `0ub...`.
+- A concat as a `match` arm's value is "concat-untyped-dest" even when the `match` is assigned to a typed output:
+  bind it to a typed `const` first (`const rev8:U32 = (...)#[..]`).
+- `for i in 0..<32` over a runtime value, with `mut` accumulators (`if a#[i] == 1 { clz = 31 - i }`), unrolls into a
+  priority chain (clz, ctz, cpop), as a fluent user would write it; it roughly tripled the generated Verilog (lines).
+- A field assigned after a whole-tuple `reg` assignment overrides it (`mem = (..., target=mem.target)` then
+  `if jump { mem.target = ... }`), which gives a field its own hold path.
+
 ## Makerchip integration notes
 
 - **Footprint**: one 250 MB native binary, but building it is a ~1 hour, ~10 GB affair; a hosted service would

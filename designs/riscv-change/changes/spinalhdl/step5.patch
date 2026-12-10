@@ -1,0 +1,41 @@
+diff -ruN 4/Riscv.scala 5/Riscv.scala
+--- 4/Riscv.scala	2026-12-09 23:49:09.156659074 -0500
++++ 5/Riscv.scala	2026-12-09 23:51:37.322289381 -0500
+@@ -1,5 +1,5 @@
+-// The five-stage RV32I pipeline (../../riscv/SPEC.md) with Zba and Zbb, no forwarding from MEM and branches
+-// resolved in MEM, as changed by ../SPEC.md (RV32E at nregs = 16), in SpinalHDL, with its Pipeline API
++// The five-stage RV32I pipeline (../../riscv/SPEC.md) with Zba and Zbb, no forwarding from MEM, branches
++// resolved in MEM and data-memory wait states, as changed by ../SPEC.md (RV32E at nregs = 16), in SpinalHDL, with its Pipeline API
+ // (spinal.lib.misc.pipeline): a CtrlLink per stage, StageLinks (the pipeline registers) between them, and Payloads
+ // that the builder carries (registered) from the stage that sets them to every later stage that reads them.
+ //> using scala 2.13.16
+@@ -21,7 +21,8 @@
+   val addr = UInt(32 bits)
+   val wstrb = Bits(4 bits)
+   val wdata, rdata = Bits(32 bits)
+-  override def asMaster(): Unit = { out(addr, wstrb, wdata); in(rdata) }
++  val ready = Bool()  // The access in progress completes.
++  override def asMaster(): Unit = { out(addr, wstrb, wdata); in(rdata, ready) }
+ }
+ 
+ // BEGIN-CORE
+@@ -68,7 +69,8 @@
+   val BITOP = Payload(BitOp())
+ 
+   val pipeline = new StageCtrlPipeline
+-  val Seq(fetch, decode, execute, memory, writeback) = (0 to 4).map(pipeline.ctrl)
++  val stages = (0 to 4).map(pipeline.ctrl)
++  val Seq(fetch, decode, execute, memory, writeback) = stages
+   val regs = Mem(UInt(32 bits), nregs)
+   val redirect = Bool()
+   val target = UInt(32 bits)
+@@ -169,6 +171,9 @@
+     io.dmem.addr := addr
+     redirect := isValid && memory(REDIRECT)
+     target := memory(TARGET)
++    // A load or store waiting for dmem holds every stage (each, so that no bubble collapses), over any stall.
++    val waiting = isValid && (memory(OPCODE) === LOAD || memory(OPCODE) === STORE) && !io.dmem.ready
++    stages.foreach(_.haltWhen(waiting))
+     io.dmem.wdata := size.mux(0 -> data(7 downto 0) #* 4, 1 -> data(15 downto 0) #* 2, default -> data)
+     io.dmem.wstrb := (isValid && memory(OPCODE) === STORE) ?
+       (size.mux(0 -> B"0001", 1 -> B"0011", default -> B"1111") |<< addr(1 downto 0)) | B"0000"

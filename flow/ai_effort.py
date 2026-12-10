@@ -10,6 +10,7 @@ recent call) names, so the counts are approximate, and comparable only between a
 """
 import collections
 import datetime
+import functools
 import json
 import os
 import re
@@ -42,7 +43,7 @@ EDIT = re.compile(r"sed -i|cat >|>\s*\S*designs/|open\([^)]*['\"]w['\"]|\.write_
 # mismatch (not merely the word "error", which passing results print, e.g. `"error": null`).
 FAILED = re.compile(r"Sim=FAIL|Gate sim=FAIL|^\s*(FAIL|error|fatal)\b|%Error|\berror(\[[\w-]+\])?:|\bError:|\bERROR\b|"
                     r"Traceback \(most recent|panicked|\bpanic:|Exception in thread|\[error\]|MISMATCH|"
-                    r"[Cc]ompilation failed|BUILD FAILED|Segmentation fault|command not found|"
+                    r"[Cc]ompilation failed|[Bb]uild failed|BUILD FAILED|Segmentation fault|command not found|"
                     r"\"status\":\s*\"fail", re.M)
 
 
@@ -56,13 +57,28 @@ def attempt_tool(cmd):
         if word in ("cd", "source", "."):
             continue
         base = os.path.basename(word)
-        if base == "compare" or base.endswith(".sh") or word.endswith("compare.py") or base in TOOLS:
+        if base in ("compare", "change-step") or base.endswith(".sh") or word.endswith("compare.py") or base in TOOLS:
             return base
         if base.startswith("python") and len(seg.split()) > 1 and seg.split()[1].endswith(".py"):
             return "python"
         if "/" in word and re.fullmatch(r"V\w+|sim\w*", base):  # (A compiled simulator.)
             return "sim"
     return None
+
+
+@functools.cache
+def step_times(design, impl):
+    """A change study's (METRICS.md "Change studies") recording time of each step of impl, ascending: [(time, step)]."""
+    log = ROOT / "designs" / design / "changes" / impl / "log.json"
+    return sorted((datetime.datetime.fromisoformat(e["time"]).timestamp(), e["step"])
+                  for e in json.loads(log.read_text())) if log.exists() else []
+
+
+def step_at(design, impl, t):
+    """In a change study, the step impl's agent was working on at time t (the first recorded at or after it; step 0
+    is getting started); else None."""
+    times = step_times(design, impl)
+    return next((k for tk, k in times if t <= tk), times[-1][1] + 1 if times else None)
 
 
 def scan(path, stats, tasks):
@@ -98,10 +114,10 @@ def scan(path, stats, tasks):
                     current = collections.Counter(names).most_common(1)[0][0]
                 if not (current and design and entry.get("timestamp")):
                     continue
-                key = (agent, design, current)
+                t = datetime.datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")).timestamp()
+                key = (agent, design, current, step_at(design, current, t))
                 st = stats[key]
                 charged.add(key)
-                t = datetime.datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")).timestamp()
                 st["calls"] += 1
                 st["t0"] = min(st["t0"] or t, t)
                 st["t1"] = max(st["t1"], t)
@@ -111,7 +127,7 @@ def scan(path, stats, tasks):
                     st["source_edits"] += 1
                 tool = attempt_tool(cmd) if cmd else None
                 if tool and not NAME.search(HEREDOC.sub("", cmd)) and TOOLS.get(tool):  # (A tool naming its HDL.)
-                    key = (agent, design, TOOLS[tool])
+                    key = (agent, design, TOOLS[tool], step_at(design, TOOLS[tool], t))
                     st = stats[key]
                     st["t0"] = min(st["t0"] or t, t)
                     st["t1"] = max(st["t1"], t)
@@ -138,11 +154,15 @@ def main():
     for path in args[2:] if only else args:
         scan(path, stats, tasks)
     by_design = collections.defaultdict(list)
-    for (agent, design, impl), st in sorted(stats.items()):
-        if st["calls"] < 3 or only not in (None, design):  # (Incidental mentions.)
+    calls = collections.Counter()
+    for key, st in stats.items():
+        calls[key[:3]] += st["calls"]
+    for (agent, design, impl, step), st in sorted(stats.items(), key=lambda kv: (*kv[0][:3], kv[0][3] or 0)):
+        if calls[agent, design, impl] < 3 or only not in (None, design):  # (Incidental mentions.)
             continue
         by_design[design].append({
-            "agent": agent, "task": tasks.get(agent, ""), "impl": impl, "started": datetime.datetime.fromtimestamp(st["t0"]).isoformat(timespec="minutes"),
+            "agent": agent, "task": tasks.get(agent, ""), "impl": impl, **({"step": step} if step is not None else {}),
+            "started": datetime.datetime.fromtimestamp(st["t0"]).isoformat(timespec="minutes"),
             **{k: int(st[k]) for k in ("calls", "attempts", "failed_attempts", "source_edits", "error_results",
                                        "output_tokens")},
             "elapsed_min": round((st["t1"] - st["t0"]) / 60, 1)})

@@ -93,6 +93,15 @@ python designs/ring/pymtl3/ring.py out/gen   # the design's __main__ runs Verilo
     loop), so jpeg-decoder's three DC predictors are three wires.
   - An `Interface` subclass can take its direction as a `construct()` parameter (`OutPort, InPort` swapped), so one
     class serves both ends of a link, connected with one `//=`.
+- More from riscv-change:
+  - `sext`/`zext` of an expression (`sext(reduce_or(s.a[0:8]), 8)`) translates to invalid SV (`( | a[7:0] )[0]`),
+    which Verilator rejects: apply them to signals, or use a conditional (`Bits8(0xff) if reduce_or(...) else
+    Bits8(0)`).
+  - An integer expression of a loop variable is sized to its value (`s.n @= 31 - i` into a `Bits6` is a 5-bit
+    mismatch): size it (`Bits6(31 - i)`).
+  - A record whose field widths depend on a parameter is a `@bitstruct` class defined in a function taking the field
+    type (`def records(Reg): ...`, called in `construct()` with `mk_bits(clog2(n))`); its typedef's name includes the
+    field widths. Several update blocks may write different fields of one bitstruct wire.
 
 ## Makerchip integration notes
 

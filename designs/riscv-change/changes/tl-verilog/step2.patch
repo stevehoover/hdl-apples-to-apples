@@ -1,0 +1,65 @@
+diff -ruN 1/riscv.tlv 2/riscv.tlv
+--- 1/riscv.tlv	2026-12-10 00:34:41.124504746 -0500
++++ 2/riscv.tlv	2026-12-10 00:36:47.348556599 -0500
+@@ -1,6 +1,6 @@
+ \m5_TLV_version 1d --clkAlways: tl-x.org
+ \m5
+-   // The five-stage RV32I/RV32E pipeline (../SPEC.md) in TL-Verilog: one |cpu pipeline, with each instruction a
++   // The five-stage RV32I/RV32E (+ Zba, Zbb) pipeline (../SPEC.md) in TL-Verilog: one |cpu pipeline, with each instruction a
+    // transaction flowing through @0 (IF) to @4 (WB); hazards are references to older transactions (>>N).
+    // (--clkAlways: when-conditions don't gate clocks here; tl-verilog@low-power is this code with clock gating.)
+    // BEGIN-COMPONENT
+@@ -41,7 +41,16 @@
+          $is_auipc = $opcode == 7'b0010111;
+          // $rd is 0 if unused, so hazard checks need no separate write flag.
+          $rd[m5_RegBits-1:0] = $is_op || $is_op_imm || $is_load || $is_jal || $is_jalr || $is_lui || $is_auipc ? $instr[7 +: m5_RegBits] : '0;
+-         $alt = $instr[30] && ($is_op || $funct3 == 3'b101);  // SUB, SRA, SRAI
++         $alt = $instr[30] && ($is_op || $funct3 == 3'b101);  // SUB, SRA, SRAI; ANDN, ORN, XNOR (~rs2)
++         // The other Zba and Zbb instructions.
++         $funct7[6:0] = $instr[31:25];
++         $is_shadd = $is_op && $funct7 == 7'b0010000;  // SH1ADD, SH2ADD, SH3ADD (by $funct3)
++         $is_minmax = $is_op && $funct7 == 7'b0000101;  // MIN, MINU, MAX, MAXU (by $funct3)
++         $is_zexth = $is_op && $funct7 == 7'b0000100;
++         $is_rotate = ($is_op || $is_op_imm && $funct3 == 3'b101) && $funct7 == 7'b0110000;  // ROL, ROR, RORI
++         $is_unary = $is_op_imm && $funct3 == 3'b001 && $funct7 == 7'b0110000;  // CLZ, CTZ, CPOP, SEXT.B, SEXT.H (by rs2)
++         $is_orcb = $is_op_imm && $funct3 == 3'b101 && $instr[31:20] == 12'h287;
++         $is_rev8 = $is_op_imm && $funct3 == 3'b101 && $instr[31:20] == 12'h698;
+          $imm[31:0] = $is_store ? {{20{$instr[31]}}, $instr[31:25], $instr[11:7]} :
+                       $is_branch ? {{19{$instr[31]}}, $instr[31], $instr[7], $instr[30:25], $instr[11:8], 1'b0} :
+                       $is_lui || $is_auipc ? {$instr[31:12], 12'b0} :
+@@ -71,14 +80,31 @@
+             $src2[31:0] = /src[2]$value;
+             $op2[31:0] = $is_op ? $src2 : $imm;
+             $sra[31:0] = \$signed($src1) >>> $op2[4:0];
+-            $alu[31:0] = $funct3 == 3'b000 ? ($alt ? $src1 - $op2 : $src1 + $op2) :
++            $op2_inv[31:0] = $alt ? ~$op2 : $op2;  // (For XOR/XNOR, OR/ORN, AND/ANDN.)
++            $less = $funct3[0] ? $src1 < $src2 : \$signed($src1) < \$signed($src2);  // (For MIN[U], MAX[U].)
++            // ROR, RORI, and ROL as a rotate right by -shamt.
++            $ror_by[4:0] = $funct3 == 3'b001 ? - $op2[4:0] : $op2[4:0];
++            $ror_x2[63:0] = {$src1, $src1} >> $ror_by;
++            // CPOP, else CTZ as the count of the ones below the lowest one (for CLZ, of $src1 reversed).
++            $src1_rev[31:0] = {<<{$src1}};
++            $ctz_of[31:0] = $instr[20] ? $src1 : $src1_rev;
++            $count[5:0] = \$countones($instr[21] ? $src1 : ~$ctz_of & ($ctz_of - 1));
++            $alu[31:0] = $is_shadd ? ($src1 << $funct3[2:1]) + $src2 :
++                         $is_minmax ? ($less ^ $funct3[1] ? $src1 : $src2) :
++                         $is_zexth ? {16'b0, $src1[15:0]} :
++                         $is_rotate ? $ror_x2[31:0] :
++                         $is_unary ? ($instr[22] ? ($instr[20] ? {{16{$src1[15]}}, $src1[15:0]} : {{24{$src1[7]}}, $src1[7:0]}) :
++                                                   {26'b0, $count}) :
++                         $is_orcb ? {{8{| $src1[31:24]}}, {8{| $src1[23:16]}}, {8{| $src1[15:8]}}, {8{| $src1[7:0]}}} :
++                         $is_rev8 ? {$src1[7:0], $src1[15:8], $src1[23:16], $src1[31:24]} :
++                         $funct3 == 3'b000 ? ($alt ? $src1 - $op2 : $src1 + $op2) :
+                          $funct3 == 3'b001 ? $src1 << $op2[4:0] :
+                          $funct3 == 3'b010 ? {31'b0, \$signed($src1) < \$signed($op2)} :
+                          $funct3 == 3'b011 ? {31'b0, $src1 < $op2} :
+-                         $funct3 == 3'b100 ? $src1 ^ $op2 :
++                         $funct3 == 3'b100 ? $src1 ^ $op2_inv :
+                          $funct3 == 3'b101 ? ($alt ? $sra : $src1 >> $op2[4:0]) :
+-                         $funct3 == 3'b110 ? $src1 | $op2 :
+-                                             $src1 & $op2;
++                         $funct3 == 3'b110 ? $src1 | $op2_inv :
++                                             $src1 & $op2_inv;
+             $taken = $funct3 == 3'b000 ? $src1 == $src2 :
+                      $funct3 == 3'b001 ? $src1 != $src2 :
+                      $funct3 == 3'b100 ? \$signed($src1) < \$signed($src2) :

@@ -1,0 +1,43 @@
+diff -ruN 2/riscv.tlv 3/riscv.tlv
+--- 2/riscv.tlv	2026-12-10 00:36:47.348556599 -0500
++++ 3/riscv.tlv	2026-12-10 00:38:04.961532560 -0500
+@@ -1,7 +1,7 @@
+ \m5_TLV_version 1d --clkAlways: tl-x.org
+ \m5
+-   // The five-stage RV32I/RV32E (+ Zba, Zbb) pipeline (../SPEC.md) in TL-Verilog: one |cpu pipeline, with each instruction a
+-   // transaction flowing through @0 (IF) to @4 (WB); hazards are references to older transactions (>>N).
++   // The five-stage RV32I/RV32E pipeline with Zba and Zbb (../SPEC.md) in TL-Verilog: one |cpu pipeline, with each
++   // instruction a transaction flowing through @0 (IF) to @4 (WB); hazards are references to older transactions (>>N).
+    // (--clkAlways: when-conditions don't gate clocks here; tl-verilog@low-power is this code with clock gating.)
+    // BEGIN-COMPONENT
+    use(m5-1.0)
+@@ -17,7 +17,7 @@
+          $reset = $_reset;
+          $fetch_pc[31:0] = >>1$reset ? 0 : >>1$next_pc;
+          // Next, fetch sequentially, from a taken branch or jump's target (resolved in EX, two transactions back), or
+-         // again after a load-use stall (in ID).
++         // again after a stall (in ID).
+          $next_pc[31:0] = >>2$redirect ? >>2$target :
+                           >>1$stall ? $fetch_pc :
+                                       $fetch_pc + 4;
+@@ -65,16 +65,15 @@
+             $reg_value[31:0] = $reg == 0 ? 32'b0 :
+                                |cpu>>3$valid && |cpu>>3$rd == $reg ? |cpu>>3$wb_value :
+                                                                     |cpu/xreg[$reg]>>3$Value;
+-         // Load-use hazard: stall a cycle for a load in EX.
+-         $stall = $live && >>1$valid && >>1$is_load && >>1$rd != 0 &&
++         // Stall a cycle for a dependency on the instruction in EX (whose result isn't forwarded from MEM).
++         $stall = $live && >>1$valid && >>1$rd != 0 &&
+                   (/src[1]$read && /src[1]$reg == >>1$rd || /src[2]$read && /src[2]$reg == >>1$rd);
+          $valid = $live && ! $stall;
+       @2  // EX
+          ?$valid
+-            // Forward from MEM, else WB.
++            // Forward from WB.
+             /src[2:1]
+-               $value[31:0] = $reg != 0 && |cpu>>1$valid && |cpu>>1$rd == $reg ? |cpu>>1$result :
+-                              $reg != 0 && |cpu>>2$valid && |cpu>>2$rd == $reg ? |cpu>>2$wb_value :
++               $value[31:0] = $reg != 0 && |cpu>>2$valid && |cpu>>2$rd == $reg ? |cpu>>2$wb_value :
+                                                                                 $reg_value;
+             $src1[31:0] = /src[1]$value;
+             $src2[31:0] = /src[2]$value;

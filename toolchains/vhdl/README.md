@@ -72,6 +72,10 @@ ghdl --synth --std=08 --out=verilog ring.vhd -e > ring.v   # -e without a unit: 
 - Functions evaluated for constants at elaboration may loop with bounds from their arguments and build arrays of
   records (jpeg-decoder's Huffman tables, from BITS/HUFFVAL). A constant array indexed at run time is reported as a
   ROM ("found ROM") and emitted as an initialized Verilog memory.
+- A top whose generic differs from its default (riscv-change's `NREGS`: 32 by default, 16 delivered) needs a
+  wrapper entity: `build.sh` passes no `-g`.
+- VHDL-2008's matching `case?` with don't-care bit strings (`when B"0110000_00000_-----_001_-----_0010011"`, an
+  instruction encoding) and numeric_std-2008's `maximum`/`minimum` on `signed`/`unsigned` synthesize.
 - ~0.05 s per build.
 
 ## Makerchip integration notes

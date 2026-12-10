@@ -1,0 +1,100 @@
+diff -ruN 0/riscv.c 1/riscv.c
+--- 0/riscv.c	2026-12-03 15:51:36.736059230 -0500
++++ 1/riscv.c	2026-12-10 00:34:29.777493746 -0500
+@@ -1,9 +1,11 @@
+-// The five-stage RV32I pipeline (../SPEC.md) in PipelineC. A CPU is a feedback loop, which PipelineC's automatic
+-// pipelining doesn't apply to, so it's written clock by clock: function riscv's body is one cycle, its static
+-// locals are the registers (pipeline registers are structs named for the stage they feed) and other locals are
+-// wires. Decode, ALU, branch and load logic are pure functions, each its own entity. Function riscv is called each
+-// cycle by the module riscv_dut, a MAIN whose ports are DECL_INPUT/DECL_OUTPUT globals, its clock named by CLK_MHZ
+-// (PipelineC otherwise names it for its rate, clk_100p0); pipelinec.args names the top entity.
++// The five-stage RV32I pipeline (../SPEC.md), with NREGS registers (RV32E's 16 here), in PipelineC. A CPU is a
++// feedback loop, which PipelineC's automatic pipelining doesn't apply to, so it's written clock by clock: function
++// riscv's body is one cycle, its static locals are the registers (pipeline registers are structs named for the stage
++// they feed) and other locals are wires. Decode, ALU, branch and load logic are pure functions, each its own entity.
++// Function riscv is called each cycle by the module riscv_dut, a MAIN whose ports are DECL_INPUT/DECL_OUTPUT globals,
++// its clock named by CLK_MHZ (PipelineC otherwise names it for its rate, clk_100p0); pipelinec.args names the top
++// entity.
++#define NREGS 16  // riscv_dut is RV32E.
+ // BEGIN-COMPONENT
+ #include "uintN_t.h"
+ #include "intN_t.h"
+@@ -19,6 +21,20 @@
+ #define LUI    0b0110111
+ #define AUIPC  0b0010111
+ 
++// NREGS, the number of registers, is a compile-time parameter (RV32I's 32 unless defined before this point). Register
++// indices are reg_t, CLOG2(NREGS) bits: PipelineC's types are named for their widths, which the preprocessor can't
++// compute, so the width is chosen here (by #define: PipelineC takes a typedef of an integer type as a distinct type).
++#ifndef NREGS
++#define NREGS 32
++#endif
++#if NREGS > 16
++#define reg_t uint5_t
++#elif NREGS > 8
++#define reg_t uint4_t
++#else
++#define reg_t uint3_t
++#endif
++
+ typedef struct fetched_t {
+   uint1_t valid;
+   uint32_t pc;
+@@ -29,9 +45,9 @@
+   uint1_t valid;
+   uint32_t pc;
+   uint32_t imm;
+-  uint5_t rd;
+-  uint5_t rs1;
+-  uint5_t rs2;
++  reg_t rd;
++  reg_t rs1;
++  reg_t rs2;
+   uint32_t rs1_val;
+   uint32_t rs2_val;
+   uint3_t funct3;
+@@ -54,7 +70,7 @@
+   uint1_t reg_write;
+   uint1_t is_load;
+   uint1_t is_store;
+-  uint5_t rd;
++  reg_t rd;
+   uint3_t funct3;
+   uint32_t result;  // The ALU result, link address or load/store address.
+   uint32_t store_data;
+@@ -63,7 +79,7 @@
+ typedef struct wb_t {
+   uint1_t valid;
+   uint1_t reg_write;
+-  uint5_t rd;
++  reg_t rd;
+   uint32_t result;
+ } wb_t;
+ 
+@@ -73,7 +89,7 @@
+   decoded_t d;
+   d.valid = f.valid;
+   d.pc = f.pc;
+-  d.rd = i(11, 7);
++  d.rd = i(11, 7);  // (Register indices truncated to reg_t.)
+   d.rs1 = i(19, 15);
+   d.rs2 = i(24, 20);
+   d.funct3 = i(14, 12);
+@@ -160,7 +176,7 @@
+ }
+ 
+ // The operand for register r in EX: forwarded from MEM (not a load: see the stall), then WB, else read in ID.
+-uint32_t forward(uint5_t r, uint32_t id_val, mem_t mem, wb_t wb) {
++uint32_t forward(reg_t r, uint32_t id_val, mem_t mem, wb_t wb) {
+   uint32_t v = id_val;
+   if ((r != 0) & wb.valid & wb.reg_write & (wb.rd == r)) {
+     v = wb.result;
+@@ -187,7 +203,7 @@
+   static decoded_t ex;
+   static mem_t mem;
+   static wb_t wb;
+-  static uint32_t regs[32];
++  static uint32_t regs[NREGS];
+ 
+   // MEM
+   uint32_t addr = mem.result;

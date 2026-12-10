@@ -79,6 +79,11 @@ dart compile kernel ring.dart -o ring.dill && dart run ring.dill out/gen   # mai
     flops; the riscv's SV is ~2000 lines), and its `reset:` resets all of them, so the riscv uses none: reset
     invalidates fetches, flushing the pipeline. Another stage's `p.get(x, n)` sees that stage's rewritten `x`
     (there's no accessor for a stage's input), so a value needed both before and after a rewrite takes two signals.
+  - `Pipeline`'s `stalls[i]` is an enable (hold path) on the flops into stage `i + 1`: a whole-pipeline freeze (the
+    riscv-change's `dmem_ready` wait) is one signal in every slot. A stall keeps the stage's input as it is, valid
+    included, so a squash arriving during a stall must cancel the stall, or the held instruction survives it.
+  - No rotate operator: build one from shifts (`(a << s) | (a >>> (Const(0, width: 5) - s))`). `>>` is arithmetic,
+    `>>>` logical (Dart's), and `int.log2Ceil` (an extension in `rohd`) sizes indices from a parameter.
   - `FiniteStateMachine` states' `actions` are combinational (Mealy outputs, defaults in `setupActions`), and
     `events` repeat their conditions: registers a state updates go in a separate `Sequential`, driven by strobes the
     actions set (as in the uart).

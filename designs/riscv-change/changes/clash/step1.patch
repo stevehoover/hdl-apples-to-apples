@@ -1,0 +1,136 @@
+diff -ruN 0/Riscv.hs 1/Riscv.hs
+--- 0/Riscv.hs	2026-12-03 14:26:36.832728148 -0500
++++ 1/Riscv.hs	2026-12-09 23:55:51.120641507 -0500
+@@ -1,4 +1,5 @@
+--- The five-stage RV32I pipeline (../SPEC.md) in Clash: a pure function per stage, wired with a register per stage.
++-- The five-stage RV32I/RV32E pipeline (../SPEC.md) in Clash: a pure function per stage, wired with a register per stage.
++-- The register count is the type-level parameter n (Index n register numbers): 32 for RV32I, 16 for RV32E.
+ {-# LANGUAGE NamedFieldPuns, RecordWildCards #-}
+ module Riscv where
+ 
+@@ -13,7 +14,7 @@
+ -- BEGIN-COMPONENT
+ -- BEGIN-CORE
+ type Value = BitVector 32
+-type Reg = Index 32
++type Reg n = Index n
+ 
+ data AluOp = Add | Sub | Sll | Slt | Sltu | Xor | Srl | Sra | Or | And
+   deriving (Generic, NFDataX)
+@@ -29,23 +30,23 @@
+   deriving (Generic, NFDataX)
+ 
+ -- An instruction in EX. Registers it doesn't read (rs1, rs2) or write (rd) are 0 (val1, val2 are read regardless).
+-data Decoded = Decoded {pc :: Value, op :: Op, imm :: Value, rd, rs1, rs2 :: Reg, val1, val2 :: Value}
++data Decoded n = Decoded {pc :: Value, op :: Op, imm :: Value, rd, rs1, rs2 :: Reg n, val1, val2 :: Value}
+   deriving (Generic, NFDataX)
+ 
+ data Access = NoAccess | Ld Size Bool | St Size Value
+   deriving (Generic, NFDataX)
+ 
+ -- In MEM: rd, the result (ALU result, link address or memory address) and the access.
+-type InMem = (Reg, Value, Access)
++type InMem n = (Reg n, Value, Access)
+ -- In WB: rd and the value to write.
+-type InWb = (Reg, Value)
++type InWb n = (Reg n, Value)
+ 
+-decode :: (Reg -> Value) -> (Value, Value) -> Decoded
++decode :: KnownNat n => (Reg n -> Value) -> (Value, Value) -> Decoded n
+ decode readReg (pc, i) = Decoded {pc, op, imm, rd, rs1, rs2, val1 = readReg rs1I, val2 = readReg rs2I}
+   where
+     f3 = slice d14 d12 i
+     alt = testBit i 30
+-    reg = unpack :: BitVector 5 -> Reg
++    reg = unpack . resize  -- Narrowed to the index width (x16-x31 are unspecified for RV32E).
+     (rdI, rs1I, rs2I) = (reg (slice d11 d7 i), reg (slice d19 d15 i), reg (slice d24 d20 i))
+     immI = signExtend (slice d31 d20 i)
+     immS = signExtend (slice d31 d25 i ++# slice d11 d7 i)
+@@ -102,7 +103,7 @@
+ signed = unpack
+ 
+ -- EX, given the instructions in MEM and WB to forward from: the redirect target, if any, and the instruction for MEM.
+-execute :: Maybe InMem -> Maybe InWb -> Decoded -> (Maybe Value, InMem)
++execute :: KnownNat n => Maybe (InMem n) -> Maybe (InWb n) -> Decoded n -> (Maybe Value, InMem n)
+ execute mem wb Decoded{..} = case op of
+   Alu f useImm -> (Nothing, (rd, alu f a (if useImm then imm else b), NoAccess))
+   Load size unsigned -> (Nothing, (rd, a + imm, Ld size unsigned))
+@@ -120,26 +121,26 @@
+     link = pc + 4
+ 
+ -- A source operand: from the instruction in MEM, else in WB, else as read in ID.
+-forwarded :: Maybe InMem -> Maybe InWb -> Reg -> Value -> Value
++forwarded :: KnownNat n => Maybe (InMem n) -> Maybe (InWb n) -> Reg n -> Value -> Value
+ forwarded mem wb r v = fromMaybe v (from ((\(rd, x, _) -> (rd, x)) <$> mem) <|> from wb)
+   where
+     from (Just (rd, x)) | rd == r && r /= 0 = Just x
+     from _ = Nothing
+ 
+ -- The register file read in ID, which sees the value WB is writing.
+-readReg :: Vec 32 Value -> Maybe InWb -> Reg -> Value
++readReg :: KnownNat n => Vec n Value -> Maybe (InWb n) -> Reg n -> Value
+ readReg regs wb r
+   | r == 0 = 0
+   | Just (rd, v) <- wb, rd == r = v
+   | otherwise = regs !! r
+ 
+ -- The instruction in EX is a load whose result the one in ID reads.
+-loadUse :: Maybe Decoded -> Maybe Decoded -> Bool
++loadUse :: KnownNat n => Maybe (Decoded n) -> Maybe (Decoded n) -> Bool
+ loadUse (Just Decoded{op = Load{}, rd}) (Just d) = rd /= 0 && (rd == rs1 d || rd == rs2 d)
+ loadUse _ _ = False
+ 
+ -- MEM's data-memory port: (address, byte strobes, write data).
+-dmemPort :: Maybe InMem -> (Value, BitVector 4, Value)
++dmemPort :: Maybe (InMem n) -> (Value, BitVector 4, Value)
+ dmemPort mem = case mem of
+   Just (_, addr, St size v) -> case size of
+     Byte -> (addr, 0b0001 `shiftL` lane addr, pack (repeat (slice d7 d0 v) :: Vec 4 (BitVector 8)))
+@@ -152,7 +153,7 @@
+ lane addr = fromEnum (slice d1 d0 addr)
+ 
+ -- MEM: the value to write back, given the data memory's read data.
+-memory :: Value -> InMem -> InWb
++memory :: Value -> InMem n -> InWb n
+ memory rdata (rd, result, access) = (rd, value access)
+   where
+     word = rdata `shiftR` (8 * lane result)
+@@ -164,15 +165,16 @@
+ widen :: forall n. KnownNat n => Bool -> BitVector n -> Value
+ widen unsigned x = if unsigned then resize x else pack (resize (unpack x :: Signed n))
+ 
+-writeReg :: Maybe InWb -> Vec 32 Value -> Vec 32 Value
++writeReg :: KnownNat n => Maybe (InWb n) -> Vec n Value -> Vec n Value
+ writeReg (Just (rd, v)) regs | rd /= 0 = replace rd v regs
+ writeReg _ regs = regs
+ -- END-CORE
+ 
++-- The core with n registers (d32: RV32I; d16: RV32E; Haskell arguments have no defaults):
+ -- (imem_data, dmem_rdata) -> (imem_addr, (dmem_addr, dmem_wstrb, dmem_wdata))
+-riscv :: HiddenClockResetEnable dom =>
+-  Signal dom Value -> Signal dom Value -> (Signal dom Value, Signal dom (Value, BitVector 4, Value))
+-riscv imemData dmemRdata = (pc, dmemPort <$> inMem)
++riscv :: (HiddenClockResetEnable dom, KnownNat n) =>
++  SNat n -> Signal dom Value -> Signal dom Value -> (Signal dom Value, Signal dom (Value, BitVector 4, Value))
++riscv nregs imemData dmemRdata = (pc, dmemPort <$> inMem)
+   where
+     -- BEGIN-CORE
+     -- Pipeline registers, named for the stage they feed (Nothing: a bubble). ID holds on a stall or redirect, which
+@@ -185,7 +187,7 @@
+     inEx = register Nothing (mux (isJust <$> redirect .||. stall) (pure Nothing) decoded)
+     inMem = register Nothing toMem
+     inWb = register Nothing (fmap . memory <$> dmemRdata <*> inMem)
+-    regs = delay (repeat undefined) (writeReg <$> inWb <*> regs)
++    regs = delay (replicate nregs undefined) (writeReg <$> inWb <*> regs)
+     -- ID
+     decoded = fmap . decode <$> (readReg <$> regs <*> inWb) <*> inId
+     stall = loadUse <$> inEx <*> decoded
+@@ -198,7 +200,7 @@
+ 
+ topEntity :: Clock Dom -> Reset Dom ->
+   Signal Dom Value -> Signal Dom Value -> (Signal Dom Value, Signal Dom (Value, BitVector 4, Value))
+-topEntity clk rst = exposeClockResetEnable riscv clk rst enableGen
++topEntity clk rst = exposeClockResetEnable (riscv d16) clk rst enableGen
+ {-# ANN topEntity (Synthesize {t_name = "riscv_dut",
+   t_inputs = [PortName "clk", PortName "reset", PortName "imem_data", PortName "dmem_rdata"],
+   t_output = PortProduct "" [PortName "imem_addr",

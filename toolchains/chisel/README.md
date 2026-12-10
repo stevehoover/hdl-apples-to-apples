@@ -103,6 +103,10 @@ scala-cli run --server=false --workspace work designs/ring/chisel -- out/gen   #
   element 0 (not `'x`).
 - A bundle mixing `Input`/`Output` fields (a stream with its back-pressure, a request with its response) connects
   both ways with one `<>`; `Flipped(...)` on the other side.
+- Instruction decode by pattern (`designs/riscv-change/chisel/`):
+  `inst === BitPat("b0000100_00000_?????_100_?????_0110011")` (`_` is ignored, `?` is don't-care); a `Seq` of `BitPat -> ChiselEnum` pairs fed to `MuxCase` decodes a table.
+  `UInt.rotateLeft`/`rotateRight` take a dynamic `UInt` amount. A whole-pipeline hold is one `when(!hold) { ... }`
+  around the register updates (registers not assigned keep their value).
 
 ## Makerchip integration notes
 

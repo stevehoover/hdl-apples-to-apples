@@ -1,0 +1,124 @@
+diff -ruN 1/riscv.vhd 2/riscv.vhd
+--- 1/riscv.vhd	2026-12-09 23:43:25.212477532 -0500
++++ 2/riscv.vhd	2026-12-09 23:45:41.330161902 -0500
+@@ -1,6 +1,6 @@
+ -- The five-stage RV32I pipeline (../SPEC.md) in VHDL-2008, in the two-process style: the pipeline registers are
+ -- one record, computed by a combinational process (in variables) and registered by a clocked one. NREGS registers
+--- (32: RV32I; 16: RV32E, as riscv_dut delivers it).
++-- (32: RV32I; 16: RV32E, as riscv_dut delivers it), and the Zba and Zbb extensions.
+ -- BEGIN-COMPONENT
+ library ieee;
+ use ieee.std_logic_1164.all;
+@@ -25,6 +25,9 @@
+   subtype word_t is unsigned(31 downto 0);
+   subtype reg_idx_t is unsigned(REG_BITS - 1 downto 0);  -- Register indices, narrowed to NREGS.
+   type opcode_t is (OP, OP_IMM, LOAD, STORE, BRANCH, JAL, JALR, LUI, AUIPC, OTHER);  -- OTHER: FENCE (a no-op).
++  -- Zba/Zbb operations (ZB_ROR is ror and rori), executed by the ALU in place of the base OP/OP_IMM operation.
++  type zb_op_t is (ZB_NONE, ZB_SH1ADD, ZB_SH2ADD, ZB_SH3ADD, ZB_ANDN, ZB_ORN, ZB_XNOR, ZB_CLZ, ZB_CTZ, ZB_CPOP,
++                   ZB_MAX, ZB_MAXU, ZB_MIN, ZB_MINU, ZB_SEXT_B, ZB_SEXT_H, ZB_ZEXT_H, ZB_ROL, ZB_ROR, ZB_ORC_B, ZB_REV8);
+   type regs_t is array (1 to NREGS - 1) of word_t;
+ 
+   -- Pipeline registers, named for the stage they feed.
+@@ -39,6 +42,7 @@
+     rs1, rs2, rd        : reg_idx_t;  -- rd is 0 if the instruction writes no register.
+     funct3              : unsigned(2 downto 0);
+     alt                 : std_ulogic;  -- SUB/SRA (instr(30)).
++    zb                  : zb_op_t;
+   end record;
+   type mem_t is record
+     valid              : boolean;
+@@ -95,6 +99,30 @@
+     e.rd := (others => '0') when e.op = STORE or e.op = BRANCH or e.op = OTHER else i(6 + REG_BITS downto 7);
+     e.funct3 := i(14 downto 12);
+     e.alt := i(30) when e.op = OP or e.funct3 = "101" else '0';
++    case? i is  -- funct7, rs2 (the unary ones), rs1, funct3, rd, opcode.
++      when B"0010000_-----_-----_010_-----_0110011" => e.zb := ZB_SH1ADD;
++      when B"0010000_-----_-----_100_-----_0110011" => e.zb := ZB_SH2ADD;
++      when B"0010000_-----_-----_110_-----_0110011" => e.zb := ZB_SH3ADD;
++      when B"0100000_-----_-----_111_-----_0110011" => e.zb := ZB_ANDN;
++      when B"0100000_-----_-----_110_-----_0110011" => e.zb := ZB_ORN;
++      when B"0100000_-----_-----_100_-----_0110011" => e.zb := ZB_XNOR;
++      when B"0000101_-----_-----_110_-----_0110011" => e.zb := ZB_MAX;
++      when B"0000101_-----_-----_111_-----_0110011" => e.zb := ZB_MAXU;
++      when B"0000101_-----_-----_100_-----_0110011" => e.zb := ZB_MIN;
++      when B"0000101_-----_-----_101_-----_0110011" => e.zb := ZB_MINU;
++      when B"0000100_00000_-----_100_-----_0110011" => e.zb := ZB_ZEXT_H;
++      when B"0110000_-----_-----_001_-----_0110011" => e.zb := ZB_ROL;
++      when B"0110000_-----_-----_101_-----_0110011" => e.zb := ZB_ROR;
++      when B"0110000_-----_-----_101_-----_0010011" => e.zb := ZB_ROR;
++      when B"0110000_00000_-----_001_-----_0010011" => e.zb := ZB_CLZ;
++      when B"0110000_00001_-----_001_-----_0010011" => e.zb := ZB_CTZ;
++      when B"0110000_00010_-----_001_-----_0010011" => e.zb := ZB_CPOP;
++      when B"0110000_00100_-----_001_-----_0010011" => e.zb := ZB_SEXT_B;
++      when B"0110000_00101_-----_001_-----_0010011" => e.zb := ZB_SEXT_H;
++      when B"0010100_00111_-----_101_-----_0010011" => e.zb := ZB_ORC_B;
++      when B"0110100_11000_-----_101_-----_0010011" => e.zb := ZB_REV8;
++      when others                                   => e.zb := ZB_NONE;
++    end case?;
+     return e;
+   end function;
+ 
+@@ -116,9 +144,53 @@
+     return to_unsigned(0, 32);
+   end function;
+ 
+-  function alu(funct3 : unsigned(2 downto 0); alt : std_ulogic; a, b : word_t) return word_t is
++  function alu(funct3 : unsigned(2 downto 0); alt : std_ulogic; zb : zb_op_t; a, b : word_t) return word_t is
+     constant SHAMT : natural := to_integer(b(4 downto 0));
++    variable n     : natural range 0 to 32;
++    variable w     : word_t;
+   begin
++    case zb is
++      when ZB_SH1ADD => return shift_left(a, 1) + b;
++      when ZB_SH2ADD => return shift_left(a, 2) + b;
++      when ZB_SH3ADD => return shift_left(a, 3) + b;
++      when ZB_ANDN   => return a and not b;
++      when ZB_ORN    => return a or not b;
++      when ZB_XNOR   => return a xnor b;
++      when ZB_CLZ =>
++        n := 32;
++        for k in a'reverse_range loop  -- Bit 0 up: the last 1 found is the highest.
++          n := 31 - k when a(k);
++        end loop;
++        return to_unsigned(n, 32);
++      when ZB_CTZ =>
++        n := 32;
++        for k in a'range loop  -- Bit 31 down: the last 1 found is the lowest.
++          n := k when a(k);
++        end loop;
++        return to_unsigned(n, 32);
++      when ZB_CPOP =>
++        n := 0;
++        for k in a'range loop
++          n := n + 1 when a(k);
++        end loop;
++        return to_unsigned(n, 32);
++      when ZB_MAX    => return unsigned(maximum(signed(a), signed(b)));
++      when ZB_MAXU   => return maximum(a, b);
++      when ZB_MIN    => return unsigned(minimum(signed(a), signed(b)));
++      when ZB_MINU   => return minimum(a, b);
++      when ZB_SEXT_B => return sext(a(7 downto 0));
++      when ZB_SEXT_H => return sext(a(15 downto 0));
++      when ZB_ZEXT_H => return resize(a(15 downto 0), 32);
++      when ZB_ROL    => return rotate_left(a, SHAMT);
++      when ZB_ROR    => return rotate_right(a, SHAMT);
++      when ZB_ORC_B =>
++        for k in 0 to 3 loop
++          w(8 * k + 7 downto 8 * k) := (others => or a(8 * k + 7 downto 8 * k));
++        end loop;
++        return w;
++      when ZB_REV8   => return a(7 downto 0) & a(15 downto 8) & a(23 downto 16) & a(31 downto 24);
++      when ZB_NONE   => null;
++    end case;
+     case funct3 is
+       when "000" =>
+         if alt then
+@@ -225,7 +297,7 @@
+     b := forward(r.ex.rs2, r.ex.b);
+     op_b := b when r.ex.op = OP else r.ex.imm;
+     v.mem := (valid => r.ex.valid, op => r.ex.op, rd => r.ex.rd, funct3 => r.ex.funct3, store_data => b,
+-              result => alu(r.ex.funct3, r.ex.alt, a, op_b));
++              result => alu(r.ex.funct3, r.ex.alt, r.ex.zb, a, op_b));
+     case r.ex.op is
+       when LOAD | STORE => v.mem.result := a + r.ex.imm;
+       when JAL | JALR   => v.mem.result := r.ex.pc + 4;

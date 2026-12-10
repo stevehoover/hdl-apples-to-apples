@@ -126,6 +126,13 @@ comparability. Results: +14% sky130 area and a shorter critical path (15.8 vs. 1
   outside a template, it sign-extends.
 - Integer widening applies inside templates' arguments: `make_optional(c, a + b)` is `optional<uint33>`, which
   doesn't convert to `optional<uint32>` ("Invalid conversion"); write `make_optional<uint32>(...)`.
+- (riscv-change) A size parameter is a class template parameter (`template <auto NREGS = 32> class Riscv`), and the
+  pipeline-register structs and the free functions over them become templates too (`index_t<NREGS> rd`); calls
+  deduce `NREGS` from a `Decoded<NREGS>` argument, so only a function deducing nothing (`decode<NREGS>(...)`) names it.
+- A call's result can't be member-accessed (`highest_one(a).value` is a parse error, "unexpected '.'"); bind it to a
+  `const` first. `data.bits` has `rotl`/`rotr`, `highest_one`/`lowest_one`, `pop_count` and `reverse_bytes` (Zbb's).
+- A callback returning `optional<T>` is a natural ready/data response (step 5's `dmem_ready`): its port is
+  `{data, valid}` (`is_valid` in the LSB).
 
 ### The uart
 

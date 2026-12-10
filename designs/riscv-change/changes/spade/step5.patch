@@ -1,0 +1,64 @@
+diff -ruN 4/src/main.spade 5/src/main.spade
+--- 4/src/main.spade	2026-12-10 00:16:14.369162770 -0500
++++ 5/src/main.spade	2026-12-10 00:17:59.032618035 -0500
+@@ -1,11 +1,12 @@
+-// The five-stage RISC-V pipeline (../../SPEC.md) in Spade: RV32I with Zba and Zbb, and NREGS
+-// registers (RV32E's 16 in riscv_dut).
++// The five-stage RISC-V pipeline (../../SPEC.md) in Spade: RV32I with Zba and Zbb, NREGS registers (RV32E's 16 in
++// riscv_dut) and data-memory wait states.
+ 
+ // BEGIN-COMPONENT
+ use std::mem::clocked_memory;
+ use std::mem::read_memory;
+ 
+-// The memories are read combinationally: `data` is the word at `addr` in the same cycle.
++// The memories are read combinationally: `data` is the word at `addr` in the same cycle. The data memory completes
++// an access in a cycle in which `ready` is set (`rdata` is valid, and a store writes).
+ struct InstrBus {
+     addr: inv uint<32>,
+     data: uint<32>,
+@@ -15,6 +16,7 @@
+     wstrb: inv uint<4>,
+     wdata: inv uint<32>,
+     rdata: uint<32>,
++    ready: bool,
+ }
+ 
+ // BEGIN-CORE
+@@ -232,7 +234,7 @@
+         // IF
+         reg(clk) pc: uint<32> reset(rst: 0) = match stage(mem).redirect {
+             Some(target) => target,
+-            None => if stage.ready { pc +. 4 } else { pc },  // (Not ready: a stall.)
++            None => if stage.ready { pc +. 4 } else { pc },  // (Not ready: a stall or a wait.)
+         };
+         set imem.addr = pc;
+         let instr = imem.data;
+@@ -298,7 +300,15 @@
+             Kind::Load(w, signed) => extend(dmem.rdata >> (zext(offset) << 3), w, signed),
+             _ => result,
+         };
+-    reg;
++        // A load or store waits for dmem.ready, holding the whole pipeline: no stall bubble enters EX meanwhile, as
++        // Spade bubbles a stage only when the stages after it advance.
++        let access = match insn.kind {
++            Kind::Load(_, _) => true,
++            Kind::Store(_) => true,
++            _ => false,
++        };
++        let wait = valid && access && !dmem.ready;
++    reg[!wait];  // WB gets a bubble, but repeats its (held) instruction's register write, as allowed.
+         'wb
+         let write = rd.map(fn |r| (r, value));
+     // END-CORE
+@@ -317,8 +327,9 @@
+     dmem_wstrb: inv uint<4>,
+     dmem_wdata: inv uint<32>,
+     dmem_rdata: uint<32>,
++    dmem_ready: bool,
+ ) {
+     let imem = InstrBus$(addr: imem_addr, data: imem_data);
+-    let dmem = DataBus$(addr: dmem_addr, wstrb: dmem_wstrb, wdata: dmem_wdata, rdata: dmem_rdata);
++    let dmem = DataBus$(addr: dmem_addr, wstrb: dmem_wstrb, wdata: dmem_wdata, rdata: dmem_rdata, ready: dmem_ready);
+     inst(4) riscv::$<NREGS: 16>(clk, r#reset, imem, dmem);
+ }

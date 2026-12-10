@@ -1,0 +1,80 @@
+diff -ruN 1/Riscv.scala 2/Riscv.scala
+--- 1/Riscv.scala	2026-12-09 23:42:29.770602084 -0500
++++ 2/Riscv.scala	2026-12-09 23:45:49.296143051 -0500
+@@ -1,4 +1,4 @@
+-// The five-stage RV32I pipeline (../SPEC.md; RV32E at nregs = 16) in SpinalHDL, with its Pipeline API (spinal.lib.misc.pipeline): a
++// The five-stage RV32I pipeline (../../riscv/SPEC.md) with Zba and Zbb, as changed by ../SPEC.md (RV32E at nregs = 16)
+ // CtrlLink per stage, StageLinks (the pipeline registers) between them, and Payloads that the builder carries
+ // (registered) from the stage that sets them to every later stage that reads them.
+ //> using scala 2.13.16
+@@ -30,6 +30,25 @@
+     OP -> 0x33, LUI -> 0x37, BRANCH -> 0x63, JALR -> 0x67, JAL -> 0x6f)
+ }
+ import Opcode._
++// Zba/Zbb operations (NONE: a base instruction). SHADD shifts by funct3(2 downto 1); MIN/MAX are unsigned when
++// funct3(0); ROR includes RORI.
++object BitOp extends SpinalEnum {
++  val NONE, SHADD, ANDN, ORN, XNOR, CLZ, CTZ, CPOP, MIN, MAX, SEXTB, SEXTH, ZEXTH, ROL, ROR, ORCB, REV8 = newElement()
++  // Their encodings: funct7_rs2_rs1_funct3_rd_opcode.
++  def encodings = Seq(
++    SHADD -> M"0010000_-----_-----_010_-----_0110011", SHADD -> M"0010000_-----_-----_100_-----_0110011",
++    SHADD -> M"0010000_-----_-----_110_-----_0110011",
++    ANDN -> M"0100000_-----_-----_111_-----_0110011", ORN -> M"0100000_-----_-----_110_-----_0110011",
++    XNOR -> M"0100000_-----_-----_100_-----_0110011",
++    CLZ -> M"0110000_00000_-----_001_-----_0010011", CTZ -> M"0110000_00001_-----_001_-----_0010011",
++    CPOP -> M"0110000_00010_-----_001_-----_0010011",
++    SEXTB -> M"0110000_00100_-----_001_-----_0010011", SEXTH -> M"0110000_00101_-----_001_-----_0010011",
++    MIN -> M"0000101_-----_-----_10-_-----_0110011", MAX -> M"0000101_-----_-----_11-_-----_0110011",
++    ZEXTH -> M"0000100_00000_-----_100_-----_0110011",
++    ROL -> M"0110000_-----_-----_001_-----_0110011", ROR -> M"0110000_-----_-----_101_-----_0-10011",
++    ORCB -> M"0010100_00111_-----_101_-----_0010011", REV8 -> M"0110100_11000_-----_101_-----_0010011")
++}
++import BitOp._
+ // END-CORE
+ 
+ case class Riscv(nregs: Int = 32) extends Component {  // nregs: the register file's size.
+@@ -44,6 +63,7 @@
+   val regBits = log2Up(nregs)  // Register indices are narrowed to this.
+   val RD = Payload(UInt(regBits bits)) // 0 for instructions that write no register.
+   val ALT = Payload(Bool())      // SUB/SRA.
++  val BITOP = Payload(BitOp())
+ 
+   val pipeline = new StageCtrlPipeline
+   val Seq(fetch, decode, execute, memory, writeback) = (0 to 4).map(pipeline.ctrl)
+@@ -76,6 +96,8 @@
+     OPCODE := op
+     RD := oneOf(OP, OP_IMM, LOAD, JAL, JALR, LUI, AUIPC) ? i(7, regBits bits).asUInt | U(0, regBits bits)
+     ALT := i(30) && (op === OP || funct3 === B"101")
++    BITOP := NONE
++    for ((e, encoding) <- BitOp.encodings) when(i === encoding) { BITOP := e }
+     IMM := op.mux(
+       STORE -> sext(i(31 downto 25) ## i(11 downto 7)),
+       BRANCH -> sext(i(31) ## i(7) ## i(30 downto 25) ## i(11 downto 8) ## False),
+@@ -110,6 +132,18 @@
+       5 -> (ALT ? (a.asSInt >> shamt).asUInt | (a >> shamt)),
+       6 -> (a | opB),
+       default -> (a & opB))
++    val less = funct3(0) ? (a < b) | (a.asSInt < b.asSInt)  // MIN/MAX.
++    val bytes = a.asBits.subdivideIn(8 bits)
++    val bitOp = BITOP.mux(
++      NONE -> alu,
++      SHADD -> ((a |<< funct3(2 downto 1).asUInt) + b),
++      ANDN -> (a & ~b), ORN -> (a | ~b), XNOR -> (a ^ ~b),
++      CLZ -> CountLeadingZeroes(a.asBits).resize(32), CTZ -> CountTrailingZeroes(a.asBits).resize(32),
++      CPOP -> CountOne(a).resize(32),
++      MIN -> (less ? a | b), MAX -> (less ? b | a),
++      SEXTB -> sext(a(7 downto 0).asBits), SEXTH -> sext(a(15 downto 0).asBits), ZEXTH -> a(15 downto 0).resize(32),
++      ROL -> a.rotateLeft(shamt), ROR -> a.rotateRight(shamt),
++      ORCB -> Vec(bytes.map(_.orR #* 8)).asBits.asUInt, REV8 -> Vec(bytes.reverse).asBits.asUInt)
+     val addr = a + IMM // Load/store address, JALR target.
+     val taken = funct3.mux(
+       0 -> (a === b),
+@@ -122,7 +156,7 @@
+     redirect := isValid && (jump || op === BRANCH && taken)
+     target := (op === JALR) ? (addr & ~U(1, 32 bits)) | (pc + IMM)
+     RESULT := op.mux((LOAD, STORE) -> addr, (JAL, JALR) -> (pc + 4), LUI -> execute(IMM), AUIPC -> (pc + IMM),
+-      default -> alu)
++      default -> bitOp)
+   }
+ 
+   val memAccess = new memory.Area {

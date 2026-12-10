@@ -24,6 +24,9 @@ What the comparisons show, across all designs. Numbers are in each design's `RES
 - The **JPEG 2-D IDCT** and **JPEG output** stages ([2-D IDCT](designs/jpeg-idct2d/SPEC.md),
   [output](designs/jpeg-output/SPEC.md)): each a module of the decoder and its whole subtree as one synthesis unit
   (about 9,600 and 33,000 flops, mostly RAMs), with internal hierarchy free: composition and stitching overhead.
+- The **RISC-V change study** ([spec](designs/riscv-change/SPEC.md)): each language's RISC-V core changed in five
+  steps (a size parameter, added and removed logic, a deeper pipeline, a pipeline-wide hold): changing existing
+  code rather than writing it.
 - The whole **JPEG decoder** ([spec](designs/jpeg-decoder/SPEC.md), [results](designs/jpeg-decoder/RESULTS.md)):
   the three stages above reused, plus entropy decoding with generated Huffman tables (about 30,000 flops):
   composition at scale and elaboration-time computation.
@@ -78,6 +81,10 @@ Findings will be revised as designs are added.
 - **Every HDL could write a module once and specialize it, but only SystemVerilog and Veryl kept it shared in the
   Verilog.** Replacing the decoder's two IDCT copies (6,584 tokens) with one definition took 1,311-2,354 tokens
   (Filament 4,286); every other language emitted the logic again per specialization.
+- **Changing existing code, the cost was in how far a change spread.** Changing each RISC-V core in five steps
+  rarely failed, but the same change touched 26 tokens of SystemVerilog or Chisel and 650-1,800 of Silice,
+  TL-Verilog or Filament (a pipeline-wide hold), and a size parameter 170 tokens where widths are values and
+  500-1,400 where they're types ("Changing a design").
 - **The whole JPEG decoder composed each language's own stages with their logic unchanged in 18 of 21.** Reuse
   cost naming (same-named types clashed in most languages) more than logic. Composition styles differed most on
   same-cycle backward signals: free with port lists, a forward declaration where sub-blocks are calls or values,
@@ -949,6 +956,80 @@ the original over the same 143,877-cycle test. All 21 pass RTL and gate-level si
   those nets brings SystemVerilog and MyHDL within 1 mW (METRICS.md "Timing and power"). XLS is apart (57.6 mW, and +19%
   tool-gated area): every one of its RAM bits resets (47,807 reset bits to SystemVerilog's 809), not yet analyzed
   further. Generated Verilog ranges from SystemVerilog's 940 lines to 90,000-108,000 (Kanagawa, Filament, PipelineC).
+
+## Changing a design: the RISC-V change study
+
+The change study ([spec](designs/riscv-change/SPEC.md)) had each language's agent change its own RISC-V core in
+five cumulative steps, as a maintainer would: the register count as a parameter (RV32E), Zba and Zbb (21 added
+instructions), no forwarding from MEM (removed logic, for timing), branches resolved in MEM (a deeper pipeline) and
+data-memory wait states (a new input that must hold the whole pipeline). Each step was recorded once its own
+testbench passed, cycle-exact; the measures are the core code each step changed and how scattered the edits were,
+comments and formatting excluded ([METRICS.md](METRICS.md) "Change studies"; per-step patches in
+`designs/riscv-change/changes/`, the agents' accounts in
+[designs/riscv-change/ai-reports/](designs/riscv-change/ai-reports/)). All 21 finished every step, matching the
+reference's cycle counts.
+
+| Core LLM tokens changed (added + removed) | 1. RV32E | 2. Zba/Zbb | 3. No MEM fwd | 4. Branch in MEM | 5. Wait states | Total (churn) |
+|---|---|---|---|---|---|---|
+| SpinalHDL | 223 | 761 | 192 | 152 | 92 | 1,420 (0.91) |
+| Chisel | 355 | 899 | 107 | 126 | 26 | 1,513 (0.89) |
+| PipelineC | 168 | 908 | 188 | 230 | 33 | 1,527 (0.68) |
+| VHDL | 214 | 914 | 100 | 278 | 35 | 1,541 (0.68) |
+| Veryl | 238 | 931 | 138 | 229 | 40 | 1,576 (0.91) |
+| SystemVerilog | 248 | 1,041 | 58 | 199 | 34 | 1,580 (0.87) |
+| Bluespec | 713 | 551 | 177 | 236 | 83 | 1,760 (0.94) |
+| PyMTL3 | 210 | 1,051 | 229 | 235 | 69 | 1,794 (0.69) |
+| Amaranth | 232 | 1,179 | 119 | 264 | 39 | 1,833 (0.80) |
+| Hardcaml | 466 | 789 | 251 | 239 | 226 | 1,971 (0.89) |
+| DFHDL | 488 | 1,215 | 94 | 216 | 27 | 2,040 (1.10) |
+| Spade | 364 | 1,269 | 285 | 119 | 47 | 2,084 (0.90) |
+| Silice | 299 | 819 | 304 | 124 | 649 | 2,195 (1.49) |
+| TL-Verilog | 221 | 798 | 148 | 202 | 832 | 2,201 (1.29) |
+| ROHD | 398 | 1,204 | 188 | 301 | 163 | 2,254 (0.94) |
+| Kanagawa | 634 | 1,434 | 198 | 177 | 97 | 2,540 (1.08) |
+| Clash | 510 | 938 | 574 | 77 | 476 | 2,575 (1.20) |
+| MyHDL | 516 | 1,119 | 214 | 463 | 263 | 2,575 (1.02) |
+| Pyrope | 816 | 1,235 | 285 | 346 | 259 | 2,941 (1.53) |
+| XLS | 1,247 | 1,586 | 299 | 281 | 59 | 3,472 (1.48) |
+| Filament | 1,388 | 2,083 | 385 | 289 | 1,800 | 5,945 (0.98) |
+
+(Churn: tokens changed over the base core's. Hunks, attempts and failures per step are in the report's charts.)
+
+- **Adding logic was the bulk everywhere, and varied least.** Zba/Zbb cost 550-1,600 tokens (Filament 2,083): the
+  20 operations and their encodings are what any language must write, so library bit functions (count, rotate,
+  population count in Chisel, SpinalHDL, Clash, Hardcaml, XLS, Kanagawa) and decode tables helped less than one
+  might expect; Bluespec's was smallest, XLS's typed literals and Filament's lack of `case` and expressions largest.
+- **A size parameter is cheap where a width is a value, expensive where it's a type.** Where a parameter can size
+  declarations in place (SystemVerilog, VHDL generics, SpinalHDL, Chisel, Veryl, Amaranth, PyMTL3, PipelineC's
+  macros, TL-Verilog's macro argument), RV32E cost 170-360 tokens. Where register indices are types defined outside
+  the parameter's scope, the width had to be threaded as a type parameter through every record, function and
+  signature carrying one: XLS (1,247), Filament (1,388), Pyrope (816), Bluespec (713, numeric types with provisos),
+  Kanagawa (634, templates), Clash (510, a type-level `n` in every signature), Hardcaml (466, a functor around half
+  the file). Bluespec, Clash and Hardcaml can't give it a default; DFHDL's natural constant parameter can't size a
+  struct field, so its parameter is Scala's.
+- **The hold across the pipeline separated the languages most, relative to its logic.** Where registers take an
+  enable or all state updates sit in one block, it was one condition: SystemVerilog, Chisel, VHDL, Veryl, DFHDL and
+  PipelineC (26-40 tokens), Amaranth's `EnableInserter`, Hardcaml's global enable, Spade's `reg[!wait]` stage
+  marker, ROHD's `Pipeline` stall list, SpinalHDL's `haltWhen`; XLS's blocking channel receive held the proc with no
+  hold logic at all. Where a pipeline construct has no hold, it was rebuilt: TL-Verilog (832: per-stage scopes
+  recirculating `$ANY`, and a SandPiper bug in sizing `$ANY`), Silice (649: always-block pipelines can't stall, so
+  each stage re-assigns its outputs), Filament (1,800: no enable construct, so all 33 registers became holding
+  registers), Clash (476: an enable per register, as the hidden enable can't scope a group of bindings). A pipeline
+  abstraction helped a cross-cutting change when it modeled stalls and hurt when it didn't.
+- **Removal and retiming were small everywhere** (58-574 tokens). Moving branch resolution a stage later was
+  nearly free where stages refer to each other by position (TL-Verilog's `>>N`, Spade's stage references,
+  SpinalHDL's builder registering what a later stage reads) but cost no more than a pipeline-register field
+  elsewhere. Removal can't be checked in simulation (the dead forwarding path is unobservable), so it rests on the
+  agents' discipline; every agent removed it.
+- **The removal exposed a latent hazard in six cores.** With the stall widened to any dependency on EX, a taken JAL
+  could now stall and redirect in the same cycle. Hardcaml, Bluespec, Clash and Silice let the stall win (losing
+  the jump); ROHD's and Spade's built-in pipeline stalls held the squashed instruction, which then ran. Each was a
+  failed simulation in step 3, fixed in a line, but it shows where a language's stall construct doesn't know about
+  squashes.
+- **Effort was low and failures rare** (0-3 failed attempts over the five steps for most; DFHDL 9, mostly finding
+  that its constant parameters crash elaboration when they size a struct; Bluespec 5, rule-schedule conflicts in
+  step 5): changes to working code in a mature toolchain rarely fail. The difficulty shows in how much code a
+  change touches and how far it spreads, not in failed builds.
 
 ## Working with an AI
 

@@ -107,6 +107,18 @@ drop-in modules (jpeg-idct), each is a top, converted and generated in turn (`ir
   - `update(read(self.regs), i, v)` can't infer `update`'s parametrics ("Could not infer parametric(s): T, N");
     bind the `read` to a `let` first.
   - Warnings are errors: `let _ = send(...);` is rejected ("can be simplified to `expr;`").
+- **The riscv-change study** (`designs/riscv-change/xls`; `build.sh` takes the top's name from `change.toml`'s
+  `base`, the directory being `riscv-change`):
+  - A parameter is a proc parametric with a default (`proc Riscv<NREGS: u32 = {u32:32}, RW: u32 =
+    {std::clog2(NREGS)}>`; `Riscv::new(...)` takes the default), plus the concrete wrapper top. The width reaches
+    each struct (`Retired<RW>`) and function (`fn forward<RW: u32>(...)`) as a parametric, inferred at call sites,
+    and each typed literal (`u5:0` becomes `uN[RW]:0`).
+  - Data-memory wait states are the response channel's handshake: `recv_if(join(), dmem_rdata, access, u32:0)`
+    with `dmem_ready` as its `vld`. A blocking receive that isn't valid keeps the activation from completing, so
+    no state is written (the whole pipeline holds) and sends don't complete (their `vld` is gated by the inputs'
+    validity; the data ports still show the request).
+  - A `match` on an enum is exhaustive once it names every member, even if the enum's width has spare values.
+    `map(x as u8[4], f) as u32` gives a per-byte operation.
 - **The uart** (`designs/uart/xls`): one proc, one stage, as above; the FSMs are pure step functions over state
   structs (the receiver's phases an `enum` and `match`), the FIFOs a generic `struct Fifo<T: type>` in state.
   - *Channel FIFOs have the spec's timing but can't be used.* `#![feature(channel_attributes)]` and

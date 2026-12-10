@@ -1,0 +1,63 @@
+diff -ruN 3/src/riscv.veryl 4/src/riscv.veryl
+--- 3/src/riscv.veryl	2026-12-09 23:46:47.481004243 -0500
++++ 4/src/riscv.veryl	2026-12-09 23:47:43.774868222 -0500
+@@ -52,6 +52,8 @@
+         funct3    : logic <3> ,
+         result    : logic <32>, // The ALU result, link address or load/store address.
+         store_data: logic <32>,
++        jump      : logic     , // A taken control transfer, to target (resolved in EX, redirecting from MEM).
++        target    : logic <32>,
+     }
+     struct WbReg {
+         rd    : logic<RW>,
+@@ -200,10 +202,9 @@
+         3'b110 : a <: b,
+         default: a >= b,
+     };
+-    let redirect: logic     = ex_valid
+-        && (inside ex.op {Opcode::JAL, Opcode::JALR} || ex.op == Opcode::BRANCH && taken);
+-    let target  : logic<32> = if ex.op == Opcode::JALR ? (a + ex.imm) & ~32'b1 : ex.pc + ex.imm;
+-    let result  : logic<32> = case ex.op {
++    let jump  : logic     = inside ex.op {Opcode::JAL, Opcode::JALR} || ex.op == Opcode::BRANCH && taken;
++    let target: logic<32> = if ex.op == Opcode::JALR ? (a + ex.imm) & ~32'b1 : ex.pc + ex.imm;
++    let result: logic<32> = case ex.op {
+         Opcode::LOAD, Opcode::STORE: a + ex.imm,
+         Opcode::JAL, Opcode::JALR  : ex.pc + 4,
+         Opcode::LUI                : ex.imm,
+@@ -212,6 +213,7 @@
+     };
+ 
+     // MEM
++    let redirect : logic     = mem_valid && mem.jump; // Squashes IF, ID and EX.
+     let word     : logic<32> = dmem_rdata >> {mem.result[1:0], 3'b0};
+     let load_data: logic<32> = case mem.funct3 {
+         3'b000 : {word[7] repeat 24, word[7:0]},
+@@ -241,7 +243,7 @@
+             wb_valid  = 0;
+         } else {
+             pc = switch {
+-                redirect: target,
++                redirect: mem.target,
+                 stall   : pc,
+                 default : pc + 4,
+             };
+@@ -251,7 +253,7 @@
+                 id_valid = 1;
+             }
+             ex_valid  = id_valid && !redirect && !stall;
+-            mem_valid = ex_valid;
++            mem_valid = ex_valid && !redirect;
+             wb_valid  = mem_valid;
+         }
+     }
+@@ -269,6 +271,10 @@
+         mem.funct3     = ex.funct3;
+         mem.result     = result;
+         mem.store_data = b;
++        mem.jump       = jump;
++        if ex_valid && jump {
++            mem.target = target;
++        }
+         // MEM -> WB
+         wb.rd     = mem.rd;
+         wb.result = if mem.op == Opcode::LOAD ? load_data : mem.result;

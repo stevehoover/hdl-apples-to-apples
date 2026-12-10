@@ -1,0 +1,121 @@
+diff -ruN 1/Riscv.scala 2/Riscv.scala
+--- 1/Riscv.scala	2026-12-10 00:14:22.833769348 -0500
++++ 2/Riscv.scala	2026-12-10 00:19:14.006239858 -0500
+@@ -1,5 +1,5 @@
+-// The five-stage RV32I pipeline (../riscv/SPEC.md, as changed by ../SPEC.md) in DFHDL, in its register-transfer (RT)
+-// domain.
++// The five-stage RV32I (or RV32E) pipeline with Zba and Zbb (../riscv/SPEC.md, as changed by ../SPEC.md) in DFHDL, in
++// its register-transfer (RT) domain.
+ //> using scala 3.8.4
+ //> using dep io.github.dfianthdl::dfhdl::0.23.3
+ //> using plugin io.github.dfianthdl:::dfhdl-plugin:0.23.3
+@@ -21,6 +21,11 @@
+   case Jalr   extends Opcode(0x67)
+   case Jal    extends Opcode(0x6f)
+ import Opcode.*
++// The Zba/Zbb operations (`Base`: an RV32I instruction). `rori` is `Ror` (its amount the immediate's low bits).
++enum ZbOp extends Encoded:
++  case Base, Sh1add, Sh2add, Sh3add, Andn, Orn, Xnor, Clz, Ctz, Cpop, Max, Maxu, Min, Minu, SextB, SextH, ZextH,
++    Rol, Ror, OrcB, Rev8
++import ZbOp.*
+ 
+ case class Fetched(pc: UInt[32] <> VAL, instr: Bits[32] <> VAL) extends Struct
+ // END-CORE
+@@ -40,7 +45,8 @@
+   case class Decoded(
+       op: Opcode <> VAL, pc: UInt[32] <> VAL, imm: UInt[32] <> VAL, rs1_val: UInt[32] <> VAL, rs2_val: UInt[32] <> VAL,
+       rd: UInt[idxW.type] <> VAL, rs1: UInt[idxW.type] <> VAL, rs2: UInt[idxW.type] <> VAL, funct3: UInt[3] <> VAL,
+-      alt: Bit <> VAL // SUB/SRA.
++      alt: Bit <> VAL, // SUB/SRA.
++      zb: ZbOp <> VAL
+   ) extends Struct
+   case class Executed(  // result: the ALU result, link address or load/store address.
+       rd: UInt[idxW.type] <> VAL, load: Bit <> VAL, store: Bit <> VAL, funct3: UInt[3] <> VAL,
+@@ -83,13 +89,36 @@
+     case Lui | Auipc => (i(31, 12), h"000").toBits.uint
+     case Jal         => (sign.repeat(12), i(19, 12), i(20, 20), i(30, 21), b"0").toBits.uint
+     case _           => (sign.repeat(20), i(31, 20)).toBits.uint
++  //       funct7  rs2   rs1   f3  rd    opcode
++  val zb: ZbOp <> VAL = i match
++    case b"0010000_?????_?????_010_?????_0110011" => Sh1add
++    case b"0010000_?????_?????_100_?????_0110011" => Sh2add
++    case b"0010000_?????_?????_110_?????_0110011" => Sh3add
++    case b"0100000_?????_?????_111_?????_0110011" => Andn
++    case b"0100000_?????_?????_110_?????_0110011" => Orn
++    case b"0100000_?????_?????_100_?????_0110011" => Xnor
++    case b"0110000_00000_?????_001_?????_0010011" => Clz
++    case b"0110000_00001_?????_001_?????_0010011" => Ctz
++    case b"0110000_00010_?????_001_?????_0010011" => Cpop
++    case b"0000101_?????_?????_110_?????_0110011" => Max
++    case b"0000101_?????_?????_111_?????_0110011" => Maxu
++    case b"0000101_?????_?????_100_?????_0110011" => Min
++    case b"0000101_?????_?????_101_?????_0110011" => Minu
++    case b"0110000_00100_?????_001_?????_0010011" => SextB
++    case b"0110000_00101_?????_001_?????_0010011" => SextH
++    case b"0000100_00000_?????_100_?????_0110011" => ZextH
++    case b"0110000_?????_?????_001_?????_0110011" => Rol
++    case b"0110000_?????_?????_101_?????_0?10011" => Ror // ror, rori
++    case b"0010100_00111_?????_101_?????_0010011" => OrcB
++    case b"0110100_11000_?????_101_?????_0010011" => Rev8
++    case _                                         => Base
+   // The register file, with write-through of WB's write. (A Scala function, inlined at each call: a `def` over
+   // DFHDL values must be a DFHDL method, which compiles to a design instance.)
+   val read = (r: UInt[idxW.type] <> VAL) => if (r == 0) d"32'0" else if (wb_valid && wb.rd == r) wb.result else regs(r)
+   val dec = Decoded(
+     op = op, pc = id.pc, imm = imm, rs1_val = read(rs1), rs2_val = read(rs2),
+     rd = writesRd.sel(reg(7), d"$idxW'0"), rs1 = rs1, rs2 = rs2,
+-    funct3 = funct3, alt = i(30) && (op == Op || funct3 == 5)
++    funct3 = funct3, alt = i(30) && (op == Op || funct3 == 5), zb = zb
+   )
+   val stall = id_valid && ex_valid && ex.op == Load && ex.rd != 0 &&
+     (readsRs1 && rs1 == ex.rd || readsRs2 && rs2 == ex.rd)
+@@ -112,6 +141,12 @@
+     case 5 => ex.alt.sel((a.bits.sint >> shamt).bits.uint, a >> shamt)
+     case 6 => a | opB
+     case _ => a & opB
++  val clz, ctz = UInt(6) <> VAR // (32 for 0.)
++  clz := 32
++  for (k <- 0 until 32) if (a(k)) clz := 31 - k
++  ctz := 32
++  for (k <- 31 to 0 by -1) if (a(k)) ctz := k
++  val cpop = (0 until 32).map(k => a(k).toUInt(6)).reduce(_ + _)
+   val taken: Boolean <> VAL = ex.funct3 match
+     case 0 => a == b
+     case 1 => a != b
+@@ -123,12 +158,34 @@
+   val redirect = ex_valid && (jump || ex.op == Branch && taken)
+   val addr     = a + ex.imm // Load/store address and JALR target.
+   val target   = if (ex.op == Jalr) (addr(31, 1), b"0").toBits.uint else ex.pc + ex.imm
+-  val result = UInt(32) <> VAR // (Assigned, as an `else alu` branch crashes the compiler: see the README.)
++  val result = UInt(32) <> VAR // (Assigned, as a `case Base => alu` branch crashes the compiler: see the README.)
+   if (ex.op == Load || ex.op == Store) result := addr
+   else if (jump) result := ex.pc + 4
+   else if (ex.op == Lui) result := ex.imm
+   else if (ex.op == Auipc) result := ex.pc + ex.imm
+-  else result := alu
++  else ex.zb match
++    case Base   => result := alu
++    case Sh1add => result := (a << 1) + opB
++    case Sh2add => result := (a << 2) + opB
++    case Sh3add => result := (a << 3) + opB
++    case Andn   => result := a & ~opB
++    case Orn    => result := a | ~opB
++    case Xnor   => result := ~(a ^ opB)
++    case Clz    => result := clz.resize(32)
++    case Ctz    => result := ctz.resize(32)
++    case Cpop   => result := cpop.resize(32)
++    case Max    => result := (a.bits.sint < opB.bits.sint).sel(opB, a)
++    case Maxu   => result := (a < opB).sel(opB, a)
++    case Min    => result := (a.bits.sint < opB.bits.sint).sel(a, opB)
++    case Minu   => result := (a < opB).sel(a, opB)
++    case SextB  => result := (a(7, 7).repeat(24), a(7, 0)).toBits.uint
++    case SextH  => result := (a(15, 15).repeat(16), a(15, 0)).toBits.uint
++    case ZextH  => result := a(15, 0).resize(32)
++    case Rol    => result := (a << shamt) | (a >> (d"5'0" - shamt))
++    case Ror    => result := (a >> shamt) | (a << (d"5'0" - shamt))
++    case OrcB   => result := ((a(31, 24) != 0).sel(h"ff", h"00"), (a(23, 16) != 0).sel(h"ff", h"00"),
++                               (a(15, 8) != 0).sel(h"ff", h"00"), (a(7, 0) != 0).sel(h"ff", h"00")).toBits.uint
++    case Rev8   => result := (a(7, 0), a(15, 8), a(23, 16), a(31, 24)).toBits.uint
+ 
+   // MEM
+   val size  = mem.funct3(1, 0)

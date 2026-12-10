@@ -1,0 +1,45 @@
+diff -ruN 3/src/main.spade 4/src/main.spade
+--- 3/src/main.spade	2026-12-10 00:15:36.008368068 -0500
++++ 4/src/main.spade	2026-12-10 00:16:14.369162770 -0500
+@@ -230,13 +230,13 @@
+ pipeline(4) riscv<#uint NREGS = 32>(clk: clock, rst: bool, wire imem: InstrBus, wire dmem: DataBus) {
+     // BEGIN-CORE
+         // IF
+-        reg(clk) pc: uint<32> reset(rst: 0) = match stage(ex).redirect {
++        reg(clk) pc: uint<32> reset(rst: 0) = match stage(mem).redirect {
+             Some(target) => target,
+             None => if stage.ready { pc +. 4 } else { pc },  // (Not ready: a stall.)
+         };
+         set imem.addr = pc;
+         let instr = imem.data;
+-        let valid = !rst && stage(ex).redirect.is_none();  // (Reset, held 5 cycles, flushes the pipeline.)
++        let valid = !rst && stage(mem).redirect.is_none();  // (Reset, held 5 cycles, flushes the pipeline.)
+     reg;
+         'id
+         let insn: Insn<{uint::bits_for(NREGS - 1)}> = decode(instr);
+@@ -246,7 +246,7 @@
+         }]);
+         let rs1_val = read_reg(insn.rs1, inst read_memory(regs, bits(instr, 15)), stage(wb).write);
+         let rs2_val = read_reg(insn.rs2, inst read_memory(regs, bits(instr, 20)), stage(wb).write);
+-        let valid = valid && stage(ex).redirect.is_none();
++        let valid = valid && stage(mem).redirect.is_none();
+         // A dependency on the instruction in EX (there's no forwarding from MEM).
+         let stall = valid && match stage(ex).rd {
+             Some(rd) => insn.rs1 == Some(rd) || insn.rs2 == Some(rd),
+@@ -254,7 +254,7 @@
+         };
+     reg[!stall];  // A stall holds IF and ID, and EX gets a bubble (!stage.valid).
+         'ex
+-        let valid = valid && stage.valid;
++        let valid = valid && stage.valid && stage(mem).redirect.is_none();
+         let a = forward(insn.rs1, rs1_val, stage(wb).write);
+         let b = forward(insn.rs2, rs2_val, stage(wb).write);
+         let result = match insn.kind {
+@@ -266,6 +266,7 @@
+             Kind::Jalr => pc +. 4,
+             _ => a +. insn.imm,  // Load/store address.
+         };
++        // Taken in MEM, from the EX/MEM register.
+         let redirect = if valid {
+             match insn.kind {
+                 Kind::Jal => Some(pc +. insn.imm),

@@ -1,0 +1,71 @@
+diff -ruN 4/riscv.c 5/riscv.c
+--- 4/riscv.c	2026-12-10 00:47:53.284493117 -0500
++++ 5/riscv.c	2026-12-10 00:52:33.357703864 -0500
+@@ -263,7 +263,7 @@
+   uint32_t dmem_wdata;
+ } riscv_out_t;
+ 
+-riscv_out_t riscv(uint1_t reset, uint32_t imem_data, uint32_t dmem_rdata) {
++riscv_out_t riscv(uint1_t reset, uint32_t imem_data, uint32_t dmem_rdata, uint1_t dmem_ready) {
+   riscv_out_t o;
+   // BEGIN-CORE
+   static uint32_t pc;
+@@ -282,6 +282,7 @@
+                 .result = mem.is_load ? load_extend(mem.funct3, offset, dmem_rdata) : addr};
+   uint1_t redirect = mem.valid & mem.taken;
+   uint32_t target = mem.target;
++  uint1_t dmem_wait = mem.valid & (mem.is_load | mem.is_store) & !dmem_ready;  // Holds the whole pipeline.
+   // END-CORE
+   o.imem_addr = pc;  // IF
+   o.dmem_addr = mem.result;
+@@ -321,23 +322,25 @@
+   uint1_t stall = id.valid & ex.valid & ex.reg_write & (ex.rd != 0) &
+                   ((dec.reads_rs1 & (dec.rs1 == ex.rd)) | (dec.reads_rs2 & (dec.rs2 == ex.rd)));
+ 
+-  // WB, and clock the pipeline registers.
++  // WB, and clock the pipeline registers (unless waiting for dmem: WB's write then repeats).
+   if (wb_write) {
+     regs[wb.rd] = wb.result;
+   }
+   regs[0] = 0;  // (Never written, but synthesis can't tell; as a constant, it has no flops.)
+-  wb = to_wb;
+-  mem = to_mem;
+-  mem.valid = to_mem.valid & !redirect;
+-  ex = dec;
+-  ex.valid = dec.valid & !stall & !redirect;
+-  if (redirect) {
+-    id.valid = 0;
+-  } else if (!stall) {
+-    fetched_t fetched = {.valid = 1, .pc = pc, .instr = imem_data};
+-    id = fetched;
++  if (!dmem_wait) {
++    wb = to_wb;
++    mem = to_mem;
++    mem.valid = to_mem.valid & !redirect;
++    ex = dec;
++    ex.valid = dec.valid & !stall & !redirect;
++    if (redirect) {
++      id.valid = 0;
++    } else if (!stall) {
++      fetched_t fetched = {.valid = 1, .pc = pc, .instr = imem_data};
++      id = fetched;
++    }
++    pc = redirect ? target : stall ? pc : pc + 4;
+   }
+-  pc = redirect ? target : stall ? pc : pc + 4;
+   if (reset) {
+     pc = 0;
+     id.valid = 0;
+@@ -361,10 +364,11 @@
+ DECL_OUTPUT(uint4_t, dmem_wstrb)
+ DECL_OUTPUT(uint32_t, dmem_wdata)
+ DECL_INPUT(uint32_t, dmem_rdata)
++DECL_INPUT(uint1_t, dmem_ready)
+ 
+ #pragma MAIN_MHZ riscv_dut 100.0
+ void riscv_dut() {
+-  riscv_out_t o = riscv(reset, imem_data, dmem_rdata);
++  riscv_out_t o = riscv(reset, imem_data, dmem_rdata, dmem_ready);
+   imem_addr = o.imem_addr;
+   dmem_addr = o.dmem_addr;
+   dmem_wstrb = o.dmem_wstrb;

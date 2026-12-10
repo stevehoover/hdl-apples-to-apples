@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Usage: bin/change-step <design> <hdl> <step>  (records a step of a change study; see flow/change.py)
+source "$(dirname "$0")/env"
+exec python "$A2A_ROOT/flow/change.py" "$@"

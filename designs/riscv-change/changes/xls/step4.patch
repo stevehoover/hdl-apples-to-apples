@@ -1,0 +1,82 @@
+diff -ruN 3/riscv.x 4/riscv.x
+--- 3/riscv.x	2026-12-10 00:35:24.503536641 -0500
++++ 4/riscv.x	2026-12-10 00:36:05.781552940 -0500
+@@ -1,11 +1,11 @@
+ // The five-stage RISC-V pipeline (../SPEC.md: RV32I or RV32E, with Zba and Zbb) in DSLX (XLS): one proc whose state
+ // is the PC, the pipeline registers and the register file of NREGS registers (a parametric: 32 for RV32I, the
+ // default; the top `riscv` delivers RV32E's 16), with request/response channels to the instruction and data
+-// memories. Each stage is a pure function from its pipeline register (and the result forwarded from WB) to the next one.
+-// codegen.flags schedules the proc as one stage without I/O flops: each activation is one cycle and the memories are
+-// read combinationally.
++// memories. Each stage is a pure function from its pipeline register (and the result forwarded from WB) to the next
++// one. codegen.flags schedules the proc as one stage without I/O flops: each activation is one cycle and the memories
++// are read combinationally.
+ //
+-// That's not XLS's own pipelining: the pinned microarchitecture's feedback (PC redirect from EX, forwarding from WB,
++// That's not XLS's own pipelining: the pinned microarchitecture's feedback (PC redirect from MEM, forwarding from WB,
+ // the stall on a dependency on EX) is cycle-level control that XLS's scheduler doesn't synthesize. Scheduled into
+ // stages, an ISA-level proc (one instruction per activation) runs an instruction every few cycles
+ // (`--worst_case_throughput`), since its state (PC, registers) is read and written in different stages (see
+@@ -64,6 +64,8 @@
+     rd: uN[RW],
+     result: u32,  // The ALU result, link address or load/store address.
+     store_data: u32,
++    redirect: bool,  // A taken branch or jump, redirecting fetch to `target` from MEM.
++    target: u32,
+ }
+ 
+ struct Retired<RW: u32> { valid: bool, rd: uN[RW], result: u32 }
+@@ -205,8 +207,8 @@
+     }
+ }
+ 
+-// EX: the instruction's result, and the fetch redirect (if any) of a taken branch or jump.
+-fn execute<RW: u32>(ex: Decoded<RW>, wb: Retired<RW>) -> (Executed<RW>, bool, u32) {
++// EX: the instruction's result, and whether and where a taken branch or jump redirects fetch.
++fn execute<RW: u32>(ex: Decoded<RW>, wb: Retired<RW>) -> Executed<RW> {
+     let a = forward(ex.rs1, ex.rs1_val, wb);
+     let b = forward(ex.rs2, ex.rs2_val, wb);
+     let result = match ex.op {
+@@ -223,8 +225,7 @@
+         Opcode::BRANCH => (taken(ex.funct3 as BranchOp, a, b), ex.pc + ex.imm),
+         _ => (false, ex.pc + ex.imm),
+     };
+-    (Executed { valid: ex.valid, op: ex.op, funct3: ex.funct3, rd: ex.rd, result, store_data: b },
+-     ex.valid && redirect, target)
++    Executed { valid: ex.valid, op: ex.op, funct3: ex.funct3, rd: ex.rd, result, store_data: b, redirect, target }
+ }
+ 
+ // MEM: the store request (funct3[1:0] being the size: byte, half or word), then the load's result.
+@@ -281,7 +282,7 @@
+                 valid: false, pc: u32:0, op: Opcode::OP_IMM, funct3: u3:0, alu: AluOp::ADD, rd: uN[RW]:0, rs1: uN[RW]:0,
+                 rs2: uN[RW]:0, imm: u32:0, rs1_val: u32:0, rs2_val: u32:0 },
+             mem: Executed<RW> { valid: false, op: Opcode::OP_IMM, funct3: u3:0, rd: uN[RW]:0, result: u32:0,
+-                                store_data: u32:0 },
++                                store_data: u32:0, redirect: false, target: u32:0 },
+             wb: zero!<Retired<RW>>(),
+             regs: zero!<u32[NREGS]>(),
+         }
+@@ -300,17 +301,18 @@
+         let decoded = decode(id, regs, wb);
+         let stall = id.valid && ex.valid && ex.rd != uN[RW]:0 &&
+                     (decoded.rs1 == ex.rd || decoded.rs2 == ex.rd);
+-        // EX, squashing the two younger instructions on a redirect.
+-        let (executed, redirect, target) = execute(ex, wb);
+-        // MEM
++        // EX
++        let executed = execute(ex, wb);
++        // MEM, redirecting fetch and squashing the three younger instructions on a taken branch or jump.
++        let redirect = mem.valid && mem.redirect;
+         send(join(), self.dmem_req, store(mem));
+         let (_, rdata) = recv(join(), self.dmem_rdata);
+ 
+-        write(self.pc, if redirect { target } else if stall { pc } else { pc + u32:4 });
++        write(self.pc, if redirect { mem.target } else if stall { pc } else { pc + u32:4 });
+         write(self.id, if redirect { Fetched { valid: false, ..id } } else if stall { id }
+                        else { Fetched { valid: true, pc, instr } });
+         write(self.ex, Decoded { valid: decoded.valid && !redirect && !stall, ..decoded });
+-        write(self.mem, executed);
++        write(self.mem, Executed { valid: executed.valid && !redirect, ..executed });
+         write(self.wb, load(mem, rdata));
+         // WB
+         if wb.valid && wb.rd != uN[RW]:0 { write(self.regs, update(regs, wb.rd, wb.result)) } else { () };

@@ -1,0 +1,78 @@
+diff -ruN 0/riscv.vhd 1/riscv.vhd
+--- 0/riscv.vhd	2026-12-03 18:03:40.138348958 -0500
++++ 1/riscv.vhd	2026-12-09 23:43:25.212477532 -0500
+@@ -1,11 +1,14 @@
+ -- The five-stage RV32I pipeline (../SPEC.md) in VHDL-2008, in the two-process style: the pipeline registers are
+--- one record, computed by a combinational process (in variables) and registered by a clocked one.
++-- one record, computed by a combinational process (in variables) and registered by a clocked one. NREGS registers
++-- (32: RV32I; 16: RV32E, as riscv_dut delivers it).
+ -- BEGIN-COMPONENT
+ library ieee;
+ use ieee.std_logic_1164.all;
+ use ieee.numeric_std.all;
++use ieee.math_real.all;
+ 
+-entity riscv_dut is
++entity riscv_core is
++  generic (NREGS : positive := 32);
+   port (
+     clk, reset : in  std_logic;
+     imem_addr  : out std_logic_vector(31 downto 0);
+@@ -16,12 +19,13 @@
+     dmem_rdata : in  std_logic_vector(31 downto 0));
+ end entity;
+ 
+-architecture rtl of riscv_dut is
++architecture rtl of riscv_core is
+   -- BEGIN-CORE
++  constant REG_BITS : positive := integer(ceil(log2(real(NREGS))));
+   subtype word_t is unsigned(31 downto 0);
+-  subtype reg_idx_t is unsigned(4 downto 0);
++  subtype reg_idx_t is unsigned(REG_BITS - 1 downto 0);  -- Register indices, narrowed to NREGS.
+   type opcode_t is (OP, OP_IMM, LOAD, STORE, BRANCH, JAL, JALR, LUI, AUIPC, OTHER);  -- OTHER: FENCE (a no-op).
+-  type regs_t is array (1 to 31) of word_t;
++  type regs_t is array (1 to NREGS - 1) of word_t;
+ 
+   -- Pipeline registers, named for the stage they feed.
+   type id_t is record
+@@ -86,9 +90,9 @@
+     end case;
+     e.valid := d.valid;
+     e.pc := d.pc;
+-    e.rs1 := i(19 downto 15);
+-    e.rs2 := i(24 downto 20);
+-    e.rd := (others => '0') when e.op = STORE or e.op = BRANCH or e.op = OTHER else i(11 downto 7);
++    e.rs1 := i(14 + REG_BITS downto 15);
++    e.rs2 := i(19 + REG_BITS downto 20);
++    e.rd := (others => '0') when e.op = STORE or e.op = BRANCH or e.op = OTHER else i(6 + REG_BITS downto 7);
+     e.funct3 := i(14 downto 12);
+     e.alt := i(30) when e.op = OP or e.funct3 = "101" else '0';
+     return e;
+@@ -277,4 +281,27 @@
+   imem_addr <= std_logic_vector(r.pc);
+   dmem_addr <= std_logic_vector(r.mem.result);
+ end architecture;
++
++library ieee;
++use ieee.std_logic_1164.all;
++
++-- The delivered core: RV32E.
++entity riscv_dut is
++  port (
++    clk, reset : in  std_logic;
++    imem_addr  : out std_logic_vector(31 downto 0);
++    imem_data  : in  std_logic_vector(31 downto 0);
++    dmem_addr  : out std_logic_vector(31 downto 0);
++    dmem_wstrb : out std_logic_vector(3 downto 0);
++    dmem_wdata : out std_logic_vector(31 downto 0);
++    dmem_rdata : in  std_logic_vector(31 downto 0));
++end entity;
++
++architecture rtl of riscv_dut is
++begin
++  core : entity work.riscv_core
++    generic map (NREGS => 16)
++    port map (clk => clk, reset => reset, imem_addr => imem_addr, imem_data => imem_data, dmem_addr => dmem_addr,
++              dmem_wstrb => dmem_wstrb, dmem_wdata => dmem_wdata, dmem_rdata => dmem_rdata);
++end architecture;
+ -- END-COMPONENT

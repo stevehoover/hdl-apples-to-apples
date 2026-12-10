@@ -145,6 +145,14 @@ bsc -verilog -u -bdir work -info-dir work -vdir out/gen Ring.bsv   # (* synthesi
 - **Generated size**: bsc writes each register out as a declaration, `D_IN`/`EN` assigns, a reset branch and an
   initial value, and each dynamic read of a register vector as a `case`: jpeg-idct2d's 256 written bits (a `Vector`
   of `Reg#(Bool)`, written a bit at a time as in SystemVerilog) are about 6,000 of its 13,000 generated lines.
+- **Changing a pipeline** (riscv-change): a size parameter that narrows types is a numeric type parameter
+  (`typedef Bit#(TLog#(nregs)) RIdx#(numeric type nregs)`), threaded through every struct and function using the type
+  (`ToEx#(nregs)`), with no default value; truncating a fixed 5-bit field to it needs `provisos (Add#(_, TLog#(nregs),
+  5))` on each function and module doing so (T0065), and the module, now polymorphic, can't be `(* synthesize *)`. A
+  stall condition computed at module level from a register a later-scheduled rule writes (`Bool hold = f(mem)`), used in
+  several rules' guards, forces those rules before the writer: G0010, then G0021 ("can never fire"); compute it in the
+  stage's own rule and send a `PulseWire`. A `case` expression's item can't begin with `(` (P0005 at the next operator:
+  write `b + (a << s)`, or use a `case` statement with `return`s).
 
 ## Makerchip integration notes
 

@@ -1,0 +1,95 @@
+diff -ruN 1/rv32i.si 2/rv32i.si
+--- 1/rv32i.si	2026-12-10 00:09:43.377453918 -0500
++++ 2/rv32i.si	2026-12-10 00:11:21.862827949 -0500
+@@ -1,12 +1,12 @@
+-// The five-stage RV32I pipeline (../SPEC.md) in Silice: an always block holding a pipeline (stages separated by
+-// ->). Variables assigned in a stage trickle down to later stages; control and bypass signals that earlier stages
++// The five-stage RV32I pipeline (../SPEC.md), with Zba's and Zbb's instructions, in Silice: an always block holding
++// a pipeline (stages separated by ->). Variables assigned in a stage trickle down to later stages; control and bypass signals that earlier stages
+ // need in the same cycle are assigned with ^= (visible to all stages at once).
+ // The register count, NREGS, is an instantiation parameter (`rv32i cpu<NREGS=16>`), 32 (RV32I) by default; register
+ // numbers are clog2(NREGS) bits wide. (`riscv` and `stall` are Silice keywords, hence the names rv32i and hazard.)
+ 
+ // BEGIN-COMPONENT
+ // BEGIN-CORE
+-bitfield Rtype { uint1 unused1, uint1 alt, uint5 unused2, uint5 rs2, uint5 rs1, uint3 funct3, uint5 rd, uint7 opcode }
++bitfield Rtype { uint7 funct7, uint5 rs2, uint5 rs1, uint3 funct3, uint5 rd, uint7 opcode }
+ // END-CORE
+ 
+ unit rv32i(
+@@ -41,7 +41,9 @@
+       uint1 jalr = opcode == 7b1100111;  uint1 lui = opcode == 7b0110111;
+       uint1 auipc = opcode == 7b0010111;
+       uint3 funct3 = Rtype(instr).funct3;
+-      uint1 alt = Rtype(instr).alt & (op | funct3 == 3b101);  // SUB, SRA, SRAI
++      // funct7 selects the operation of register-register instructions and of OP-IMM's shifts and unary ones.
++      uint7 funct7 = op | (op_imm & funct3[0,2] == 2b01) ? Rtype(instr).funct7 : 0;
++      uint1 alt = funct7 == 7b0100000;  // SUB, SRA, SRAI, ANDN, ORN, XNOR
+       uint1 reads_rs1 = op | op_imm | load | store | branch | jalr;  uint1 reads_rs2 = op | store | branch;
+       uint$RW$ rs1 = Rtype(instr).rs1[0,$RW$];  uint$RW$ rs2 = Rtype(instr).rs2[0,$RW$];
+       uint$RW$ rd = (op | op_imm | load | jal | jalr | lui | auipc) ? Rtype(instr).rd[0,$RW$] : 0;
+@@ -61,19 +63,54 @@
+       if (rs1 != 0) { a = rs1 == mem_rd ? mem_result : rs1 == wb_rd ? wb_result : a; }
+       if (rs2 != 0) { b = rs2 == mem_rd ? mem_result : rs2 == wb_rd ? wb_result : b; }
+       uint32 op_b   = op ? b : imm;
++      uint32 logic_b = alt ? ~op_b : op_b;  // (ANDN, ORN, XNOR)
++      uint1  lt     = __signed(a) < __signed(op_b);
++      uint1  ltu    = a < op_b;
++      uint64 aa     = {a, a};  // Rotates select 32 bits of it.
++      // Zbb's bit counts: priority chains (the last assignment wins) and a sum, over a's bits.
++      uint6  clz    = 32;  uint6 ctz = 32;
++$$bits = {}
++$$for i = 0, 31 do
++      if (a[$i$,1]) { clz = $31 - i$; }
++      if (a[$31 - i$,1]) { ctz = $31 - i$; }
++$$  bits[i + 1] = 'a[' .. i .. ',1]'
++$$end
++      uint6  cpop   = $table.concat(bits, ' + ')$;  // (Not accumulated: a local can't be reassigned from itself.)
+       uint32 alu    = uninitialized;
+     uint32 result = uninitialized;  // (Declared before the switches: declarations after one don't trickle down.)
+-      switch (funct3) {
+-        case 3b000: { alu = alt ? a - op_b : a + op_b; }
+-        case 3b001: { alu = a << op_b[0,5]; }
+-        case 3b010: { alu = __signed(a) < __signed(op_b); }
+-        case 3b011: { alu = a < op_b; }
+-        case 3b100: { alu = a ^ op_b; }
+-        case 3b101: { // (Not a ?: with a >> b: the unsigned operand would make >>> logical.)
+-          if (alt) { alu = __signed(a) >>> op_b[0,5]; } else { alu = a >> op_b[0,5]; }
++      switch (funct7) {
++        case 7b0010000: { alu = (a << funct3[1,2]) + op_b; }  // SH1ADD, SH2ADD, SH3ADD
++        case 7b0000101: { alu = (funct3[0,1] ? ltu : lt) ^ funct3[1,1] ? a : op_b; }  // MIN, MINU, MAX, MAXU
++        case 7b0000100: { alu = a[0,16]; }  // ZEXT.H
++        case 7b0010100: { alu = {{8{a[24,8] != 0}}, {8{a[16,8] != 0}}, {8{a[8,8] != 0}}, {8{a[0,8] != 0}}}; }  // ORC.B
++        case 7b0110100: { alu = {a[0,8], a[8,8], a[16,8], a[24,8]}; }  // REV8
++        case 7b0110000: {
++          if (op_imm & ~funct3[2,1]) {  // The unary ones, selected by the rs2 field.
++            switch (op_b[0,3]) {
++              case 3b000: { alu = clz; }
++              case 3b001: { alu = ctz; }
++              case 3b010: { alu = cpop; }
++              case 3b100: { alu = {{24{a[7,1]}}, a[0,8]}; }  // SEXT.B
++              default:    { alu = {{16{a[15,1]}}, a[0,16]}; }  // SEXT.H
++            }
++          } else {  // ROL, ROR, RORI
++            alu = funct3[2,1] ? aa[op_b[0,5], 32] : aa[6d32 - op_b[0,5], 32];
++          }
++        }
++        default: {
++          switch (funct3) {
++            case 3b000: { alu = alt ? a - op_b : a + op_b; }
++            case 3b001: { alu = a << op_b[0,5]; }
++            case 3b010: { alu = lt; }
++            case 3b011: { alu = ltu; }
++            case 3b100: { alu = a ^ logic_b; }
++            case 3b101: { // (Not a ?: with a >> b: the unsigned operand would make >>> logical.)
++              if (alt) { alu = __signed(a) >>> op_b[0,5]; } else { alu = a >> op_b[0,5]; }
++            }
++            case 3b110: { alu = a | logic_b; }
++            case 3b111: { alu = a & logic_b; }
++          }
+         }
+-        case 3b110: { alu = a | op_b; }
+-        case 3b111: { alu = a & op_b; }
+       }
+       uint1 taken   = uninitialized;
+       switch (funct3) {

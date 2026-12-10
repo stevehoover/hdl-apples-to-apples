@@ -1,0 +1,60 @@
+diff -ruN 3/riscv.ml 4/riscv.ml
+--- 3/riscv.ml	2026-12-09 23:58:37.590209631 -0500
++++ 4/riscv.ml	2026-12-09 23:59:42.133686208 -0500
+@@ -121,6 +121,8 @@
+       ; funct3 : 'a [@bits 3]
+       ; result : 'a [@bits 32] (* The ALU result, link address or memory address. *)
+       ; store_data : 'a [@bits 32]
++      ; jumps : 'a (* A taken branch, JAL or JALR, redirecting fetch from MEM to target. *)
++      ; target : 'a [@bits 32]
+       }
+     [@@deriving hardcaml]
+   end
+@@ -248,7 +250,7 @@
+         ]
+     in
+     let taken = mux e.funct3 [ a ==: b; a <>: b; gnd; gnd; a <+ b; a >=+ b; a <: b; a >=: b ] in
+-    let redirect = ex.valid &: (e.kind.jal |: e.kind.jalr |: (e.kind.branch &: taken)) in
++    let jumps = e.kind.jal |: e.kind.jalr |: (e.kind.branch &: taken) in
+     let addr = a +: e.imm in
+     let pc_imm = e.pc +: e.imm in
+     let target = mux2 e.kind.jalr (addr.:[31, 1] @: gnd) pc_imm in
+@@ -260,6 +262,7 @@
+     in
+     (* MEM *)
+     let m = mem.value in
++    let redirect = mem.valid &: m.jumps in
+     let lane = m.result.:[1, 0] in
+     let word = log_shift srl i.dmem_rdata (lane @: zero 3) in
+     let load_data =
+@@ -277,8 +280,8 @@
+     let wstrb =
+       mux size [ binary_to_onehot lane; mux lane.:[1, 1] [ of_int ~width:4 0b0011; of_int ~width:4 0b1100 ]; ones 4 ]
+     in
+-    (* Registers. A redirect overrides a stall (the stalled instruction is squashed); ID's payload holds on either. *)
+-    pc <== reg spec_clear ~enable:(redirect |: ~:stall) (mux2 redirect target (pc +:. 4));
++    (* Registers. A redirect squashes IF, ID and EX, overriding a stall; ID's payload holds on either. *)
++    pc <== reg spec_clear ~enable:(redirect |: ~:stall) (mux2 redirect m.target (pc +:. 4));
+     Id.Of_signal.assign id
+       { valid = reg spec_clear ~enable:(redirect |: ~:stall) ~:redirect
+       ; value = Fetched.Of_signal.reg ~enable:~:(stall |: redirect) spec { pc; instr = i.imem_data }
+@@ -286,8 +289,17 @@
+     Ex.Of_signal.assign ex (pipe Decoded.Of_signal.reg { decoded with valid = decoded.valid &: ~:(redirect |: stall) });
+     Mem.Of_signal.assign mem
+       (pipe Executed.Of_signal.reg
+-         { valid = ex.valid
+-         ; value = { rd = e.rd; load = e.kind.load; store = e.kind.store; funct3 = e.funct3; result; store_data = b }
++         { valid = ex.valid &: ~:redirect
++         ; value =
++             { rd = e.rd
++             ; load = e.kind.load
++             ; store = e.kind.store
++             ; funct3 = e.funct3
++             ; result
++             ; store_data = b
++             ; jumps
++             ; target
++             }
+          });
+     Wb.Of_signal.assign wb
+       (pipe Written.Of_signal.reg { valid = mem.valid; value = { rd = m.rd; result = mux2 m.load load_data m.result } });

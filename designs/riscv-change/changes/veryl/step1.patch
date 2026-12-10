@@ -1,0 +1,135 @@
+diff -ruN 0/src/riscv.veryl 1/src/riscv.veryl
+--- 0/src/riscv.veryl	2026-12-03 18:03:46.996349176 -0500
++++ 1/src/riscv.veryl	2026-12-09 23:43:34.771455804 -0500
+@@ -1,8 +1,10 @@
+-// The five-stage RV32I pipeline (../../SPEC.md) in Veryl.
++// The five-stage RV32I pipeline (../../SPEC.md) in Veryl, with NREGS registers (RV32E: 16).
+ // BEGIN-COMPONENT
+-module riscv_dut (
++module Riscv #(
++    param NREGS: u32 = 32,
++) (
+     clk       : input  clock    ,
+-    r#reset   : input  reset    ,
++    rst       : input  reset    ,
+     imem_addr : output logic<32>,
+     imem_data : input  logic<32>,
+     dmem_addr : output logic<32>,
+@@ -11,6 +13,8 @@
+     dmem_rdata: input  logic<32>,
+ ) {
+     // BEGIN-CORE
++    const RW: u32 = $clog2(NREGS); // Register index width.
++
+     enum Opcode: logic<7> {
+         OP = 7'b0110011,
+         OP_IMM = 7'b0010011,
+@@ -36,34 +40,34 @@
+         imm    : logic <32>,
+         rs1_val: logic <32>,
+         rs2_val: logic <32>,
+-        rs1    : logic <5> ,
+-        rs2    : logic <5> ,
+-        rd     : logic <5> ,
++        rs1    : logic <RW>,
++        rs2    : logic <RW>,
++        rd     : logic <RW>,
+         funct3 : logic <3> ,
+         alt    : logic     , // SUB/SRA (instr[30]).
+     }
+     struct MemReg {
+         op        : Opcode    ,
+-        rd        : logic <5> ,
++        rd        : logic <RW>,
+         funct3    : logic <3> ,
+         result    : logic <32>, // The ALU result, link address or load/store address.
+         store_data: logic <32>,
+     }
+     struct WbReg {
+-        rd    : logic<5> ,
++        rd    : logic<RW>,
+         result: logic<32>,
+     }
+ 
+-    var pc       : logic <32>     ;
+-    var id_valid : logic          ;
+-    var ex_valid : logic          ;
+-    var mem_valid: logic          ;
+-    var wb_valid : logic          ;
+-    var id       : IdReg          ;
+-    var ex       : ExReg          ;
+-    var mem      : MemReg         ;
+-    var wb       : WbReg          ;
+-    var regs     : logic <32> [32];
++    var pc       : logic <32>        ;
++    var id_valid : logic             ;
++    var ex_valid : logic             ;
++    var mem_valid: logic             ;
++    var wb_valid : logic             ;
++    var id       : IdReg             ;
++    var ex       : ExReg             ;
++    var mem      : MemReg            ;
++    var wb       : WbReg             ;
++    var regs     : logic <32> [NREGS];
+ 
+     let wb_writes: logic = wb_valid && wb.rd != 0;
+ 
+@@ -78,7 +82,7 @@
+     var stall    : logic     ;
+ 
+     function read_reg (
+-        r: input logic<5>,
++        r: input logic<RW>,
+     ) -> logic<32> {
+         return switch {
+             r == 0                 : 0,
+@@ -90,9 +94,9 @@
+     always_comb {
+         dec.op     = opcode;
+         dec.pc     = id.pc;
+-        dec.rs1    = instr[19:15];
+-        dec.rs2    = instr[24:20];
+-        dec.rd     = if inside opcode {Opcode::STORE, Opcode::BRANCH, Opcode::MISC_MEM} ? 0 : instr[11:7];
++        dec.rs1    = instr[15+:RW];
++        dec.rs2    = instr[20+:RW];
++        dec.rd     = if inside opcode {Opcode::STORE, Opcode::BRANCH, Opcode::MISC_MEM} ? 0 : instr[7+:RW];
+         dec.funct3 = instr[14:12];
+         dec.alt    = instr[30] && (opcode == Opcode::OP || dec.funct3 == 3'b101);
+         dec.imm    = case opcode {
+@@ -110,7 +114,7 @@
+ 
+     // EX
+     function forward (
+-        r  : input logic<5> ,
++        r  : input logic<RW>,
+         val: input logic<32>,
+     ) -> logic<32> {
+         return switch {
+@@ -226,3 +230,27 @@
+     assign dmem_addr = mem.result;
+ }
+ // END-COMPONENT
++
++module riscv_dut (
++    clk       : input  clock    ,
++    r#reset   : input  reset    ,
++    imem_addr : output logic<32>,
++    imem_data : input  logic<32>,
++    dmem_addr : output logic<32>,
++    dmem_wstrb: output logic<4> ,
++    dmem_wdata: output logic<32>,
++    dmem_rdata: input  logic<32>,
++) {
++    inst u: Riscv #(
++        NREGS: 16,
++    ) (
++        clk                ,
++        rst       : r#reset,
++        imem_addr          ,
++        imem_data          ,
++        dmem_addr          ,
++        dmem_wstrb         ,
++        dmem_wdata         ,
++        dmem_rdata         ,
++    );
++}

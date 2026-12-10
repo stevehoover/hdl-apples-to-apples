@@ -1,0 +1,237 @@
+diff -ruN 0/riscv.fil 1/riscv.fil
+--- 0/riscv.fil	2026-12-03 15:33:28.462046503 -0500
++++ 1/riscv.fil	2026-12-10 00:32:01.988697831 -0500
+@@ -1,4 +1,5 @@
+-// The five-stage RV32I pipeline (../SPEC.md) in Filament.
++// The five-stage RISC-V pipeline of ../SPEC.md in Filament: Riscv[NREGS] has NREGS registers (a power of 2; register
++// indices are log2(NREGS) bits), 32 for RV32I by default; riscv_dut is RV32E (16).
+ //
+ // Every signal is in the one-cycle interval ['G, 'G+1] of an invocation that recurs every cycle (delay 1), and the
+ // pipeline registers are ContPrev (output: the previous cycle's input), as for the ring: see
+@@ -46,32 +47,35 @@
+    out = r.prev;
+ }
+ 
+-// x1..x31; x0 reads as 0. A read of the register being written bypasses the write's value (write-through).
+-comp RegFile<'G: 1>(
++// x1..x{NREGS-1}; x0 reads as 0. A read of the register being written bypasses the write's value (write-through).
++comp RegFile[K]<'G: 1>(
+    write: ['G, 'G+1] 1,
+-   rd: ['G, 'G+1] 5,
++   rd: ['G, 'G+1] K,
+    value: ['G, 'G+1] 32,
+-   rs1: ['G, 'G+1] 5,
+-   rs2: ['G, 'G+1] 5,
++   rs1: ['G, 'G+1] K,
++   rs2: ['G, 'G+1] K,
+ ) -> (
+    rs1_val: ['G, 'G+1] 32,
+    rs2_val: ['G, 'G+1] 32,
+-) {
+-   bundle regs[32]: ['G, 'G+1] 32;
++) with {
++   let NREGS = pow2(K);
++} where K > 0 {
++   assume NREGS == pow2(K);
++   bundle regs[NREGS]: ['G, 'G+1] 32;
+    zero := new Const[32, 0]<'G>();
+    regs{0} = zero.out;
+-   for i in 1..32 {
+-      is_rd := new Is[5, i]<'G>(rd);
++   for i in 1..NREGS {
++      is_rd := new Is[K, i]<'G>(rd);
+       we := new And[1]<'G>(write, is_rd.out);
+       d := new Mux[32]<'G>(we.out, value, r.prev);
+       r := new ContPrev[32, 0]<'G>(d.out);
+       regs{i} = r.prev;
+    }
+-   read1 := new Pick[32, 5]<'G>(rs1, regs{0..32});
+-   read2 := new Pick[32, 5]<'G>(rs2, regs{0..32});
++   read1 := new Pick[32, K]<'G>(rs1, regs{0..NREGS});
++   read2 := new Pick[32, K]<'G>(rs2, regs{0..NREGS});
+    // (write implies rd != 0.)
+-   is_rs1 := new Eq[5]<'G>(rd, rs1);
+-   is_rs2 := new Eq[5]<'G>(rd, rs2);
++   is_rs1 := new Eq[K]<'G>(rd, rs1);
++   is_rs2 := new Eq[K]<'G>(rd, rs2);
+    bypass1 := new And[1]<'G>(write, is_rs1.out);
+    bypass2 := new And[1]<'G>(write, is_rs2.out);
+    val1 := new Mux[32]<'G>(bypass1.out, value, read1.out);
+@@ -80,10 +84,11 @@
+    rs2_val = val2.out;
+ }
+ 
+-comp Decode<'G: 1>(instr: ['G, 'G+1] 32) -> (
+-   rd: ['G, 'G+1] 5,
+-   rs1: ['G, 'G+1] 5,
+-   rs2: ['G, 'G+1] 5,
++// Register indices are the low K bits of their fields.
++comp Decode[K]<'G: 1>(instr: ['G, 'G+1] 32) -> (
++   rd: ['G, 'G+1] K,
++   rs1: ['G, 'G+1] K,
++   rs2: ['G, 'G+1] K,
+    funct3: ['G, 'G+1] 3,
+    alt: ['G, 'G+1] 1,  // SUB/SRA (instr[30]).
+    imm: ['G, 'G+1] 32,
+@@ -98,11 +103,11 @@
+    is_jalr: ['G, 'G+1] 1,
+    is_lui: ['G, 'G+1] 1,
+    is_auipc: ['G, 'G+1] 1,
+-) {
++) where K > 0, K <= 5 {
+    opcode := new Slice[32, 6, 0]<'G>(instr);
+-   rd_f := new Slice[32, 11, 7]<'G>(instr);
+-   rs1_f := new Slice[32, 19, 15]<'G>(instr);
+-   rs2_f := new Slice[32, 24, 20]<'G>(instr);
++   rd_f := new Slice[32, 6+K, 7]<'G>(instr);
++   rs1_f := new Slice[32, 14+K, 15]<'G>(instr);
++   rs2_f := new Slice[32, 19+K, 20]<'G>(instr);
+    funct3_f := new Slice[32, 14, 12]<'G>(instr);
+    op := new Is[7, 51]<'G>(opcode.out);        // 0110011
+    op_imm := new Is[7, 19]<'G>(opcode.out);    // 0010011
+@@ -140,9 +145,10 @@
+    f30_25 := new Slice[32, 30, 25]<'G>(instr);
+    f30_21 := new Slice[32, 30, 21]<'G>(instr);
+    f19_12 := new Slice[32, 19, 12]<'G>(instr);
++   f11_7 := new Slice[32, 11, 7]<'G>(instr);
+    f11_8 := new Slice[32, 11, 8]<'G>(instr);
+    i_imm := new SignExtend[12, 32]<'G>(f31_20.out);
+-   s12 := new Concat[7, 5]<'G>(f31_25.out, rd_f.out);
++   s12 := new Concat[7, 5]<'G>(f31_25.out, f11_7.out);
+    s_imm := new SignExtend[12, 32]<'G>(s12.out);
+    b2 := new Concat[1, 1]<'G>(b31.out, b7.out);
+    b8 := new Concat[2, 6]<'G>(b2.out, f30_25.out);
+@@ -296,20 +302,20 @@
+ 
+ // An EX operand: forwarded from MEM (not a load: see the stall), then WB, else the value read in ID. (The `writes`
+ // flags include rd != 0.)
+-comp Forward<'G: 1>(
+-   r: ['G, 'G+1] 5,
++comp Forward[K]<'G: 1>(
++   r: ['G, 'G+1] K,
+    id_val: ['G, 'G+1] 32,
+    mem_writes: ['G, 'G+1] 1,
+-   mem_rd: ['G, 'G+1] 5,
++   mem_rd: ['G, 'G+1] K,
+    mem_result: ['G, 'G+1] 32,
+    wb_writes: ['G, 'G+1] 1,
+-   wb_rd: ['G, 'G+1] 5,
++   wb_rd: ['G, 'G+1] K,
+    wb_result: ['G, 'G+1] 32,
+ ) -> (
+    out: ['G, 'G+1] 32,
+-) {
+-   mem_match := new Eq[5]<'G>(mem_rd, r);
+-   wb_match := new Eq[5]<'G>(wb_rd, r);
++) where K > 0 {
++   mem_match := new Eq[K]<'G>(mem_rd, r);
++   wb_match := new Eq[K]<'G>(wb_rd, r);
+    from_mem := new And[1]<'G>(mem_writes, mem_match.out);
+    from_wb := new And[1]<'G>(wb_writes, wb_match.out);
+    wb_or_id := new Mux[32]<'G>(from_wb.out, wb_result, id_val);
+@@ -318,8 +324,7 @@
+ }
+ // END-CORE
+ 
+-#[toplevel]
+-comp riscv_dut<'G: 1>(
++comp Riscv[?NREGS=32]<'G: 1>(
+    imem_data: ['G, 'G+1] 32,
+    dmem_rdata: ['G, 'G+1] 32,
+ ) -> (
+@@ -327,7 +332,9 @@
+    dmem_addr: ['G, 'G+1] 32,
+    dmem_wstrb: ['G, 'G+1] 4,
+    dmem_wdata: ['G, 'G+1] 32,
+-) {
++) with {
++   let K = log2(NREGS);
++} where K > 0, K <= 5, NREGS == pow2(K) {
+    // BEGIN-CORE
+    // Pipeline registers (ContPrev[W, 1] resets to 0; ContPrev[W, 0] isn't reset) are named for the stage they
+    // feed. Valid bits are folded into the flags that use them: ex_valid, mem_writes/mem_stores, wb_writes.
+@@ -348,14 +355,14 @@
+    id_instr := new Hold[32]<'G>(squash.out, imem_data);
+ 
+    // ID
+-   dec := new Decode<'G>(id_instr.out);
+-   rf := new RegFile<'G>(wb_writes.prev, wb_rd.prev, wb_result.prev, dec.rs1, dec.rs2);
++   dec := new Decode[K]<'G>(id_instr.out);
++   rf := new RegFile[K]<'G>(wb_writes.prev, wb_rd.prev, wb_result.prev, dec.rs1, dec.rs2);
+    // Load-use stall.
+-   ex_rd_nonzero := new ReduceOr[5]<'G>(ex_rd.prev);
++   ex_rd_nonzero := new ReduceOr[K]<'G>(ex_rd.prev);
+    ex_valid_load := new And[1]<'G>(ex_valid.prev, ex_is_load.prev);
+    ex_loads := new And[1]<'G>(ex_valid_load.out, ex_rd_nonzero.out);
+-   rs1_match := new Eq[5]<'G>(dec.rs1, ex_rd.prev);
+-   rs2_match := new Eq[5]<'G>(dec.rs2, ex_rd.prev);
++   rs1_match := new Eq[K]<'G>(dec.rs1, ex_rd.prev);
++   rs2_match := new Eq[K]<'G>(dec.rs2, ex_rd.prev);
+    uses1 := new And[1]<'G>(dec.reads_rs1, rs1_match.out);
+    uses2 := new And[1]<'G>(dec.reads_rs2, rs2_match.out);
+    uses := new Or[1]<'G>(uses1.out, uses2.out);
+@@ -368,9 +375,9 @@
+    ex_valid := new ContPrev[1, 1]<'G>(ex_valid_in.out);
+    ex_pc := new ContPrev[32, 0]<'G>(id_pc.out);
+    ex_imm := new ContPrev[32, 0]<'G>(dec.imm);
+-   ex_rd := new ContPrev[5, 0]<'G>(dec.rd);
+-   ex_rs1 := new ContPrev[5, 0]<'G>(dec.rs1);
+-   ex_rs2 := new ContPrev[5, 0]<'G>(dec.rs2);
++   ex_rd := new ContPrev[K, 0]<'G>(dec.rd);
++   ex_rs1 := new ContPrev[K, 0]<'G>(dec.rs1);
++   ex_rs2 := new ContPrev[K, 0]<'G>(dec.rs2);
+    ex_rs1_val := new ContPrev[32, 0]<'G>(rf.rs1_val);
+    ex_rs2_val := new ContPrev[32, 0]<'G>(rf.rs2_val);
+    ex_funct3 := new ContPrev[3, 0]<'G>(dec.funct3);
+@@ -386,9 +393,9 @@
+    ex_is_auipc := new ContPrev[1, 0]<'G>(dec.is_auipc);
+ 
+    // EX
+-   a := new Forward<'G>(ex_rs1.prev, ex_rs1_val.prev, mem_writes.prev, mem_rd.prev, mem_result.prev,
++   a := new Forward[K]<'G>(ex_rs1.prev, ex_rs1_val.prev, mem_writes.prev, mem_rd.prev, mem_result.prev,
+                         wb_writes.prev, wb_rd.prev, wb_result.prev);
+-   b := new Forward<'G>(ex_rs2.prev, ex_rs2_val.prev, mem_writes.prev, mem_rd.prev, mem_result.prev,
++   b := new Forward[K]<'G>(ex_rs2.prev, ex_rs2_val.prev, mem_writes.prev, mem_rd.prev, mem_result.prev,
+                         wb_writes.prev, wb_rd.prev, wb_result.prev);
+    op_b := new Mux[32]<'G>(ex_use_imm.prev, ex_imm.prev, b.out);
+    alu := new Alu<'G>(ex_funct3.prev, ex_alt.prev, a.out, op_b.out);
+@@ -416,7 +423,7 @@
+    mem_writes := new ContPrev[1, 1]<'G>(ex_writes.out);
+    mem_stores := new ContPrev[1, 1]<'G>(ex_stores.out);
+    mem_is_load := new ContPrev[1, 0]<'G>(ex_is_load.prev);
+-   mem_rd := new ContPrev[5, 0]<'G>(ex_rd.prev);
++   mem_rd := new ContPrev[K, 0]<'G>(ex_rd.prev);
+    mem_funct3 := new ContPrev[3, 0]<'G>(ex_funct3.prev);
+    mem_result := new ContPrev[32, 0]<'G>(result.out);
+    mem_store_data := new ContPrev[32, 0]<'G>(b.out);
+@@ -431,7 +438,7 @@
+    wstrb := new Mux[4]<'G>(mem_stores.prev, store.lanes, no_lanes.out);
+    // MEM -> WB
+    wb_writes := new ContPrev[1, 1]<'G>(mem_writes.prev);
+-   wb_rd := new ContPrev[5, 0]<'G>(mem_rd.prev);
++   wb_rd := new ContPrev[K, 0]<'G>(mem_rd.prev);
+    wb_result := new ContPrev[32, 0]<'G>(wb_value.out);
+    // (WB: the register file's write port, above.)
+    // END-CORE
+@@ -441,4 +448,21 @@
+    dmem_wdata = store.wdata;
+    dmem_wstrb = wstrb.out;
+ }
++
++#[toplevel]
++comp riscv_dut<'G: 1>(
++   imem_data: ['G, 'G+1] 32,
++   dmem_rdata: ['G, 'G+1] 32,
++) -> (
++   imem_addr: ['G, 'G+1] 32,
++   dmem_addr: ['G, 'G+1] 32,
++   dmem_wstrb: ['G, 'G+1] 4,
++   dmem_wdata: ['G, 'G+1] 32,
++) {
++   core := new Riscv[16]<'G>(imem_data, dmem_rdata);  // RV32E.
++   imem_addr = core.imem_addr;
++   dmem_addr = core.dmem_addr;
++   dmem_wstrb = core.dmem_wstrb;
++   dmem_wdata = core.dmem_wdata;
++}
+ // END-COMPONENT

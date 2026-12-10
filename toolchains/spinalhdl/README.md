@@ -61,6 +61,10 @@ scala-cli run --server=false --workspace work designs/ring/spinalhdl -- out/gen 
   onto a textbook CPU pipeline, cycle-exactly. Gotcha: once a request is made of the first stage (here
   `terminateWhen`), its `up.valid` must be driven (`up.valid := True`), or elaboration fails with
   `NO DRIVER ON (toplevel/pipeline_ctrl_0_up_valid ...)`.
+  StageLinks collapse bubbles (a stage takes the one before it when empty, even if halted downstream), so holding
+  the whole pipeline (`designs/riscv-change/spinalhdl/`: a memory wait) takes `haltWhen` on every stage.
+  `throwWhen` (default `usingReady = false`) makes the upstream StageLink forget its transaction, so it flushes a
+  stage that its own `haltWhen` holds in the same cycle.
 - A `SpinalEnum` with a fixed encoding: `defaultEncoding = SpinalEnumEncoding("name")(A -> 0x03, ...)`, cast from
   bits with `e.assignFromBits(b)`. Each enum signal also gets a `*_string` debug register (under
   `` `ifndef SYNTHESIS``) in the output, which inflates generated line counts.
@@ -86,6 +90,9 @@ scala-cli run --server=false --workspace work designs/ring/spinalhdl -- out/gen 
   as a `mux` arm is the element's craft, `Kind.CB()`. In a `ResetArea`, `ClockDomain.current.isResetActive` is the
   joined reset (`rst_i || clear`), to gate a no-reset register's write as SV's `if (rst || clear) ... else` does.
 - A dynamic bit write `r(i) := b` emits `r[i] <= b` (one enable for the word, as SV's `r[i] <= b`).
+- Instruction decode by encoding pattern: `i === M"0110000_00000_-----_001_-----_0010011"` (a `MaskedLiteral`;
+  `-` don't-care, `_` ignored). `spinal.lib` has `CountLeadingZeroes`, `CountTrailingZeroes`, `CountOne`;
+  `UInt` has `rotateLeft`/`rotateRight(UInt)`.
 - Gotcha: `mux` arms need `Data` values; a `Payload` key used directly (`LUI -> IMM`) fails type inference
   ("do not conform to method mux's type parameter bounds"): use `stage(IMM)`.
 

@@ -1,0 +1,73 @@
+diff -ruN 4/Riscv.scala 5/Riscv.scala
+--- 4/Riscv.scala	2026-12-09 23:47:43.287869405 -0500
++++ 5/Riscv.scala	2026-12-09 23:49:04.202671295 -0500
+@@ -75,6 +75,7 @@
+   val wstrb = Output(UInt(4.W))
+   val wdata = Output(UInt(32.W))
+   val rdata = Input(UInt(32.W))
++  val ready = Input(Bool())  // The load or store in MEM completes.
+ }
+ 
+ /** The core, with `nregs` registers (32 for RV32I, 16 for RV32E). */
+@@ -202,32 +203,35 @@
+   // WB
+   when(wb.valid && wb.bits.rd =/= 0.U) { regs(wb.bits.rd) := wb.bits.result }
+ 
+-  // Advance the pipeline.
+-  pc := Mux(redirect, m.target, Mux(stall, pc, pc + 4.U))
+-  when(redirect) { id.valid := false.B }
+-    .elsewhen(!stall) {
+-      id.valid := true.B
+-      id.bits.pc := pc
+-      id.bits.instr := io.imem.data
+-    }
+-  ex.valid := id.valid && !stall && !redirect
+-  ex.bits := dec
+-  mem.valid := ex.valid && !redirect
+-  mem.bits.rd := e.rd
+-  mem.bits.load := e.op === Load
+-  mem.bits.store := e.op === Store
+-  mem.bits.funct3 := e.funct3
+-  mem.bits.result := MuxCase(zbAlu, Seq(
+-    e.op.isOneOf(Load, Store) -> addr,
+-    jump -> (e.pc + 4.U),
+-    (e.op === Lui) -> e.imm,
+-    (e.op === Auipc) -> (e.pc + e.imm)))
+-  mem.bits.storeData := b
+-  mem.bits.redirect := transfer
+-  when(transfer) { mem.bits.target := target }
+-  wb.valid := mem.valid
+-  wb.bits.rd := m.rd
+-  wb.bits.result := Mux(m.load, loadData, m.result)
++  // Advance the pipeline, unless a load or store in MEM is waiting for the memory (which holds every stage).
++  val hold = mem.valid && (m.load || m.store) && !io.dmem.ready
++  when(!hold) {
++    pc := Mux(redirect, m.target, Mux(stall, pc, pc + 4.U))
++    when(redirect) { id.valid := false.B }
++      .elsewhen(!stall) {
++        id.valid := true.B
++        id.bits.pc := pc
++        id.bits.instr := io.imem.data
++      }
++    ex.valid := id.valid && !stall && !redirect
++    ex.bits := dec
++    mem.valid := ex.valid && !redirect
++    mem.bits.rd := e.rd
++    mem.bits.load := e.op === Load
++    mem.bits.store := e.op === Store
++    mem.bits.funct3 := e.funct3
++    mem.bits.result := MuxCase(zbAlu, Seq(
++      e.op.isOneOf(Load, Store) -> addr,
++      jump -> (e.pc + 4.U),
++      (e.op === Lui) -> e.imm,
++      (e.op === Auipc) -> (e.pc + e.imm)))
++    mem.bits.storeData := b
++    mem.bits.redirect := transfer
++    when(transfer) { mem.bits.target := target }
++    wb.valid := mem.valid
++    wb.bits.rd := m.rd
++    wb.bits.result := Mux(m.load, loadData, m.result)
++  }
+   // END-CORE
+ }
+ // END-COMPONENT

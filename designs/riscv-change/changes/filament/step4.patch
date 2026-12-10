@@ -1,0 +1,85 @@
+diff -ruN 3/riscv.fil 4/riscv.fil
+--- 3/riscv.fil	2026-12-10 00:36:57.232555698 -0500
++++ 4/riscv.fil	2026-12-10 00:38:35.985512752 -0500
+@@ -7,7 +7,7 @@
+ // a pipeline, each instruction an invocation whose stage k is at 'G+k with Delay registers between stages, can't
+ // type-check this one: forwarding reads an older instruction's later stage ('G+4 of an earlier invocation, in this
+ // invocation's 'G+2), the PC and register file carry state from invocation to invocation, and the dependency
+-// stall and branch squash make an instruction's stage timing data-dependent, while timeline intervals are static.
++// stall and control-transfer squash make an instruction's stage timing data-dependent, while timeline intervals are static.
+ // So the timeline types check widths and structure here, not the pipeline's timing (Filament's own RISC-V example,
+ // apps/frisc, is written the same way, with its register file in Verilog).
+ // BEGIN-COMPONENT
+@@ -197,7 +197,7 @@
+    ltu = below.out;
+ }
+ 
+-// The number of zero bits before the first one bit of a 2^K-bit value, scanning from the MSB (T = 0) or the LSB (T = 1).
++// The number of zero bits before the first one bit of a 2^K-bit value, from the MSB (T = 0) or the LSB (T = 1).
+ comp CountZeros[K, T]<'G: 1>(in: ['G, 'G+1] N) -> (out: ['G, 'G+1] K+1) with {
+    let N = pow2(K);
+ } where K >= 0 {
+@@ -471,17 +471,18 @@
+ } where K > 0, K <= 5, NREGS == pow2(K) {
+    // BEGIN-CORE
+    // Pipeline registers (ContPrev[W, 1] resets to 0; ContPrev[W, 0] isn't reset) are named for the stage they
+-   // feed. Valid bits are folded into the flags that use them: ex_valid, mem_writes/mem_stores, wb_writes.
++   // feed. Valid bits are folded into the flags that use them: ex_valid, mem_writes/mem_stores/mem_redirect,
++   // wb_writes.
+    four := new Const[32, 4]<'G>();
+ 
+    // IF
+    pc := new ContPrev[32, 1]<'G>(next_pc.out);
+    pc4 := new Add[32]<'G>(pc.prev, four.out);
+    pc_held := new Mux[32]<'G>(stall.out, pc.prev, pc4.out);
+-   next_pc := new Mux[32]<'G>(redirect.out, target.out, pc_held.out);
++   next_pc := new Mux[32]<'G>(mem_redirect.prev, mem_target.prev, pc_held.out);
+    // IF -> ID: hold on a stall or redirect; squash on a redirect.
+    not_stall := new Not[1]<'G>(stall.out);
+-   not_redirect := new Not[1]<'G>(redirect.out);
++   not_redirect := new Not[1]<'G>(mem_redirect.prev);
+    id_keep := new Or[1]<'G>(not_stall.out, id_valid.prev);
+    id_valid_in := new And[1]<'G>(not_redirect.out, id_keep.out);
+    id_valid := new ContPrev[1, 1]<'G>(id_valid_in.out);
+@@ -501,7 +502,7 @@
+    hazard := new And[1]<'G>(ex_writes.out, uses.out);
+    stall := new And[1]<'G>(id_valid.prev, hazard.out);
+    // ID -> EX: a bubble on a stall or redirect.
+-   squash := new Or[1]<'G>(stall.out, redirect.out);
++   squash := new Or[1]<'G>(stall.out, mem_redirect.prev);
+    not_squash := new Not[1]<'G>(squash.out);
+    ex_valid_in := new And[1]<'G>(id_valid.prev, not_squash.out);
+    ex_valid := new ContPrev[1, 1]<'G>(ex_valid_in.out);
+@@ -534,7 +535,9 @@
+    jump := new Or[1]<'G>(ex_is_jal.prev, ex_is_jalr.prev);
+    branches := new And[1]<'G>(ex_is_branch.prev, branch.taken);
+    transfer := new Or[1]<'G>(jump.out, branches.out);
+-   redirect := new And[1]<'G>(ex_valid.prev, transfer.out);
++   // A redirect from MEM squashes the instruction in EX.
++   ex_live := new And[1]<'G>(ex_valid.prev, not_redirect.out);
++   taken := new And[1]<'G>(ex_live.out, transfer.out);
+    a_imm := new Add[32]<'G>(a.out, ex_imm.prev);  // Load/store address; JALR target (bit 0 cleared).
+    pc_imm := new Add[32]<'G>(ex_pc.prev, ex_imm.prev);  // Branch/JAL target; AUIPC.
+    link := new Add[32]<'G>(ex_pc.prev, four.out);
+@@ -549,8 +552,10 @@
+    result := new Mux[32]<'G>(mem_op.out, a_imm.out, r_link.out);
+    // EX -> MEM
+    ex_rd_writes := new And[1]<'G>(ex_reg_write.prev, ex_rd_nonzero.out);
+-   ex_writes := new And[1]<'G>(ex_valid.prev, ex_rd_writes.out);
+-   ex_stores := new And[1]<'G>(ex_valid.prev, ex_is_store.prev);
++   ex_writes := new And[1]<'G>(ex_live.out, ex_rd_writes.out);
++   ex_stores := new And[1]<'G>(ex_live.out, ex_is_store.prev);
++   mem_redirect := new ContPrev[1, 1]<'G>(taken.out);
++   mem_target := new ContPrev[32, 0]<'G>(target.out);
+    mem_writes := new ContPrev[1, 1]<'G>(ex_writes.out);
+    mem_stores := new ContPrev[1, 1]<'G>(ex_stores.out);
+    mem_is_load := new ContPrev[1, 0]<'G>(ex_is_load.prev);
+@@ -559,7 +564,7 @@
+    mem_result := new ContPrev[32, 0]<'G>(result.out);
+    mem_store_data := new ContPrev[32, 0]<'G>(b.out);
+ 
+-   // MEM
++   // MEM (and a taken control transfer redirects fetch, above)
+    offset := new Slice[32, 1, 0]<'G>(mem_result.prev);
+    size := new Slice[3, 1, 0]<'G>(mem_funct3.prev);
+    loaded := new LoadExtend<'G>(mem_funct3.prev, offset.out, dmem_rdata);

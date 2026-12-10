@@ -1,0 +1,122 @@
+[
+ {
+  "step": 0,
+  "time": "2026-12-09T23:53:27",
+  "records": 1
+ },
+ {
+  "step": 1,
+  "time": "2026-12-09T23:54:43",
+  "records": 1,
+  "change": {
+   "total": {
+    "files": 1,
+    "hunks": 5,
+    "lines_added": 15,
+    "lines_removed": 14,
+    "tokens_added": 344,
+    "tokens_removed": 306
+   },
+   "core": {
+    "files": 1,
+    "hunks": 4,
+    "lines_added": 13,
+    "lines_removed": 12,
+    "tokens_added": 272,
+    "tokens_removed": 244
+   }
+  }
+ },
+ {
+  "step": 2,
+  "time": "2026-12-09T23:57:01",
+  "records": 1,
+  "change": {
+   "total": {
+    "files": 1,
+    "hunks": 15,
+    "lines_added": 99,
+    "lines_removed": 4,
+    "tokens_added": 1059,
+    "tokens_removed": 123
+   },
+   "core": {
+    "files": 1,
+    "hunks": 14,
+    "lines_added": 98,
+    "lines_removed": 3,
+    "tokens_added": 1026,
+    "tokens_removed": 93
+   }
+  }
+ },
+ {
+  "step": 3,
+  "time": "2026-12-09T23:57:45",
+  "records": 1,
+  "change": {
+   "total": {
+    "files": 1,
+    "hunks": 4,
+    "lines_added": 5,
+    "lines_removed": 7,
+    "tokens_added": 89,
+    "tokens_removed": 125
+   },
+   "core": {
+    "files": 1,
+    "hunks": 4,
+    "lines_added": 5,
+    "lines_removed": 7,
+    "tokens_added": 89,
+    "tokens_removed": 125
+   }
+  }
+ },
+ {
+  "step": 4,
+  "time": "2026-12-09T23:58:49",
+  "records": 1,
+  "change": {
+   "total": {
+    "files": 1,
+    "hunks": 10,
+    "lines_added": 14,
+    "lines_removed": 11,
+    "tokens_added": 244,
+    "tokens_removed": 219
+   },
+   "core": {
+    "files": 1,
+    "hunks": 10,
+    "lines_added": 14,
+    "lines_removed": 11,
+    "tokens_added": 244,
+    "tokens_removed": 219
+   }
+  }
+ },
+ {
+  "step": 5,
+  "time": "2026-12-10T00:00:11",
+  "records": 1,
+  "change": {
+   "total": {
+    "files": 1,
+    "hunks": 7,
+    "lines_added": 12,
+    "lines_removed": 7,
+    "tokens_added": 244,
+    "tokens_removed": 172
+   },
+   "core": {
+    "files": 1,
+    "hunks": 5,
+    "lines_added": 10,
+    "lines_removed": 5,
+    "tokens_added": 163,
+    "tokens_removed": 100
+   }
+  }
+ }
+]

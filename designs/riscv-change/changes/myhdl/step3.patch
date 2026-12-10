@@ -1,0 +1,40 @@
+diff -ruN 2/riscv.py 3/riscv.py
+--- 2/riscv.py	2026-12-09 23:56:25.353553063 -0500
++++ 3/riscv.py	2026-12-09 23:57:28.681388925 -0500
+@@ -86,13 +86,11 @@
+ 
+ 
+ @block
+-def forward(r, val, mem, wb, out):
+-    """An EX source operand: from the instruction in MEM, else WB, else the value read in ID."""
++def forward(r, val, wb, out):
++    """An EX source operand: from the instruction in WB, else the value read in ID."""
+     @always_comb
+     def mux():
+-        if r != 0 and mem.valid and mem.rd == r:
+-            out.next = mem.result
+-        elif r != 0 and wb.valid and wb.rd == r:
++        if r != 0 and wb.valid and wb.rd == r:
+             out.next = wb.result
+         else:
+             out.next = val
+@@ -207,8 +205,8 @@
+             reads_rs1.next = 0
+ 
+     @always_comb
+-    def hazard():  # Load-use.
+-        stall.next = (id_.valid and ex.valid and ex.kind == Kind.LOAD and ex.rd != 0 and
++    def hazard():  # ID reads EX's result, which isn't forwarded from MEM.
++        stall.next = (id_.valid and ex.valid and ex.rd != 0 and
+                       (reads_rs1 and rs1 == ex.rd or reads_rs2 and rs2 == ex.rd))
+ 
+     # EX
+@@ -421,7 +419,7 @@
+             write_back, id_hold, control, register(clk, Bundle(pc=pc, instr=imem_data), id_, hold=hold),
+             register(clk, dec, ex), register(clk, exe, mem), register(clk, ret, wb),
+             read_port(regs, rs1, wb, dec.rs1_val), read_port(regs, rs2, wb, dec.rs2_val),
+-            forward(ex.rs1, ex.rs1_val, mem, wb, a), forward(ex.rs2, ex.rs2_val, mem, wb, b))
++            forward(ex.rs1, ex.rs1_val, wb, a), forward(ex.rs2, ex.rs2_val, wb, b))
+     # END-CORE
+ # END-COMPONENT
+ 

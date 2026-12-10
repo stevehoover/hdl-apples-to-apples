@@ -1,0 +1,215 @@
+diff -ruN 0/riscv.x 1/riscv.x
+--- 0/riscv.x	2026-12-03 18:04:47.133346502 -0500
++++ 1/riscv.x	2026-12-10 00:31:58.090714924 -0500
+@@ -1,5 +1,5 @@
+ // The five-stage RV32I pipeline (../SPEC.md) in DSLX (XLS): one proc whose state is the PC, the pipeline registers
+-// and the register file, with request/response channels to the instruction and data memories. Each stage is a pure
++// and the register file of NREGS registers (a parametric: 32 for RV32I, 16 for RV32E, as the top `riscv` delivers), with request/response channels to the instruction and data memories. Each stage is a pure
+ // function from its pipeline register (and the forwarding sources) to the next one. codegen.flags schedules the proc
+ // as one stage without I/O flops: each activation is one cycle and the memories are read combinationally.
+ //
+@@ -11,6 +11,8 @@
+ // BEGIN-COMPONENT
+ #![feature(explicit_state_access)]
+ 
++import std;
++
+ // BEGIN-CORE
+ enum Opcode : u7 {
+     LOAD = 0b0000011,
+@@ -29,33 +31,34 @@
+ 
+ enum BranchOp : u3 { BEQ = 0, BNE = 1, BLT = 4, BGE = 5, BLTU = 6, BGEU = 7 }
+ 
+-// Pipeline registers, named for the stage they feed. A register index is 0 if the instruction doesn't use it.
++// Pipeline registers, named for the stage they feed. A register index (RW = clog2(NREGS) bits) is 0 if the
++// instruction doesn't use it.
+ struct Fetched { valid: bool, pc: u32, instr: u32 }
+ 
+-struct Decoded {
++struct Decoded<RW: u32> {
+     valid: bool,
+     pc: u32,
+     op: Opcode,
+     funct3: u3,
+     alt: bool,  // SUB/SRA (instr[30])
+-    rd: u5,
+-    rs1: u5,
+-    rs2: u5,
++    rd: uN[RW],
++    rs1: uN[RW],
++    rs2: uN[RW],
+     imm: u32,
+     rs1_val: u32,
+     rs2_val: u32,
+ }
+ 
+-struct Executed {
++struct Executed<RW: u32> {
+     valid: bool,
+     op: Opcode,
+     funct3: u3,
+-    rd: u5,
++    rd: uN[RW],
+     result: u32,  // The ALU result, link address or load/store address.
+     store_data: u32,
+ }
+ 
+-struct Retired { valid: bool, rd: u5, result: u32 }
++struct Retired<RW: u32> { valid: bool, rd: uN[RW], result: u32 }
+ 
+ // END-CORE
+ // A data memory access: the bytes of `wdata` selected by `wstrb` are written at the end of the cycle; the response
+@@ -64,14 +67,15 @@
+ 
+ // BEGIN-CORE
+ // x0 reads as 0; WB's write is seen (write-through).
+-fn read_reg(regs: u32[32], wb: Retired, r: u5) -> u32 {
+-    if r == u5:0 { u32:0 } else if wb.valid && wb.rd == r { wb.result } else { regs[r] }
++fn read_reg<NREGS: u32, RW: u32>(regs: u32[NREGS], wb: Retired<RW>, r: uN[RW]) -> u32 {
++    if r == uN[RW]:0 { u32:0 } else if wb.valid && wb.rd == r { wb.result } else { regs[r] }
+ }
+ 
+-fn decode(f: Fetched, regs: u32[32], wb: Retired) -> Decoded {
++fn decode<NREGS: u32, RW: u32>(f: Fetched, regs: u32[NREGS], wb: Retired<RW>) -> Decoded<RW> {
+     let i = f.instr;
+     let op = i[0:7] as Opcode;
+     let funct3 = i[12:15];
++    let (rd, rs1, rs2) = (i[7:12] as uN[RW], i[15:20] as uN[RW], i[20:25] as uN[RW]);
+     let imm = match op {
+         Opcode::STORE => signex(i[25:32] ++ i[7:12], u32:0),
+         Opcode::BRANCH => signex(i[31:32] ++ i[7:8] ++ i[25:31] ++ i[8:12] ++ u1:0, u32:0),
+@@ -92,18 +96,18 @@
+         op,
+         funct3,
+         alt: i[30:31] && (op == Opcode::OP || funct3 == AluOp::SR as u3),
+-        rd: if writes_rd { i[7:12] } else { u5:0 },
+-        rs1: if reads_rs1 { i[15:20] } else { u5:0 },
+-        rs2: if reads_rs2 { i[20:25] } else { u5:0 },
++        rd: if writes_rd { rd } else { uN[RW]:0 },
++        rs1: if reads_rs1 { rs1 } else { uN[RW]:0 },
++        rs2: if reads_rs2 { rs2 } else { uN[RW]:0 },
+         imm,
+-        rs1_val: read_reg(regs, wb, i[15:20]),
+-        rs2_val: read_reg(regs, wb, i[20:25]),
++        rs1_val: read_reg(regs, wb, rs1),
++        rs2_val: read_reg(regs, wb, rs2),
+     }
+ }
+ 
+ // The value of register `r` in EX, from the youngest older instruction that writes it.
+-fn forward(r: u5, val: u32, mem: Executed, wb: Retired) -> u32 {
+-    if r == u5:0 {
++fn forward<RW: u32>(r: uN[RW], val: u32, mem: Executed<RW>, wb: Retired<RW>) -> u32 {
++    if r == uN[RW]:0 {
+         val
+     } else if mem.valid && r == mem.rd {
+         mem.result
+@@ -140,7 +144,7 @@
+ }
+ 
+ // EX: the instruction's result, and the fetch redirect (if any) of a taken branch or jump.
+-fn execute(ex: Decoded, mem: Executed, wb: Retired) -> (Executed, bool, u32) {
++fn execute<RW: u32>(ex: Decoded<RW>, mem: Executed<RW>, wb: Retired<RW>) -> (Executed<RW>, bool, u32) {
+     let a = forward(ex.rs1, ex.rs1_val, mem, wb);
+     let b = forward(ex.rs2, ex.rs2_val, mem, wb);
+     let result = match ex.op {
+@@ -162,7 +166,7 @@
+ }
+ 
+ // MEM: the store request (funct3[1:0] being the size: byte, half or word), then the load's result.
+-fn store(m: Executed) -> DmemReq {
++fn store<RW: u32>(m: Executed<RW>) -> DmemReq {
+     let lane = m.result[0:2];
+     let (wstrb, wdata) = match m.funct3[0:2] {
+         u2:0 => (u4:0b0001 << lane, m.store_data[0:8] ++ m.store_data[0:8] ++ m.store_data[0:8] ++ m.store_data[0:8]),
+@@ -172,7 +176,7 @@
+     DmemReq { addr: m.result, wstrb: if m.valid && m.op == Opcode::STORE { wstrb } else { u4:0 }, wdata }
+ }
+ 
+-fn load(m: Executed, rdata: u32) -> Retired {
++fn load<RW: u32>(m: Executed<RW>, rdata: u32) -> Retired<RW> {
+     let word = rdata >> (m.result[0:2] ++ u3:0);
+     let data = match m.funct3 {
+         u3:0b000 => signex(word[0:8], u32:0),
+@@ -185,7 +189,7 @@
+ }
+ 
+ // END-CORE
+-pub proc riscv {
++proc Riscv<NREGS: u32 = {u32:32}, RW: u32 = {std::clog2(NREGS)}> {
+     imem_addr: chan<u32> out,
+     imem_data: chan<u32> in,
+     dmem_req: chan<DmemReq> out,
+@@ -193,14 +197,14 @@
+     // BEGIN-CORE
+     pc: u32,
+     id: Fetched,
+-    ex: Decoded,
+-    mem: Executed,
+-    wb: Retired,
+-    regs: u32[32],
++    ex: Decoded<RW>,
++    mem: Executed<RW>,
++    wb: Retired<RW>,
++    regs: u32[NREGS],
+     // END-CORE
+ }
+ 
+-impl riscv {
++impl Riscv<NREGS, RW> {
+     fn new(imem_addr: chan<u32> out, imem_data: chan<u32> in, dmem_req: chan<DmemReq> out,
+            dmem_rdata: chan<u32> in) -> Self {
+         // BEGIN-CORE
+@@ -211,12 +215,13 @@
+             dmem_rdata,
+             pc: u32:0,
+             id: zero!<Fetched>(),
+-            ex: Decoded { valid: false, pc: u32:0, op: Opcode::OP_IMM, funct3: u3:0, alt: false, rd: u5:0, rs1: u5:0,
+-                          rs2: u5:0, imm: u32:0, rs1_val: u32:0, rs2_val: u32:0 },
+-            mem: Executed { valid: false, op: Opcode::OP_IMM, funct3: u3:0, rd: u5:0, result: u32:0,
+-                            store_data: u32:0 },
+-            wb: zero!<Retired>(),
+-            regs: zero!<u32[32]>(),
++            ex: Decoded<RW> {
++                valid: false, pc: u32:0, op: Opcode::OP_IMM, funct3: u3:0, alt: false, rd: uN[RW]:0, rs1: uN[RW]:0,
++                rs2: uN[RW]:0, imm: u32:0, rs1_val: u32:0, rs2_val: u32:0 },
++            mem: Executed<RW> { valid: false, op: Opcode::OP_IMM, funct3: u3:0, rd: uN[RW]:0, result: u32:0,
++                                store_data: u32:0 },
++            wb: zero!<Retired<RW>>(),
++            regs: zero!<u32[NREGS]>(),
+         }
+         // END-CORE
+     }
+@@ -231,7 +236,7 @@
+         let (_, instr) = recv(join(), self.imem_data);
+         // ID, holding with a bubble into EX if EX's load writes a register it reads.
+         let decoded = decode(id, regs, wb);
+-        let stall = id.valid && ex.valid && ex.op == Opcode::LOAD && ex.rd != u5:0 &&
++        let stall = id.valid && ex.valid && ex.op == Opcode::LOAD && ex.rd != uN[RW]:0 &&
+                     (decoded.rs1 == ex.rd || decoded.rs2 == ex.rd);
+         // EX, squashing the two younger instructions on a redirect.
+         let (executed, redirect, target) = execute(ex, mem, wb);
+@@ -246,8 +251,21 @@
+         write(self.mem, executed);
+         write(self.wb, load(mem, rdata));
+         // WB
+-        if wb.valid && wb.rd != u5:0 { write(self.regs, update(regs, wb.rd, wb.result)) } else { () };
++        if wb.valid && wb.rd != uN[RW]:0 { write(self.regs, update(regs, wb.rd, wb.result)) } else { () };
+     }
+     // END-CORE
+ }
++
++// The top: RV32E (codegen needs a concrete top).
++pub proc riscv {}
++
++impl riscv {
++    fn new(imem_addr: chan<u32> out, imem_data: chan<u32> in, dmem_req: chan<DmemReq> out,
++           dmem_rdata: chan<u32> in) -> Self {
++        Riscv<u32:16>::new(imem_addr, imem_data, dmem_req, dmem_rdata).spawn();
++        Self {}
++    }
++
++    fn next(self) {}
++}
+ // END-COMPONENT

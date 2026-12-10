@@ -215,6 +215,27 @@ language's), whether the language's own examples were available (a reference CPU
 position in its agent's sequence. Elapsed time is affected by machine load from concurrent agents and isn't
 compared. None of this measures a language's quality for human designers.
 
+## Change studies
+
+A change study (e.g. `designs/riscv-change`) changes each language's implementation of a base design, a step at a
+time, into a new design (its `change.toml` lists the steps and their testbenches); `bin/change-step` records each
+step once its testbench passes (`flow/change.py`). Per step, in `designs/<design>/changes/<hdl>/` (`log.json`, and a
+`step<k>.patch` for reading):
+
+- **Change size**: LLM tokens and lines added and removed, comments and formatting excluded, over whole files
+  ("total") and core regions ("core"): what the change cost to write and to review. A modified line counts as
+  removed and added. Normalized by the base implementation's core tokens it's **churn**.
+- **Scatter**: files touched and hunks (contiguous runs of changed lines): how localized the change was; a parameter
+  change in one place is one hunk, a signal threaded through every stage is many.
+- **Effort**: compile/simulate attempts, failed attempts, output tokens and elapsed time of the agent, per step
+  (its transcript split at each step's recording time; "Working with an AI").
+- **Result**: the finished design's code tiers and hardware, measured as for any design, against the base
+  implementation's and against each other.
+
+The steps are in the same order for every language, and each agent changes only its language's own code, under
+the same instructions as the implementation rounds; so a step's measures compare how languages absorb the same
+change, from comparable starting points (each language's aligned base implementation).
+
 ## Interpreting synthesis differences
 
 Implementations follow the SystemVerilog design's microarchitectural choices wherever the choice is the designer's

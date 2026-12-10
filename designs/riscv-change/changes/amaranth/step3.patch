@@ -1,0 +1,21 @@
+diff -ruN 2/riscv.py 3/riscv.py
+--- 2/riscv.py	2026-12-09 23:45:05.500246209 -0500
++++ 3/riscv.py	2026-12-09 23:46:01.891113168 -0500
+@@ -214,13 +214,13 @@
+                          field.eq(Mux(r == 0, 0, Mux(wb_valid & (wb.rd == r), wb.result, port.data)))]
+         read(dec.rs1, dec.rs1_val)
+         read(dec.rs2, dec.rs2_val)
+-        m.d.comb += stall.eq(id_valid & ex_valid & (ex.op == Opcode.LOAD) & (ex.rd != 0) &
++        # Nothing forwards from MEM, so ID waits out any dependency on the instruction in EX.
++        m.d.comb += stall.eq(id_valid & ex_valid & (ex.rd != 0) &
+                              (reads_rs1 & (dec.rs1 == ex.rd) | reads_rs2 & (dec.rs2 == ex.rd)))
+ 
+         # EX
+-        def forward(r, val):
+-            return Mux((r != 0) & mem_valid & (mem.rd == r), mem.result,
+-                       Mux((r != 0) & wb_valid & (wb.rd == r), wb.result, val))
++        def forward(r, val):  # From WB.
++            return Mux((r != 0) & wb_valid & (wb.rd == r), wb.result, val)
+         a, b, alu, taken, redirect = Signal(32), Signal(32), Signal(32), Signal(), Signal()
+         m.d.comb += [a.eq(forward(ex.rs1, ex.rs1_val)), b.eq(forward(ex.rs2, ex.rs2_val))]
+         op_b = Mux(ex.op == Opcode.OP, b, ex.imm)

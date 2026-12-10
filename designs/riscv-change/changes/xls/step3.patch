@@ -1,0 +1,63 @@
+diff -ruN 2/riscv.x 3/riscv.x
+--- 2/riscv.x	2026-12-10 00:34:11.873474040 -0500
++++ 3/riscv.x	2026-12-10 00:35:24.503536641 -0500
+@@ -1,12 +1,12 @@
+ // The five-stage RISC-V pipeline (../SPEC.md: RV32I or RV32E, with Zba and Zbb) in DSLX (XLS): one proc whose state
+ // is the PC, the pipeline registers and the register file of NREGS registers (a parametric: 32 for RV32I, the
+ // default; the top `riscv` delivers RV32E's 16), with request/response channels to the instruction and data
+-// memories. Each stage is a pure function from its pipeline register (and the forwarding sources) to the next one.
++// memories. Each stage is a pure function from its pipeline register (and the result forwarded from WB) to the next one.
+ // codegen.flags schedules the proc as one stage without I/O flops: each activation is one cycle and the memories are
+ // read combinationally.
+ //
+-// That's not XLS's own pipelining: the pinned microarchitecture's feedback (PC redirect from EX, forwarding from MEM
+-// and WB, the load-use stall) is cycle-level control that XLS's scheduler doesn't synthesize. Scheduled into
++// That's not XLS's own pipelining: the pinned microarchitecture's feedback (PC redirect from EX, forwarding from WB,
++// the stall on a dependency on EX) is cycle-level control that XLS's scheduler doesn't synthesize. Scheduled into
+ // stages, an ISA-level proc (one instruction per activation) runs an instruction every few cycles
+ // (`--worst_case_throughput`), since its state (PC, registers) is read and written in different stages (see
+ // toolchains/xls/README.md).
+@@ -145,12 +145,10 @@
+     }
+ }
+ 
+-// The value of register `r` in EX, from the youngest older instruction that writes it.
+-fn forward<RW: u32>(r: uN[RW], val: u32, mem: Executed<RW>, wb: Retired<RW>) -> u32 {
++// The value of register `r` in EX: WB's result if it writes it (the stall leaves MEM none that EX reads).
++fn forward<RW: u32>(r: uN[RW], val: u32, wb: Retired<RW>) -> u32 {
+     if r == uN[RW]:0 {
+         val
+-    } else if mem.valid && r == mem.rd {
+-        mem.result
+     } else if wb.valid && r == wb.rd {
+         wb.result
+     } else {
+@@ -208,9 +206,9 @@
+ }
+ 
+ // EX: the instruction's result, and the fetch redirect (if any) of a taken branch or jump.
+-fn execute<RW: u32>(ex: Decoded<RW>, mem: Executed<RW>, wb: Retired<RW>) -> (Executed<RW>, bool, u32) {
+-    let a = forward(ex.rs1, ex.rs1_val, mem, wb);
+-    let b = forward(ex.rs2, ex.rs2_val, mem, wb);
++fn execute<RW: u32>(ex: Decoded<RW>, wb: Retired<RW>) -> (Executed<RW>, bool, u32) {
++    let a = forward(ex.rs1, ex.rs1_val, wb);
++    let b = forward(ex.rs2, ex.rs2_val, wb);
+     let result = match ex.op {
+         Opcode::LUI => ex.imm,
+         Opcode::AUIPC => ex.pc + ex.imm,
+@@ -298,12 +296,12 @@
+         // a send puts it in a later cycle.)
+         send(join(), self.imem_addr, pc);
+         let (_, instr) = recv(join(), self.imem_data);
+-        // ID, holding with a bubble into EX if EX's load writes a register it reads.
++        // ID, holding with a bubble into EX if EX writes a register it reads.
+         let decoded = decode(id, regs, wb);
+-        let stall = id.valid && ex.valid && ex.op == Opcode::LOAD && ex.rd != uN[RW]:0 &&
++        let stall = id.valid && ex.valid && ex.rd != uN[RW]:0 &&
+                     (decoded.rs1 == ex.rd || decoded.rs2 == ex.rd);
+         // EX, squashing the two younger instructions on a redirect.
+-        let (executed, redirect, target) = execute(ex, mem, wb);
++        let (executed, redirect, target) = execute(ex, wb);
+         // MEM
+         send(join(), self.dmem_req, store(mem));
+         let (_, rdata) = recv(join(), self.dmem_rdata);

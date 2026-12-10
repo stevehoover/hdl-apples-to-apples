@@ -1,0 +1,39 @@
+diff -ruN 3/Riscv.hs 4/Riscv.hs
+--- 3/Riscv.hs	2026-12-10 00:00:53.100881374 -0500
++++ 4/Riscv.hs	2026-12-10 00:02:56.595632048 -0500
+@@ -145,7 +145,8 @@
+ signed :: Value -> Signed 32
+ signed = unpack
+ 
+--- EX, given the instruction in WB to forward from: the redirect target, if any, and the instruction for MEM.
++-- EX, given the instruction in WB to forward from: the redirect target, if any (taken from MEM), and the instruction
++-- for MEM.
+ execute :: KnownNat n => Maybe (InWb n) -> Decoded n -> (Maybe Value, InMem n)
+ execute wb Decoded{..} = case op of
+   Alu f useImm -> (Nothing, (rd, alu f a (if useImm then imm else b), NoAccess))
+@@ -220,21 +221,22 @@
+   where
+     -- BEGIN-CORE
+     -- Pipeline registers, named for the stage they feed (Nothing: a bubble). IF and ID hold on a stall, but a redirect
+-    -- (whose jump the instruction in ID may depend on) takes precedence, invalidating ID.
++    -- (by the jump in MEM, decided in EX) takes precedence, squashing IF, ID and EX.
+     pc = regEn 0 (redirecting .||. not <$> stall) (fromMaybe <$> pc + 4 <*> redirect)
+     redirecting = isJust <$> redirect
+     idValid = regEn False (redirecting .||. not <$> stall) (not <$> redirecting)
+     idPayload = delayEn undefined (not <$> (stall .||. redirecting)) (bundle (pc, imemData))
+     inId = mux idValid (Just <$> idPayload) (pure Nothing)
+     inEx = register Nothing (mux (isJust <$> redirect .||. stall) (pure Nothing) decoded)
+-    inMem = register Nothing toMem
++    redirect = register Nothing (mux redirecting (pure Nothing) exRedirect)
++    inMem = register Nothing (mux redirecting (pure Nothing) toMem)
+     inWb = register Nothing (fmap . memory <$> dmemRdata <*> inMem)
+     regs = delay (replicate nregs undefined) (writeReg <$> inWb <*> regs)
+     -- ID
+     decoded = fmap . decode <$> (readReg <$> regs <*> inWb) <*> inId
+     stall = dependsOnEx <$> inEx <*> decoded
+     -- EX
+-    (redirect, toMem) = unbundle (ex <$> inWb <*> inEx)
++    (exRedirect, toMem) = unbundle (ex <$> inWb <*> inEx)
+     ex wb (Just d) = let (target, m) = execute wb d in (target, Just m)
+     ex _ Nothing = (Nothing, Nothing)
+ -- END-CORE

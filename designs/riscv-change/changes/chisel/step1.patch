@@ -1,0 +1,103 @@
+diff -ruN 0/Riscv.scala 1/Riscv.scala
+--- 0/Riscv.scala	2026-12-03 14:26:03.872055616 -0500
++++ 1/Riscv.scala	2026-12-09 23:42:39.867579594 -0500
+@@ -1,4 +1,4 @@
+-// The five-stage RV32I pipeline (../SPEC.md) in Chisel.
++// The five-stage RV32I/RV32E pipeline (../SPEC.md) in Chisel.
+ //> using scala 2.13.18
+ //> using dep org.chipsalliance::chisel:7.17.0
+ //> using plugin org.chipsalliance:::chisel-plugin:7.17.0
+@@ -22,23 +22,24 @@
+ }
+ import Opcode._
+ 
+-// Pipeline registers, named for the stage they feed. `rd` is 0 for instructions that write no register.
++// Pipeline registers, named for the stage they feed, with `regBits`-bit register indices. `rd` is 0 for
++// instructions that write no register.
+ class Fetched extends Bundle {
+   val pc = UInt(32.W)
+   val instr = UInt(32.W)
+ }
+-class Decoded extends Bundle {
++class Decoded(regBits: Int) extends Bundle {
+   val op = Opcode()
+   val pc, imm, rs1Val, rs2Val = UInt(32.W)
+-  val rd, rs1, rs2 = UInt(5.W)
++  val rd, rs1, rs2 = UInt(regBits.W)
+   val funct3 = UInt(3.W)
+   val alt = Bool()  // SUB/SRA.
+ }
+-class Retiring extends Bundle {
+-  val rd = UInt(5.W)
++class Retiring(regBits: Int) extends Bundle {
++  val rd = UInt(regBits.W)
+   val result = UInt(32.W)
+ }
+-class Executed extends Retiring {  // result: the ALU result, link address or load/store address.
++class Executed(regBits: Int) extends Retiring(regBits) {  // result: the ALU result, link address or load/store address.
+   val load, store = Bool()
+   val funct3 = UInt(3.W)
+   val storeData = UInt(32.W)
+@@ -56,7 +57,8 @@
+   val rdata = Input(UInt(32.W))
+ }
+ 
+-class Riscv extends Module {
++/** The core, with `nregs` registers (32 for RV32I, 16 for RV32E). */
++class Riscv(nregs: Int = 32) extends Module {
+   val io = IO(new Bundle {
+     val imem = new ImemPort
+     val dmem = new DmemPort
+@@ -71,12 +73,13 @@
+   }
+   def sext(x: UInt): UInt = x.asSInt.pad(32).asUInt
+ 
++  val regBits = log2Ceil(nregs)
+   val pc = RegInit(0.U(32.W))
+   val id = RegInit(bubble(new Fetched))
+-  val ex = RegInit(bubble(new Decoded))
+-  val mem = RegInit(bubble(new Executed))
+-  val wb = RegInit(bubble(new Retiring))
+-  val regs = Mem(32, UInt(32.W))
++  val ex = RegInit(bubble(new Decoded(regBits)))
++  val mem = RegInit(bubble(new Executed(regBits)))
++  val wb = RegInit(bubble(new Retiring(regBits)))
++  val regs = Mem(nregs, UInt(32.W))
+ 
+   // Whether the instruction in stage s writes register r.
+   def writes(s: Valid[Retiring], r: UInt) = s.valid && s.bits.rd === r && r =/= 0.U
+@@ -88,12 +91,13 @@
+   val inst = id.bits.instr
+   val (op, _) = Opcode.safe(inst(6, 0))
+   val funct3 = inst(14, 12)
+-  val dec = Wire(new Decoded)
++  def reg(lsb: Int) = inst(lsb + regBits - 1, lsb)  // A register index field.
++  val dec = Wire(new Decoded(regBits))
+   dec.op := op
+   dec.pc := id.bits.pc
+-  dec.rs1 := inst(19, 15)
+-  dec.rs2 := inst(24, 20)
+-  dec.rd := Mux(op.isOneOf(Op, OpImm, Load, Jal, Jalr, Lui, Auipc), inst(11, 7), 0.U)
++  dec.rs1 := reg(15)
++  dec.rs2 := reg(20)
++  dec.rd := Mux(op.isOneOf(Op, OpImm, Load, Jal, Jalr, Lui, Auipc), reg(7), 0.U)
+   dec.funct3 := funct3
+   dec.alt := inst(30) && (op === Op || funct3 === 5.U)
+   dec.imm := MuxLookup(op, sext(inst(31, 20)))(Seq(
+@@ -183,14 +187,14 @@
+ }
+ // END-COMPONENT
+ 
+-/** riscv_dut (../SPEC.md "Interface"): the memory ports' fields are ports named <port>_<field>. */
++/** riscv_dut (../SPEC.md "Interface"), RV32E: the memory ports' fields are ports named <port>_<field>. */
+ class RiscvDut extends RawModule {
+   override def desiredName = "riscv_dut"
+   val clk = IO(Input(Clock()))
+   val reset = IO(Input(Bool()))
+   val imem = IO(new ImemPort)
+   val dmem = IO(new DmemPort)
+-  val core = withClockAndReset(clk, reset)(Module(new Riscv))
++  val core = withClockAndReset(clk, reset)(Module(new Riscv(nregs = 16)))
+   imem <> core.io.imem
+   dmem <> core.io.dmem
+ }

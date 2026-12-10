@@ -1,0 +1,78 @@
+diff -ruN 3/riscv.py 4/riscv.py
+--- 3/riscv.py	2026-12-09 23:57:28.681388925 -0500
++++ 4/riscv.py	2026-12-09 23:58:31.621225188 -0500
+@@ -38,12 +38,12 @@
+ # that write no register.
+ def decoded(r, **more):
+     return Bundle(kind=Signal(Kind.NOP), zb=Signal(Zb.NONE), pc=bits(32), funct3=bits(3), alt=flag(), rd=bits(r),
+-                  rs1=bits(r),
+-                  rs2=bits(r), rs1_val=bits(32), rs2_val=bits(32), imm=bits(32), **more)
++                  rs1=bits(r), rs2=bits(r), rs1_val=bits(32), rs2_val=bits(32), imm=bits(32), **more)
+ 
+ 
+ def executed(r, **more):
+-    return Bundle(load=flag(), store=flag(), funct3=bits(3), rd=bits(r), result=bits(32), store_data=bits(32), **more)
++    return Bundle(load=flag(), store=flag(), jump=flag(), target=bits(32), funct3=bits(3), rd=bits(r), result=bits(32),
++                  store_data=bits(32), **more)
+ 
+ 
+ def retiring(r, **more):
+@@ -109,7 +109,7 @@
+     exe, mem = executed(r), executed(r, valid=flag())
+     ret, wb = retiring(r), retiring(r, valid=flag())
+     regs = [bits(32) for _ in range(nregs)]
+-    stall, redirect, hold, target = flag(), flag(), flag(), bits(32)
++    stall, redirect, hold = flag(), flag(), flag()
+ 
+     # IF
+     # END-CORE
+@@ -324,11 +324,11 @@
+ 
+     @always_comb
+     def control_transfer():
+-        redirect.next = ex.valid and (ex.kind == Kind.JAL or ex.kind == Kind.JALR or ex.kind == Kind.BRANCH and taken)
++        exe.jump.next = ex.kind == Kind.JAL or ex.kind == Kind.JALR or ex.kind == Kind.BRANCH and taken
+         if ex.kind == Kind.JALR:
+-            target.next = (a + ex.imm) & ~1
++            exe.target.next = (a + ex.imm) & ~1
+         else:
+-            target.next = ex.pc + ex.imm
++            exe.target.next = ex.pc + ex.imm
+ 
+     @always_comb
+     def result():
+@@ -350,7 +350,11 @@
+         else:
+             exe.result.next = alu
+ 
+-    # MEM
++    # MEM: a taken control transfer redirects fetch (from flip-flops), squashing IF, ID and EX.
++    @always_comb
++    def jump():
++        redirect.next = mem.valid and mem.jump
++
+     word, sd, offset = bits(32), mem.store_data, mem.result(2, 0)
+ 
+     @always_comb
+@@ -406,17 +410,17 @@
+     @always_seq(clk.posedge, reset=reset)
+     def control():
+         if redirect:
+-            pc.next = target
++            pc.next = mem.target
+             id_.valid.next = 0
+         elif not stall:
+             pc.next = pc + 4
+             id_.valid.next = 1
+         ex.valid.next = id_.valid and not stall and not redirect
+-        mem.valid.next = ex.valid
++        mem.valid.next = ex.valid and not redirect
+         wb.valid.next = mem.valid
+ 
+-    return (fetch, decode, hazard, operand, execute, bitmanip, compare, control_transfer, result, align, access, data_addr,
+-            write_back, id_hold, control, register(clk, Bundle(pc=pc, instr=imem_data), id_, hold=hold),
++    return (fetch, decode, hazard, operand, execute, bitmanip, compare, control_transfer, result, jump, align, access,
++            data_addr, write_back, id_hold, control, register(clk, Bundle(pc=pc, instr=imem_data), id_, hold=hold),
+             register(clk, dec, ex), register(clk, exe, mem), register(clk, ret, wb),
+             read_port(regs, rs1, wb, dec.rs1_val), read_port(regs, rs2, wb, dec.rs2_val),
+             forward(ex.rs1, ex.rs1_val, wb, a), forward(ex.rs2, ex.rs2_val, wb, b))

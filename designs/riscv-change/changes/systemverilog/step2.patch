@@ -1,0 +1,100 @@
+diff -ruN 1/riscv.sv 2/riscv.sv
+--- 1/riscv.sv	2026-12-09 23:36:21.918342667 -0500
++++ 2/riscv.sv	2026-12-09 23:37:45.510190619 -0500
+@@ -1,4 +1,4 @@
+-// The five-stage RV32I pipeline (../SPEC.md) in SystemVerilog, with NREGS registers (RV32E: 16).
++// The five-stage RV32I + Zba/Zbb pipeline (../SPEC.md, ../../riscv-change/SPEC.md) in SystemVerilog, with NREGS registers (RV32E: 16).
+ // BEGIN-COMPONENT
+ module riscv #(parameter int NREGS = 32, localparam int RW = $clog2(NREGS)) (
+    input  logic        clk, reset,
+@@ -14,6 +14,10 @@
+       OP = 7'b0110011, OP_IMM = 7'b0010011, LOAD = 7'b0000011, STORE = 7'b0100011, BRANCH = 7'b1100011,
+       JAL = 7'b1101111, JALR = 7'b1100111, LUI = 7'b0110111, AUIPC = 7'b0010111
+    } opcode_t;
++   typedef enum logic [4:0] {  // Zba/Zbb operations (BASE: RV32I's, by funct3). ROR is ror and rori.
++      BASE, SH1ADD, SH2ADD, SH3ADD, ANDN, ORN, XNOR, CLZ, CTZ, CPOP, MAX, MAXU, MIN, MINU, SEXTB, SEXTH, ZEXTH, ROL,
++      ROR, ORCB, REV8
++   } bitmanip_t;
+ 
+    // Pipeline registers, named for the stage they feed.
+    typedef struct packed {
+@@ -26,6 +30,7 @@
+       logic [RW-1:0] rd, rs1, rs2;
+       logic [2:0] funct3;
+       logic alt;  // SUB/SRA (instr[30]).
++      bitmanip_t bitmanip;
+       logic reg_write, use_imm, load, store, branch, jal, jalr, lui, auipc;
+    } ex_t;
+    typedef struct packed {
+@@ -77,6 +82,30 @@
+       dec.lui = opcode == LUI;
+       dec.auipc = opcode == AUIPC;
+       dec.use_imm = opcode != OP;
++      casez ({opcode, i[31:20], i[14:12]})
++         {OP, 12'b0010000_?????, 3'b010}: dec.bitmanip = SH1ADD;
++         {OP, 12'b0010000_?????, 3'b100}: dec.bitmanip = SH2ADD;
++         {OP, 12'b0010000_?????, 3'b110}: dec.bitmanip = SH3ADD;
++         {OP, 12'b0100000_?????, 3'b111}: dec.bitmanip = ANDN;
++         {OP, 12'b0100000_?????, 3'b110}: dec.bitmanip = ORN;
++         {OP, 12'b0100000_?????, 3'b100}: dec.bitmanip = XNOR;
++         {OP, 12'b0000101_?????, 3'b110}: dec.bitmanip = MAX;
++         {OP, 12'b0000101_?????, 3'b111}: dec.bitmanip = MAXU;
++         {OP, 12'b0000101_?????, 3'b100}: dec.bitmanip = MIN;
++         {OP, 12'b0000101_?????, 3'b101}: dec.bitmanip = MINU;
++         {OP, 12'b0000100_00000, 3'b100}: dec.bitmanip = ZEXTH;
++         {OP, 12'b0110000_?????, 3'b001}: dec.bitmanip = ROL;
++         {OP, 12'b0110000_?????, 3'b101},
++         {OP_IMM, 12'b0110000_?????, 3'b101}: dec.bitmanip = ROR;
++         {OP_IMM, 12'h600, 3'b001}: dec.bitmanip = CLZ;
++         {OP_IMM, 12'h601, 3'b001}: dec.bitmanip = CTZ;
++         {OP_IMM, 12'h602, 3'b001}: dec.bitmanip = CPOP;
++         {OP_IMM, 12'h604, 3'b001}: dec.bitmanip = SEXTB;
++         {OP_IMM, 12'h605, 3'b001}: dec.bitmanip = SEXTH;
++         {OP_IMM, 12'h287, 3'b101}: dec.bitmanip = ORCB;
++         {OP_IMM, 12'h698, 3'b101}: dec.bitmanip = REV8;
++         default: dec.bitmanip = BASE;
++      endcase
+       dec.reg_write = opcode inside {OP, OP_IMM, LOAD, JAL, JALR, LUI, AUIPC};
+       unique case (opcode)
+          STORE: dec.imm = {{20{i[31]}}, i[31:25], i[11:7]};
+@@ -102,6 +131,10 @@
+       if (r != 0 && wb.valid && wb.reg_write && wb.rd == r) return wb.result;
+       return val;
+    endfunction
++   function automatic logic [31:0] clz(logic [31:0] x);
++      clz = 32;
++      for (int k = 0; k < 32; k++) if (x[k]) clz = 31 - k;
++   endfunction
+    always_comb begin
+       a = forward(ex.rs1, ex.rs1_val);
+       b = forward(ex.rs2, ex.rs2_val);
+@@ -117,6 +150,29 @@
+          3'b110: alu = a | op_b;
+          3'b111: alu = a & op_b;
+       endcase
++      unique case (ex.bitmanip)  // (Overriding the above.)
++         BASE: ;
++         SH1ADD: alu = (a << 1) + op_b;
++         SH2ADD: alu = (a << 2) + op_b;
++         SH3ADD: alu = (a << 3) + op_b;
++         ANDN: alu = a & ~op_b;
++         ORN: alu = a | ~op_b;
++         XNOR: alu = a ^ ~op_b;
++         CLZ: alu = clz(a);
++         CTZ: alu = clz({<<{a}});
++         CPOP: alu = $countones(a);
++         MAX: alu = $signed(a) > $signed(op_b) ? a : op_b;
++         MAXU: alu = a > op_b ? a : op_b;
++         MIN: alu = $signed(a) < $signed(op_b) ? a : op_b;
++         MINU: alu = a < op_b ? a : op_b;
++         SEXTB: alu = {{24{a[7]}}, a[7:0]};
++         SEXTH: alu = {{16{a[15]}}, a[15:0]};
++         ZEXTH: alu = {16'b0, a[15:0]};
++         ROL: alu = (a << op_b[4:0]) | (a >> (32 - op_b[4:0]));
++         ROR: alu = (a >> op_b[4:0]) | (a << (32 - op_b[4:0]));
++         ORCB: for (int k = 0; k < 4; k++) alu[8*k +: 8] = {8{|a[8*k +: 8]}};
++         REV8: alu = {<<8{a}};
++      endcase
+       unique case (ex.funct3)
+          3'b000: taken = a == b;
+          3'b001: taken = a != b;

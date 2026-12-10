@@ -1,0 +1,91 @@
+diff -ruN 4/src/riscv.veryl 5/src/riscv.veryl
+--- 4/src/riscv.veryl	2026-12-09 23:47:43.774868222 -0500
++++ 5/src/riscv.veryl	2026-12-09 23:48:24.111769815 -0500
+@@ -11,6 +11,7 @@
+     dmem_wstrb: output logic<4> ,
+     dmem_wdata: output logic<32>,
+     dmem_rdata: input  logic<32>,
++    dmem_ready: input  logic    ,
+ ) {
+     // BEGIN-CORE
+     const RW: u32 = $clog2(NREGS); // Register index width.
+@@ -214,6 +215,7 @@
+ 
+     // MEM
+     let redirect : logic     = mem_valid && mem.jump; // Squashes IF, ID and EX.
++    let hold     : logic     = mem_valid && inside mem.op {Opcode::LOAD, Opcode::STORE} && !dmem_ready; // Holds every stage.
+     let word     : logic<32> = dmem_rdata >> {mem.result[1:0], 3'b0};
+     let load_data: logic<32> = case mem.funct3 {
+         3'b000 : {word[7] repeat 24, word[7:0]},
+@@ -241,7 +243,7 @@
+             ex_valid  = 0;
+             mem_valid = 0;
+             wb_valid  = 0;
+-        } else {
++        } else if !hold {
+             pc = switch {
+                 redirect: mem.target,
+                 stall   : pc,
+@@ -258,26 +260,28 @@
+         }
+     }
+     always_ff {
+-        // IF -> ID
+-        if !redirect && !stall {
+-            id.pc    = pc;
+-            id.instr = imem_data;
+-        }
+-        // ID -> EX
+-        ex = dec;
+-        // EX -> MEM
+-        mem.op         = ex.op;
+-        mem.rd         = ex.rd;
+-        mem.funct3     = ex.funct3;
+-        mem.result     = result;
+-        mem.store_data = b;
+-        mem.jump       = jump;
+-        if ex_valid && jump {
+-            mem.target = target;
++        if !hold {
++            // IF -> ID
++            if !redirect && !stall {
++                id.pc    = pc;
++                id.instr = imem_data;
++            }
++            // ID -> EX
++            ex = dec;
++            // EX -> MEM
++            mem.op         = ex.op;
++            mem.rd         = ex.rd;
++            mem.funct3     = ex.funct3;
++            mem.result     = result;
++            mem.store_data = b;
++            mem.jump       = jump;
++            if ex_valid && jump {
++                mem.target = target;
++            }
++            // MEM -> WB
++            wb.rd     = mem.rd;
++            wb.result = if mem.op == Opcode::LOAD ? load_data : mem.result;
+         }
+-        // MEM -> WB
+-        wb.rd     = mem.rd;
+-        wb.result = if mem.op == Opcode::LOAD ? load_data : mem.result;
+     }
+ 
+     // WB
+@@ -301,6 +305,7 @@
+     dmem_wstrb: output logic<4> ,
+     dmem_wdata: output logic<32>,
+     dmem_rdata: input  logic<32>,
++    dmem_ready: input  logic    ,
+ ) {
+     inst u: Riscv #(
+         NREGS: 16,
+@@ -313,5 +318,6 @@
+         dmem_wstrb         ,
+         dmem_wdata         ,
+         dmem_rdata         ,
++        dmem_ready         ,
+     );
+ }

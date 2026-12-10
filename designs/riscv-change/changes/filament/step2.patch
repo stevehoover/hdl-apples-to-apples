@@ -1,0 +1,199 @@
+diff -ruN 1/riscv.fil 2/riscv.fil
+--- 1/riscv.fil	2026-12-10 00:32:01.988697831 -0500
++++ 2/riscv.fil	2026-12-10 00:35:48.011547531 -0500
+@@ -12,6 +12,7 @@
+ // apps/frisc, is written the same way, with its register file in Verilog).
+ // BEGIN-COMPONENT
+ import "primitives/core.fil";
++import "primitives/reshape.fil";
+ 
+ // BEGIN-CORE
+ // in == V.
+@@ -196,9 +197,62 @@
+    ltu = below.out;
+ }
+ 
++// The number of zero bits before the first one bit of a 2^K-bit value, scanning from the MSB (T = 0) or the LSB (T = 1).
++comp CountZeros[K, T]<'G: 1>(in: ['G, 'G+1] N) -> (out: ['G, 'G+1] K+1) with {
++   let N = pow2(K);
++} where K >= 0 {
++   assume N == pow2(K);
++   if K == 0 {
++      zero := new Not[1]<'G>(in);
++      out = zero.out;
++   } else {
++      let H = pow2(K-1);
++      assume H > 0;  // (The solver knows nothing of pow2's sign.)
++      lo := new Slice[N, H-1, 0]<'G>(in);
++      hi := new Slice[N, N-1, H]<'G>(in);
++      bundle half[2]: ['G, 'G+1] H;  // Scanned first, then second.
++      if T == 0 {
++         half{0} = hi.out;
++         half{1} = lo.out;
++      } else {
++         half{0} = lo.out;
++         half{1} = hi.out;
++      }
++      first := new CountZeros[K-1, T]<'G>(half{0});
++      second := new CountZeros[K-1, T]<'G>(half{1});
++      all_zero := new Select[K, K-1]<'G>(first.out);  // (Counts H.)
++      none := new Const[K, 0]<'G>();
++      more := new Mux[K]<'G>(all_zero.out, second.out, none.out);
++      sum := new Add[K, K+1]<'G>(first.out, more.out);
++      out = sum.out;
++   }
++}
++
++// The number of one bits of a 2^K-bit value.
++comp Popcount[K]<'G: 1>(in: ['G, 'G+1] N) -> (out: ['G, 'G+1] K+1) with {
++   let N = pow2(K);
++} where K >= 0 {
++   assume N == pow2(K);
++   if K == 0 {
++      out = in;
++   } else {
++      let H = pow2(K-1);
++      assume H > 0;  // (The solver knows nothing of pow2's sign.)
++      lo := new Slice[N, H-1, 0]<'G>(in);
++      hi := new Slice[N, N-1, H]<'G>(in);
++      count_lo := new Popcount[K-1]<'G>(lo.out);
++      count_hi := new Popcount[K-1]<'G>(hi.out);
++      sum := new Add[K, K+1]<'G>(count_lo.out, count_hi.out);
++      out = sum.out;
++   }
++}
++
++// RV32I's, Zba's and Zbb's register-register and register-immediate operations.
+ comp Alu<'G: 1>(
+    funct3: ['G, 'G+1] 3,
+-   alt: ['G, 'G+1] 1,
++   alt: ['G, 'G+1] 1,  // SUB/SRA; ANDN/ORN/XNOR.
++   use_imm: ['G, 'G+1] 1,
++   funct7: ['G, 'G+1] 7,
+    a: ['G, 'G+1] 32,
+    b: ['G, 'G+1] 32,
+ ) -> (
+@@ -214,12 +268,14 @@
+    cmp := new Compare[32]<'G>(a, b);
+    slt := new ZeroExtend[1, 32]<'G>(cmp.lt);
+    sltu := new ZeroExtend[1, 32]<'G>(cmp.ltu);
+-   xor := new Xor[32]<'G>(a, b);
++   invert := new SignExtend[1, 32]<'G>(alt);
++   b_logic := new Xor[32]<'G>(b, invert.out);  // ~b for ANDN, ORN, XNOR.
++   xor := new Xor[32]<'G>(a, b_logic.out);
+    srl := new ShiftRight[32, 5]<'G>(a, shamt.out);
+    sra := new ArithShiftRight[32]<'G>(a, shamt32.out);
+    sr := new Mux[32]<'G>(alt, sra.out, srl.out);
+-   or := new Or[32]<'G>(a, b);
+-   and := new And[32]<'G>(a, b);
++   or := new Or[32]<'G>(a, b_logic.out);
++   and := new And[32]<'G>(a, b_logic.out);
+    result{0} = add_sub.out;
+    result{1} = sll.out;
+    result{2} = slt.out;
+@@ -228,8 +284,93 @@
+    result{5} = sr.out;
+    result{6} = or.out;
+    result{7} = and.out;
+-   pick := new Pick[32, 3]<'G>(funct3, result{0..8});
+-   out = pick.out;
++   base := new Pick[32, 3]<'G>(funct3, result{0..8});
++
++   // Zba and Zbb (except ANDN, ORN and XNOR, above), told apart by funct3 and funct7's bits 29, 27 and 25 (only
++   // meaningful for OP, and for OP-IMM's funct3 1 and 5).
++   bundle zb_result[8]: ['G, 'G+1] 32;  // By funct3.
++   f3_lo := new Slice[3, 1, 0]<'G>(funct3);
++   f7_imm := new Is[2, 1]<'G>(f3_lo.out);
++   use_reg := new Not[1]<'G>(use_imm);
++   has_f7 := new Or[1]<'G>(use_reg.out, f7_imm.out);
++   b29 := new Select[7, 4]<'G>(funct7);
++   b27 := new Select[7, 2]<'G>(funct7);
++   b25 := new Select[7, 0]<'G>(funct7);
++   b29_27 := new Or[1]<'G>(b29.out, b27.out);
++   zb_f7 := new Or[1]<'G>(b29_27.out, b25.out);
++   zb := new And[1]<'G>(has_f7.out, zb_f7.out);
++   // SH1ADD, SH2ADD, SH3ADD: shift by funct3[2:1].
++   sh := new Slice[3, 2, 1]<'G>(funct3);
++   a_sh := new ShiftLeft[32, 2]<'G>(a, sh.out);
++   sh_add := new Add[32]<'G>(a_sh.out, b);
++   // MIN, MINU, MAX, MAXU: unsigned by funct3[0], max by funct3[1].
++   unsigned := new Select[3, 0]<'G>(funct3);
++   max := new Select[3, 1]<'G>(funct3);
++   less := new Mux[1]<'G>(unsigned.out, cmp.ltu, cmp.lt);
++   take_a := new Xor[1]<'G>(less.out, max.out);
++   minmax := new Mux[32]<'G>(take_a.out, a, b);
++   // ROL, ROR, RORI: a rotate right ({a, a} shifted), by -shamt for ROL (funct3[2] = 0).
++   right := new Select[3, 2]<'G>(funct3);
++   zero5 := new Const[5, 0]<'G>();
++   neg_shamt := new Sub[5]<'G>(zero5.out, shamt.out);
++   rot_amt := new Mux[5]<'G>(right.out, shamt.out, neg_shamt.out);
++   aa := new Concat[32, 32]<'G>(a, a);
++   rot64 := new ShiftRight[64, 5]<'G>(aa.out, rot_amt.out);
++   rot := new Slice[64, 31, 0]<'G>(rot64.out);
++   // The unary ones, by rs2 (b[2:0] for OP-IMM): CLZ, CTZ, CPOP, -, SEXT.B, SEXT.H, -, -.
++   bundle unary[8]: ['G, 'G+1] 32;
++   clz := new CountZeros[5, 0]<'G>(a);
++   ctz := new CountZeros[5, 1]<'G>(a);
++   cpop := new Popcount[5]<'G>(a);
++   lo8 := new Slice[32, 7, 0]<'G>(a);
++   lo16 := new Slice[32, 15, 0]<'G>(a);
++   clz32 := new ZeroExtend[6, 32]<'G>(clz.out);
++   ctz32 := new ZeroExtend[6, 32]<'G>(ctz.out);
++   cpop32 := new ZeroExtend[6, 32]<'G>(cpop.out);
++   sext_b := new SignExtend[8, 32]<'G>(lo8.out);
++   sext_h := new SignExtend[16, 32]<'G>(lo16.out);
++   zext_h := new ZeroExtend[16, 32]<'G>(lo16.out);
++   unary{0} = clz32.out;
++   unary{1} = ctz32.out;
++   unary{2} = cpop32.out;
++   unary{3} = clz32.out;
++   unary{4} = sext_b.out;
++   unary{5} = sext_h.out;
++   unary{6} = clz32.out;
++   unary{7} = clz32.out;
++   rs2 := new Slice[32, 2, 0]<'G>(b);
++   pick_unary := new Pick[32, 3]<'G>(rs2.out, unary{0..8});
++   // REV8 and ORC.B, by byte: ConcatBundle puts element 0 in the MSBs.
++   bundle rev8[4]: ['G, 'G+1] 8;
++   bundle orc_b[4]: ['G, 'G+1] 8;
++   for i in 0..4 {
++      byte := new Slice[32, 8*i+7, 8*i]<'G>(a);
++      rev8{i} = byte.out;
++      any := new ReduceOr[8]<'G>(byte.out);
++      ones := new SignExtend[1, 8]<'G>(any.out);
++      orc_b{3-i} = ones.out;
++   }
++   rev8_w := new ConcatBundle[8, 4]<'G>(rev8{0..4});
++   orc_b_w := new ConcatBundle[8, 4]<'G>(orc_b{0..4});
++   // By funct3: 1: ROL or the unary ones; 5: MINU, REV8, ORC.B, ROR or RORI; 2, 4, 6, 7: MIN(U)/MAX(U) (b25), ZEXT.H
++   // (b27) or SHnADD.
++   bytes := new Mux[32]<'G>(alt, rev8_w.out, orc_b_w.out);
++   f3_1 := new Mux[32]<'G>(use_imm, pick_unary.out, rot.out);
++   b27_5 := new Mux[32]<'G>(b27.out, bytes.out, rot.out);
++   f3_5 := new Mux[32]<'G>(b25.out, minmax.out, b27_5.out);
++   b27_even := new Mux[32]<'G>(b27.out, zext_h.out, sh_add.out);
++   other := new Mux[32]<'G>(b25.out, minmax.out, b27_even.out);
++   zb_result{0} = other.out;
++   zb_result{1} = f3_1.out;
++   zb_result{2} = other.out;
++   zb_result{3} = other.out;
++   zb_result{4} = other.out;
++   zb_result{5} = f3_5.out;
++   zb_result{6} = other.out;
++   zb_result{7} = other.out;
++   zb_pick := new Pick[32, 3]<'G>(funct3, zb_result{0..8});
++   result_out := new Mux[32]<'G>(zb.out, zb_pick.out, base.out);
++   out = result_out.out;
+ }
+ 
+ comp BranchTaken<'G: 1>(funct3: ['G, 'G+1] 3, a: ['G, 'G+1] 32, b: ['G, 'G+1] 32) -> (taken: ['G, 'G+1] 1) {
+@@ -398,7 +539,8 @@
+    b := new Forward[K]<'G>(ex_rs2.prev, ex_rs2_val.prev, mem_writes.prev, mem_rd.prev, mem_result.prev,
+                         wb_writes.prev, wb_rd.prev, wb_result.prev);
+    op_b := new Mux[32]<'G>(ex_use_imm.prev, ex_imm.prev, b.out);
+-   alu := new Alu<'G>(ex_funct3.prev, ex_alt.prev, a.out, op_b.out);
++   funct7 := new Slice[32, 11, 5]<'G>(ex_imm.prev);  // (The I-immediate holds funct7 for OP too.)
++   alu := new Alu<'G>(ex_funct3.prev, ex_alt.prev, ex_use_imm.prev, funct7.out, a.out, op_b.out);
+    branch := new BranchTaken<'G>(ex_funct3.prev, a.out, b.out);
+    jump := new Or[1]<'G>(ex_is_jal.prev, ex_is_jalr.prev);
+    branches := new And[1]<'G>(ex_is_branch.prev, branch.taken);

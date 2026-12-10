@@ -1,0 +1,22 @@
+diff -ruN 2/riscv.sv 3/riscv.sv
+--- 2/riscv.sv	2026-12-09 23:37:45.510190619 -0500
++++ 3/riscv.sv	2026-12-09 23:38:22.116120536 -0500
+@@ -118,8 +118,8 @@
+       reads_rs2 = opcode inside {OP, STORE, BRANCH};
+       dec.rs1_val = read_reg(dec.rs1);
+       dec.rs2_val = read_reg(dec.rs2);
+-      // Load-use hazard.
+-      stall = id.valid && ex.valid && ex.load && ex.rd != 0 &&
++      // A dependency on the instruction in EX (whose result is forwarded only from WB).
++      stall = id.valid && ex.valid && ex.reg_write && ex.rd != 0 &&
+               (reads_rs1 && dec.rs1 == ex.rd || reads_rs2 && dec.rs2 == ex.rd);
+    end
+ 
+@@ -127,7 +127,6 @@
+    logic [31:0] a, b, op_b, alu, target;
+    logic taken, redirect;
+    function automatic logic [31:0] forward(logic [RW-1:0] r, logic [31:0] val);
+-      if (r != 0 && mem.valid && mem.reg_write && mem.rd == r) return mem.result;
+       if (r != 0 && wb.valid && wb.reg_write && wb.rd == r) return wb.result;
+       return val;
+    endfunction

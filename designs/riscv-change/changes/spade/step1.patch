@@ -1,0 +1,92 @@
+diff -ruN 0/src/main.spade 1/src/main.spade
+--- 0/src/main.spade	2026-12-03 17:10:28.289258315 -0500
++++ 1/src/main.spade	2026-12-10 00:11:10.764896507 -0500
+@@ -1,4 +1,4 @@
+-// The five-stage RV32I pipeline (../../SPEC.md) in Spade.
++// The five-stage RISC-V pipeline (../../SPEC.md) in Spade: RV32I with NREGS registers (RV32E's 16 in riscv_dut).
+ 
+ // BEGIN-COMPONENT
+ use std::mem::clocked_memory;
+@@ -34,16 +34,17 @@
+     Nop,             // FENCE.
+ }
+ 
+-struct Insn {
++// R: the register index's width.
++struct Insn<#uint R> {
+     kind: Kind,
+-    rd: Option<uint<5>>,   // The register written, if any (never x0).
+-    rs1: Option<uint<5>>,  // The registers read, if any (never x0, which reads as 0).
+-    rs2: Option<uint<5>>,
++    rd: Option<uint<R>>,   // The register written, if any (never x0).
++    rs1: Option<uint<R>>,  // The registers read, if any (never x0, which reads as 0).
++    rs2: Option<uint<R>>,
+     imm: uint<32>,
+ }
+ 
+ // A register write: (rd, value).
+-type Write = Option<(uint<5>, uint<32>)>;
++type Write<#uint R> = Option<(uint<R>, uint<32>)>;
+ 
+ fn bits<#uint N>(i: uint<32>, lo: uint<32>) -> uint<N> {
+     trunc(i >> lo)
+@@ -81,11 +82,12 @@
+     }
+ }
+ 
+-fn register(r: uint<5>, used: bool) -> Option<uint<5>> {
++fn register<#uint R>(r: uint<R>, used: bool) -> Option<uint<R>> {
+     if used && r != 0 { Some(r) } else { None }
+ }
+ 
+-fn decode(i: uint<32>) -> Insn {
++// Register fields are narrowed to R bits (instructions naming registers beyond NREGS are unspecified).
++fn decode<#uint R>(i: uint<32>) -> Insn<R> {
+     let funct3: uint<3> = bits(i, 12);
+     let alt = bits::<1>(i, 30) == 1;
+     let s = i.as_int();
+@@ -115,7 +117,7 @@
+ }
+ 
+ // Register r's value, given its value v in the register file and older instructions' writes, youngest last.
+-fn forward<#uint N>(r: Option<uint<5>>, v: uint<32>, writes: [Write; N]) -> uint<32> {
++fn forward<#uint R, #uint N>(r: Option<uint<R>>, v: uint<32>, writes: [Write<R>; N]) -> uint<32> {
+     writes.fold(v, fn |v, w| match w {
+         Some((rd, x)) => if r == Some(rd) { x } else { v },
+         None => v,
+@@ -123,7 +125,7 @@
+ }
+ 
+ // A source register's value in ID, given the register file's: x0 reads as 0, and WB's write is visible.
+-fn read_reg(r: Option<uint<5>>, stored: uint<32>, write: Write) -> uint<32> {
++fn read_reg<#uint R>(r: Option<uint<R>>, stored: uint<32>, write: Write<R>) -> uint<32> {
+     if r.is_some() { forward(r, stored, [write]) } else { 0 }
+ }
+ 
+@@ -167,7 +169,7 @@
+ }
+ // END-CORE
+ 
+-pipeline(4) riscv(clk: clock, rst: bool, wire imem: InstrBus, wire dmem: DataBus) {
++pipeline(4) riscv<#uint NREGS = 32>(clk: clock, rst: bool, wire imem: InstrBus, wire dmem: DataBus) {
+     // BEGIN-CORE
+         // IF
+         reg(clk) pc: uint<32> reset(rst: 0) = match stage(ex).redirect {
+@@ -179,8 +181,8 @@
+         let valid = !rst && stage(ex).redirect.is_none();  // (Reset, held 5 cycles, flushes the pipeline.)
+     reg;
+         'id
+-        let insn = decode(instr);
+-        let wire regs: Memory<uint<32>, 32> = inst clocked_memory(clk, [match stage(wb).write {
++        let insn: Insn<{uint::bits_for(NREGS - 1)}> = decode(instr);
++        let wire regs: Memory<uint<32>, NREGS> = inst clocked_memory(clk, [match stage(wb).write {
+             Some((rd, x)) => (true, rd, x),
+             None => (false, 0, 0),
+         }]);
+@@ -264,5 +266,5 @@
+ ) {
+     let imem = InstrBus$(addr: imem_addr, data: imem_data);
+     let dmem = DataBus$(addr: dmem_addr, wstrb: dmem_wstrb, wdata: dmem_wdata, rdata: dmem_rdata);
+-    inst(4) riscv(clk, r#reset, imem, dmem);
++    inst(4) riscv::$<NREGS: 16>(clk, r#reset, imem, dmem);
+ }

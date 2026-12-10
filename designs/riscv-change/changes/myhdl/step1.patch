@@ -1,0 +1,74 @@
+diff -ruN 0/riscv.py 1/riscv.py
+--- 0/riscv.py	2026-12-03 15:33:23.096063364 -0500
++++ 1/riscv.py	2026-12-09 23:54:24.490864323 -0500
+@@ -1,4 +1,4 @@
+-# The five-stage RV32I pipeline (../SPEC.md) in MyHDL.
++# The five-stage RV32I/RV32E pipeline (../SPEC.md) in MyHDL.
+ import sys
+ 
+ from myhdl import ResetSignal
+@@ -29,18 +29,19 @@
+         self.__dict__.update(signals)
+ 
+ 
+-# Pipeline registers' fields, named for the stage they feed; rd is 0 for instructions that write no register.
+-def decoded(**more):
+-    return Bundle(kind=Signal(Kind.NOP), pc=bits(32), funct3=bits(3), alt=flag(), rd=bits(5), rs1=bits(5),
+-                  rs2=bits(5), rs1_val=bits(32), rs2_val=bits(32), imm=bits(32), **more)
++# Pipeline registers' fields, named for the stage they feed, with r-bit register indices; rd is 0 for instructions
++# that write no register.
++def decoded(r, **more):
++    return Bundle(kind=Signal(Kind.NOP), pc=bits(32), funct3=bits(3), alt=flag(), rd=bits(r), rs1=bits(r),
++                  rs2=bits(r), rs1_val=bits(32), rs2_val=bits(32), imm=bits(32), **more)
+ 
+ 
+-def executed(**more):
+-    return Bundle(load=flag(), store=flag(), funct3=bits(3), rd=bits(5), result=bits(32), store_data=bits(32), **more)
++def executed(r, **more):
++    return Bundle(load=flag(), store=flag(), funct3=bits(3), rd=bits(r), result=bits(32), store_data=bits(32), **more)
+ 
+ 
+-def retiring(**more):
+-    return Bundle(rd=bits(5), result=bits(32), **more)
++def retiring(r, **more):
++    return Bundle(rd=bits(r), result=bits(32), **more)
+ 
+ 
+ @block
+@@ -94,14 +95,16 @@
+ 
+ 
+ @block
+-def riscv_dut(clk, reset, imem_addr, imem_data, dmem_addr, dmem_wstrb, dmem_wdata, dmem_rdata):
++def riscv_dut(clk, reset, imem_addr, imem_data, dmem_addr, dmem_wstrb, dmem_wdata, dmem_rdata, nregs=32):
+     # BEGIN-CORE
++    # nregs registers (32: RV32I; 16: RV32E), with r-bit indices (instructions naming others are unspecified).
++    r = (nregs - 1).bit_length()
+     pc = bits(32)
+     id_ = Bundle(valid=flag(), pc=bits(32), instr=bits(32))
+-    dec, ex = decoded(), decoded(valid=flag())
+-    exe, mem = executed(), executed(valid=flag())
+-    ret, wb = retiring(), retiring(valid=flag())
+-    regs = [bits(32) for _ in range(32)]
++    dec, ex = decoded(r), decoded(r, valid=flag())
++    exe, mem = executed(r), executed(r, valid=flag())
++    ret, wb = retiring(r), retiring(r, valid=flag())
++    regs = [bits(32) for _ in range(nregs)]
+     stall, redirect, hold, target = flag(), flag(), flag(), bits(32)
+ 
+     # IF
+@@ -113,7 +116,7 @@
+ 
+     # ID: the instruction's fields and immediates are shadow signals (slices and concatenations) of it.
+     i = id_.instr
+-    opcode, rd, funct3, rs1, rs2, sign = i(7, 0), i(12, 7), i(15, 12), i(20, 15), i(25, 20), i(31)
++    opcode, rd, funct3, rs1, rs2, sign = i(7, 0), i(7 + r, 7), i(15, 12), i(15 + r, 15), i(20 + r, 20), i(31)
+     imm_i = ConcatSignal(*[sign] * 20, i(32, 20))
+     imm_s = ConcatSignal(*[sign] * 20, i(32, 25), i(12, 7))
+     imm_b = ConcatSignal(*[sign] * 20, i(7), i(31, 25), i(12, 8), intbv(0)[1:])
+@@ -327,4 +330,4 @@
+ if __name__ == "__main__":
+     word = lambda width: Signal(intbv(0)[width:])
+     riscv_dut(Signal(bool(0)), ResetSignal(0, active=1, isasync=False), word(32), word(32), word(32), word(4),
+-              word(32), word(32)).convert(hdl="Verilog", path=sys.argv[1], testbench=False)
++              word(32), word(32), nregs=16).convert(hdl="Verilog", path=sys.argv[1], testbench=False)

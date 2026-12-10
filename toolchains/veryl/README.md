@@ -69,6 +69,9 @@ veryl build   # src/*.veryl -> target/*.sv (+ .sv.map source maps)
   but Veryl's checker also evaluates consts sized from them, with the module's default parameter values: defaults
   that give a zero size fail (`zero_size`), so give parameters nonzero defaults. `for` takes no type
   (`for i in 0..N`, an `int`); an unused loop variable fails `veryl check` unless named `_j`.
+- `x[lo+:W]` passes through (riscv-change: register indices `instr[15+:RW]`, with `const RW: u32 = $clog2(NREGS)`).
+  `veryl fmt` lays out an `if ? :` expression with a nested multi-line `case` branch across five lines (name the
+  `case` with a `let` instead), and joins a statement broken across lines whenever it fits.
 - ~0.2 s per build.
 
 ## Makerchip integration notes

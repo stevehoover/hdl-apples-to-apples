@@ -1,0 +1,66 @@
+diff -ruN 3/riscv.vhd 4/riscv.vhd
+--- 3/riscv.vhd	2026-12-09 23:46:58.741977163 -0500
++++ 4/riscv.vhd	2026-12-09 23:48:07.130811333 -0500
+@@ -50,6 +50,8 @@
+     rd                 : reg_idx_t;
+     funct3             : unsigned(2 downto 0);
+     result, store_data : word_t;  -- result: the ALU result, link address or load/store address.
++    redirect           : boolean;  -- A taken branch or jump, redirecting fetch to target.
++    target             : word_t;
+   end record;
+   type wb_t is record
+     valid  : boolean;
+@@ -230,7 +232,6 @@
+     variable v          : state_t;
+     variable a, b, op_b : word_t;
+     variable redirect   : boolean;
+-    variable target     : word_t;
+     variable d          : ex_t;
+     variable stall      : boolean;
+     variable word       : word_t;
+@@ -295,8 +296,9 @@
+     a := forward(r.ex.rs1, r.ex.a);
+     b := forward(r.ex.rs2, r.ex.b);
+     op_b := b when r.ex.op = OP else r.ex.imm;
++    redirect := r.ex.valid and (r.ex.op = JAL or r.ex.op = JALR or (r.ex.op = BRANCH and taken(r.ex.funct3, a, b)));
+     v.mem := (valid => r.ex.valid, op => r.ex.op, rd => r.ex.rd, funct3 => r.ex.funct3, store_data => b,
+-              result => alu(r.ex.funct3, r.ex.alt, r.ex.zb, a, op_b));
++              result => alu(r.ex.funct3, r.ex.alt, r.ex.zb, a, op_b), redirect => redirect, target => r.mem.target);
+     case r.ex.op is
+       when LOAD | STORE => v.mem.result := a + r.ex.imm;
+       when JAL | JALR   => v.mem.result := r.ex.pc + 4;
+@@ -304,8 +306,9 @@
+       when AUIPC        => v.mem.result := r.ex.pc + r.ex.imm;
+       when others       => null;
+     end case;
+-    redirect := r.ex.valid and (r.ex.op = JAL or r.ex.op = JALR or (r.ex.op = BRANCH and taken(r.ex.funct3, a, b)));
+-    target := (a + r.ex.imm) and not to_unsigned(1, 32) when r.ex.op = JALR else r.ex.pc + r.ex.imm;
++    if redirect then  -- The target is held otherwise.
++      v.mem.target := (a + r.ex.imm) and not to_unsigned(1, 32) when r.ex.op = JALR else r.ex.pc + r.ex.imm;
++    end if;
+ 
+     -- ID
+     d := decode(r.id);
+@@ -316,10 +319,12 @@
+ 
+     -- IF, and the pipeline's advance
+     v.ex := d;
+-    if redirect then
+-      v.pc := target;
++    if r.mem.redirect then  -- Squashing the three younger instructions.
++      v.pc := r.mem.target;
+       v.id.valid := false;
+       v.ex.valid := false;
++      v.mem.valid := false;
++      v.mem.redirect := false;
+     elsif stall then
+       v.ex.valid := false;
+     else
+@@ -333,6 +338,7 @@
+       v.id.valid := false;
+       v.ex.valid := false;
+       v.mem.valid := false;
++      v.mem.redirect := false;
+       v.wb.valid := false;
+     end if;
+     rin <= v;

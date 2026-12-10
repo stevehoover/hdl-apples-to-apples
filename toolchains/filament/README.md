@@ -76,6 +76,11 @@ filament designs/ring/filament/ring.fil --library tools/filament > ring.sv
   bounds access of bundle" until its body states `assume N == pow2(K);`. That's redundant with `let N = pow2(K)`,
   but a fact of the form `x == pow2(y)` makes the compiler add pow2's axioms (`2*x == pow2(y+1)`, ...;
   `crates/filament/src/ir_passes/infer_assumes.rs`). Recursive components work.
+- **The solver knows little else of `pow2`/`log2`** (riscv-change): it doesn't know `pow2(x) > 0` (a recursive
+  `Slice[N, H-1, 0]` with `H = pow2(K-1)` needs `assume H > 0;`), and a `let K = log2(N)` gives no bounds on `K`, so
+  a component parameterized by a size (`Riscv[?NREGS=32]`) states them in its `where` clause, which can name its
+  `with` lets (`where K > 0, K <= 5, NREGS == pow2(K)`); each instantiation checks them for its values. Optional
+  parameters with defaults (`?NREGS=32`) work on user components too.
 - **Output size**: the RISC-V core's Verilog is 7.2k lines, 59 monomorphized components (one per `Is[5, i]` in the
   register file, per `Pick` width and depth, ...) besides the primitives.
 - **Errors** are Rust-style (codespan) with spans, and timing errors state both intervals, e.g. for a ring built

@@ -1,0 +1,118 @@
+diff -ruN 4/Riscv.bsv 5/Riscv.bsv
+--- 4/Riscv.bsv	2026-12-09 23:59:22.622920229 -0500
++++ 5/Riscv.bsv	2026-12-10 00:01:32.607462302 -0500
+@@ -1,7 +1,7 @@
+ // The five-stage RV32I pipeline with Zba and Zbb (../SPEC.md), with nregs registers (RV32E: 16), in Bluespec
+ // SystemVerilog: a rule per stage. Stages pass instructions forward through pipeline registers (a valid bit and an
+-// unreset payload), and signals backward (WB's register write for write-through and forwarding, MEM's redirect, ID's
+-// stall) through wires, so bsc schedules the stages in reverse order (WB, MEM, EX, ID, IF): each stage reads the
++// unreset payload), and signals backward (WB's register write for write-through and forwarding, MEM's redirect and
++// hold, ID's stall) through wires, so bsc schedules the stages in reverse order (WB, MEM, EX, ID, IF): each stage reads the
+ // register it consumes before the stage before writes it.
+ package Riscv;
+ 
+@@ -133,7 +133,8 @@
+ endfunction
+ // END-CORE
+ 
+-// Combinational instruction and data memories: each address is answered in the same cycle.
++// Combinational instruction and data memories: each address is answered in the same cycle, the data memory's when
++// dmemReady (a load or store in MEM waits, and the pipeline holds, until it is).
+ interface Riscv#(numeric type nregs);  // (nregs sizes the core only; a type parameter has no default: RV32I is 32.)
+    (* always_ready *) method Word imemAddr;
+    (* always_ready, always_enabled *) method Action imemData(Word data);
+@@ -141,6 +142,7 @@
+    (* always_ready *) method Bit#(4) dmemWstrb;
+    (* always_ready *) method Word dmemWdata;
+    (* always_ready, always_enabled *) method Action dmemRdata(Word data);
++   (* always_ready, always_enabled *) method Action dmemReady(Bool ready);
+ endinterface
+ 
+ module mkRiscv(Riscv#(nregs)) provisos (Add#(_, TLog#(nregs), 5));
+@@ -154,13 +156,15 @@
+    Reg#(ToMem#(nregs)) mem <- mkRegU;
+    Reg#(Bool) wbValid <- mkReg(False);
+    Reg#(RegWrite#(nregs)) wb <- mkRegU;
+-   RegFile#(RIdx#(nregs), Word) rf <- mkRegFileWCF(1, fromInteger(valueOf(nregs) - 1));  // x0 isn't stored. (WCF: sub
+-                                                                                          // and upd are conflict-free.)
++   // x1 up (x0 isn't stored). (WCF: sub and upd are conflict-free.)
++   RegFile#(RIdx#(nregs), Word) rf <- mkRegFileWCF(1, fromInteger(valueOf(nregs) - 1));
+    Wire#(Word) imem <- mkBypassWire;
+    Wire#(Word) dmem <- mkBypassWire;
++   Wire#(Bool) ready <- mkBypassWire;  // dmemReady. (A module's names can't be its methods'.)
+    RWire#(RegWrite#(nregs)) wbWrite <- mkRWire;  // WB's register write, for write-through (ID) and forwarding (EX).
+    RWire#(Word) redirect <- mkRWire;  // To the target of a taken control transfer in MEM.
+    PulseWire stall <- mkPulseWire;  // ID reads EX's destination.
++   PulseWire hold <- mkPulseWire;  // MEM's load or store waits: every stage holds (WB's write may repeat).
+ 
+    function Word readReg(RIdx#(nregs) r);
+       if (r == 0) return 0;
+@@ -181,12 +185,15 @@
+ 
+    rule doMemory;
+       if (memValid &&& mem.redirect matches tagged Valid .target) redirect.wset(target);
+-      wbValid <= memValid && isValid(mem.dst);
+-      wb <= RegWrite {rd: validValue(mem.dst),
+-                      value: mem.op == Load ? loadValue(mem.funct3, mem.result, dmem) : mem.result};
++      if (memValid && (mem.op == Load || mem.op == Store) && !ready) hold.send;
++      else begin
++         wbValid <= memValid && isValid(mem.dst);
++         wb <= RegWrite {rd: validValue(mem.dst),
++                         value: mem.op == Load ? loadValue(mem.funct3, mem.result, dmem) : mem.result};
++      end
+    endrule
+ 
+-   rule doExecute;
++   rule doExecute (!hold);
+       Word a = forward(ex.src1, ex.val1);
+       Word b = forward(ex.src2, ex.val2);
+       Word result = case (ex.op)
+@@ -203,7 +210,7 @@
+                     redirect: jump ? tagged Valid target : tagged Invalid};
+    endrule
+ 
+-   rule doDecode;
++   rule doDecode (!hold);
+       Instr i = unpack(id.instr);
+       ToEx#(nregs) d = decode(id);
+       d.val1 = readReg(truncate(i.rs1));
+@@ -215,7 +222,7 @@
+       ex <= d;
+    endrule
+ 
+-   rule doFetch (!stall);  // On a stall, pc and id hold.
++   rule doFetch (!hold && !stall);  // On a stall, pc and id hold.
+       if (redirect.wget matches tagged Valid .target) begin
+          pc <= target;
+          idValid <= False;
+@@ -245,6 +252,9 @@
+    method Action dmemRdata(Word data);
+       dmem <= data;
+    endmethod
++   method Action dmemReady(Bool r);
++      ready <= r;
++   endmethod
+ endmodule
+ // END-COMPONENT
+ 
+@@ -255,7 +265,7 @@
+    method Word dmem_addr;
+    method Bit#(4) dmem_wstrb;
+    method Word dmem_wdata;
+-   (* prefix = "" *) method Action dmem(Word dmem_rdata);
++   (* prefix = "" *) method Action dmem(Word dmem_rdata, Bool dmem_ready);
+ endinterface
+ 
+ // reset is active high, and BSV's resets active low (unless the Verilog defines BSV_POSITIVE_RESET): invert it.
+@@ -269,7 +279,10 @@
+    method dmem_addr = cpu.dmemAddr;
+    method dmem_wstrb = cpu.dmemWstrb;
+    method dmem_wdata = cpu.dmemWdata;
+-   method Action dmem(Word dmem_rdata) = cpu.dmemRdata(dmem_rdata);
++   method Action dmem(Word dmem_rdata, Bool dmem_ready);
++      cpu.dmemRdata(dmem_rdata);
++      cpu.dmemReady(dmem_ready);
++   endmethod
+ endmodule
+ 
+ endpackage

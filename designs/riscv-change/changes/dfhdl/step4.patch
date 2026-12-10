@@ -1,0 +1,53 @@
+diff -ruN 3/Riscv.scala 4/Riscv.scala
+--- 3/Riscv.scala	2026-12-10 00:20:29.462867828 -0500
++++ 4/Riscv.scala	2026-12-10 00:24:48.195642636 -0500
+@@ -50,15 +50,16 @@
+   ) extends Struct
+   case class Executed(  // result: the ALU result, link address or load/store address.
+       rd: UInt[idxW.type] <> VAL, load: Bit <> VAL, store: Bit <> VAL, funct3: UInt[3] <> VAL,
+-      result: UInt[32] <> VAL, store_data: UInt[32] <> VAL
++      result: UInt[32] <> VAL, store_data: UInt[32] <> VAL, target: UInt[32] <> VAL // (A control transfer's.)
+   ) extends Struct
+   case class Retiring(rd: UInt[idxW.type] <> VAL, result: UInt[32] <> VAL) extends Struct
+ 
+-  // Only the PC and the stages' valid bits are reset. (Registers without `init` would be held during reset, an
+-  // enable on every flop, and a struct register's `init` can't leave fields unreset, so the payloads and the
+-  // register file are in a domain outside the reset, written from a region of it.)
++  // Only the control state (the PC, the stages' valid bits and the redirect) is reset. (Registers without `init`
++  // would be held during reset, an enable on every flop, and a struct register's `init` can't leave fields unreset,
++  // so the payloads and the register file are in a domain outside the reset, written from a region of it.)
+   val pc = UInt(32) <> VAR.REG init 0
+   val id_valid, ex_valid, mem_valid, wb_valid = Bit <> VAR.REG init 0
++  val redirect = Bit <> VAR.REG init 0 // MEM holds a taken control transfer (to `mem.target`).
+   @timing.related(this, includeReset = false) @hw.annotation.flattenMode.transparent
+   val noReset = new RTDomain:
+     val id   = Fetched <> VAR.REG
+@@ -154,7 +155,6 @@
+     case 6 => a < b
+     case _ => a >= b
+   val jump     = ex.op == Jal || ex.op == Jalr
+-  val redirect = ex_valid && (jump || ex.op == Branch && taken)
+   val addr     = a + ex.imm // Load/store address and JALR target.
+   val target   = if (ex.op == Jalr) (addr(31, 1), b"0").toBits.uint else ex.pc + ex.imm
+   val result = UInt(32) <> VAR // (Assigned, as a `case Base => alu` branch crashes the compiler: see the README.)
+@@ -207,16 +207,17 @@
+     case _ => word.uint
+ 
+   // Advance the pipeline.
+-  pc.din := (if (redirect) target else if (stall) pc else pc + 4)
++  pc.din := (if (redirect) mem.target else if (stall) pc else pc + 4)
+   if (redirect) id_valid.din := 0
+   else if (!stall) id_valid.din := 1
+   ex_valid.din  := id_valid && !stall && !redirect
+-  mem_valid.din := ex_valid
++  mem_valid.din := ex_valid && !redirect
++  redirect.din  := ex_valid && !redirect && (jump || ex.op == Branch && taken)
+   wb_valid.din  := mem_valid
+   val advance = new noReset.RTRegion:
+     if (!stall && !redirect) id.din := Fetched(pc, imem_data)
+     ex.din  := dec
+-    mem.din := Executed(ex.rd, ex.op == Load, ex.op == Store, ex.funct3, result, b)
++    mem.din := Executed(ex.rd, ex.op == Load, ex.op == Store, ex.funct3, result, b, target)
+     wb.din  := Retiring(mem.rd, mem.load.sel(load_data, mem.result))
+     if (wb_valid && wb.rd != 0) regs(wb.rd).din := wb.result
+   // END-CORE

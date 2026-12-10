@@ -1,0 +1,22 @@
+diff -ruN 2/Riscv.scala 3/Riscv.scala
+--- 2/Riscv.scala	2026-12-10 00:19:14.006239858 -0500
++++ 3/Riscv.scala	2026-12-10 00:20:29.462867828 -0500
+@@ -120,15 +120,14 @@
+     rd = writesRd.sel(reg(7), d"$idxW'0"), rs1 = rs1, rs2 = rs2,
+     funct3 = funct3, alt = i(30) && (op == Op || funct3 == 5), zb = zb
+   )
+-  val stall = id_valid && ex_valid && ex.op == Load && ex.rd != 0 &&
++  val stall = id_valid && ex_valid && ex.rd != 0 &&
+     (readsRs1 && rs1 == ex.rd || readsRs2 && rs2 == ex.rd)
+ 
+   // EX
+-  // Forwarding.
++  // Forwarding (from WB only: the stall covers a dependency on MEM).
+   val a, b = UInt(32) <> VAR
+   for ((x, r, v) <- Seq((a, ex.rs1, ex.rs1_val), (b, ex.rs2, ex.rs2_val)))
+-    if (mem_valid && mem.rd == r && r != 0) x := mem.result
+-    else if (wb_valid && wb.rd == r && r != 0) x := wb.result
++    if (wb_valid && wb.rd == r && r != 0) x := wb.result
+     else x := v
+   val opB   = if (ex.op == Op) b else ex.imm
+   val shamt = opB(4, 0)

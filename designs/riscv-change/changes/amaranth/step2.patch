@@ -1,0 +1,137 @@
+diff -ruN 1/riscv.py 2/riscv.py
+--- 1/riscv.py	2026-12-09 23:43:42.162438954 -0500
++++ 2/riscv.py	2026-12-09 23:45:05.500246209 -0500
+@@ -1,4 +1,4 @@
+-# The five-stage RV32I pipeline (../SPEC.md) in Amaranth: a component with a signature per memory port and its number
++# The five-stage RV32I+Zba+Zbb pipeline (../SPEC.md) in Amaranth: a component with a signature per memory port and its number
+ # of registers as a constructor argument, wrapped as riscv_dut (RV32E: 16 registers), whose sync domain is clocked and
+ # reset from its clk and reset ports.
+ import sys
+@@ -55,6 +55,30 @@
+     HU = 0b101
+ 
+ 
++class BitOp(enum.Enum, shape=5):  # Zba/Zbb operations, which override the base ALU's result.
++    NONE = 0
++    SH1ADD = enum.auto()
++    SH2ADD = enum.auto()
++    SH3ADD = enum.auto()
++    ANDN = enum.auto()
++    ORN = enum.auto()
++    XNOR = enum.auto()
++    CLZ = enum.auto()
++    CTZ = enum.auto()
++    CPOP = enum.auto()
++    MAX = enum.auto()
++    MAXU = enum.auto()
++    MIN = enum.auto()
++    MINU = enum.auto()
++    SEXT_B = enum.auto()
++    SEXT_H = enum.auto()
++    ZEXT_H = enum.auto()
++    ROL = enum.auto()
++    ROR = enum.auto()  # And RORI.
++    ORC_B = enum.auto()
++    REV8 = enum.auto()
++
++
+ class Instr(data.Struct):
+     """The register fields shared by RV32I's instruction formats."""
+     opcode: Opcode
+@@ -79,6 +103,7 @@
+         op: Opcode
+         funct3: 3
+         alt: 1  # SUB/SRA (instr[30]).
++        bitop: BitOp
+         rd: rw
+         rs1: rw
+         rs2: rw
+@@ -155,6 +180,34 @@
+                 m.d.comb += [dec.rd.eq(i.rd),
+                              dec.imm.eq(Cat(C(0, 1), bits[21:31], bits[20], bits[12:20], bits[31]).as_signed())]
+ 
++        # Zba/Zbb, by encoding (funct7 or imm[11:5], rs2 or shamt, rs1, funct3, rd, opcode). They read registers as
++        # their base opcode's instructions do (zext.h's rs2 is x0).
++        with m.Switch(bits):
++            for op, *patterns in [
++                (BitOp.SH1ADD, "0010000 ----- ----- 010 ----- 0110011"),
++                (BitOp.SH2ADD, "0010000 ----- ----- 100 ----- 0110011"),
++                (BitOp.SH3ADD, "0010000 ----- ----- 110 ----- 0110011"),
++                (BitOp.ANDN,   "0100000 ----- ----- 111 ----- 0110011"),
++                (BitOp.ORN,    "0100000 ----- ----- 110 ----- 0110011"),
++                (BitOp.XNOR,   "0100000 ----- ----- 100 ----- 0110011"),
++                (BitOp.CLZ,    "0110000 00000 ----- 001 ----- 0010011"),
++                (BitOp.CTZ,    "0110000 00001 ----- 001 ----- 0010011"),
++                (BitOp.CPOP,   "0110000 00010 ----- 001 ----- 0010011"),
++                (BitOp.MAX,    "0000101 ----- ----- 110 ----- 0110011"),
++                (BitOp.MAXU,   "0000101 ----- ----- 111 ----- 0110011"),
++                (BitOp.MIN,    "0000101 ----- ----- 100 ----- 0110011"),
++                (BitOp.MINU,   "0000101 ----- ----- 101 ----- 0110011"),
++                (BitOp.SEXT_B, "0110000 00100 ----- 001 ----- 0010011"),
++                (BitOp.SEXT_H, "0110000 00101 ----- 001 ----- 0010011"),
++                (BitOp.ZEXT_H, "0000100 00000 ----- 100 ----- 0110011"),
++                (BitOp.ROL,    "0110000 ----- ----- 001 ----- 0110011"),
++                (BitOp.ROR,    "0110000 ----- ----- 101 ----- 0110011", "0110000 ----- ----- 101 ----- 0010011"),
++                (BitOp.ORC_B,  "0010100 00111 ----- 101 ----- 0010011"),
++                (BitOp.REV8,   "0110100 11000 ----- 101 ----- 0010011"),
++            ]:
++                with m.Case(*patterns):
++                    m.d.comb += dec.bitop.eq(op)
++
+         def read(r, field):  # A register file read port, written through by WB.
+             port = regs.read_port(domain="comb")
+             m.d.comb += [port.addr.eq(r),
+@@ -188,6 +241,53 @@
+                 m.d.comb += alu.eq(a | op_b)
+             with m.Case(AluOp.AND):
+                 m.d.comb += alu.eq(a & op_b)
++
++        def leading_zeros(v):
++            n = C(32, 6)
++            for k in range(32):  # The highest one bit takes priority.
++                n = Mux(v[k], 31 - k, n)
++            return n
++        with m.Switch(ex.bitop):
++            with m.Case(BitOp.SH1ADD):
++                m.d.comb += alu.eq((a << 1) + op_b)
++            with m.Case(BitOp.SH2ADD):
++                m.d.comb += alu.eq((a << 2) + op_b)
++            with m.Case(BitOp.SH3ADD):
++                m.d.comb += alu.eq((a << 3) + op_b)
++            with m.Case(BitOp.ANDN):
++                m.d.comb += alu.eq(a & ~op_b)
++            with m.Case(BitOp.ORN):
++                m.d.comb += alu.eq(a | ~op_b)
++            with m.Case(BitOp.XNOR):
++                m.d.comb += alu.eq(~(a ^ op_b))
++            with m.Case(BitOp.CLZ):
++                m.d.comb += alu.eq(leading_zeros(a))
++            with m.Case(BitOp.CTZ):
++                m.d.comb += alu.eq(leading_zeros(a[::-1]))
++            with m.Case(BitOp.CPOP):
++                m.d.comb += alu.eq(sum(a))
++            with m.Case(BitOp.MAX):
++                m.d.comb += alu.eq(Mux(a.as_signed() < op_b.as_signed(), op_b, a))
++            with m.Case(BitOp.MAXU):
++                m.d.comb += alu.eq(Mux(a < op_b, op_b, a))
++            with m.Case(BitOp.MIN):
++                m.d.comb += alu.eq(Mux(a.as_signed() < op_b.as_signed(), a, op_b))
++            with m.Case(BitOp.MINU):
++                m.d.comb += alu.eq(Mux(a < op_b, a, op_b))
++            with m.Case(BitOp.SEXT_B):
++                m.d.comb += alu.eq(a[:8].as_signed())
++            with m.Case(BitOp.SEXT_H):
++                m.d.comb += alu.eq(a[:16].as_signed())
++            with m.Case(BitOp.ZEXT_H):
++                m.d.comb += alu.eq(a[:16])
++            with m.Case(BitOp.ROL):
++                m.d.comb += alu.eq((Cat(a, a) << op_b[:5])[32:])
++            with m.Case(BitOp.ROR):
++                m.d.comb += alu.eq((Cat(a, a) >> op_b[:5])[:32])
++            with m.Case(BitOp.ORC_B):
++                m.d.comb += alu.eq(Cat(a.word_select(k, 8).any().replicate(8) for k in range(4)))
++            with m.Case(BitOp.REV8):
++                m.d.comb += alu.eq(Cat(a.word_select(k, 8) for k in reversed(range(4))))
+         with m.Switch(ex.funct3):
+             with m.Case(Cond.EQ):
+                 m.d.comb += taken.eq(a == b)

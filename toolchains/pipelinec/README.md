@@ -80,6 +80,11 @@ ghdl --synth --std=08 -frelaxed --out=verilog $(cat work/vhdl_files.txt) -e top 
   compiler (`UnboundLocalError`), so opcodes are `#define`s (as in PipelineC's own `include/risc-v/risc-v.h`).
   C99 designated initializers work, with run-time values (`wb_t w = {.valid = v, .result = r};`; unnamed fields
   are undefined).
+- Compile-time parameters are preprocessor macros (`#ifndef NREGS` / `#define NREGS 32`), but the legacy CLI has
+  no `-D` (its `cpp` call takes no user arguments), so a design defines a non-default value in its source, ahead of
+  the core. A width derived from one can't name a type (`uintN_t` must be literal; `CLOG2()` is an expression), so
+  `#if` picks it. Gotcha: a `typedef uint4_t reg_t;` is a distinct type, and assigning a `uint4_t` value to it fails
+  ("drives LHS ... with different types? reg_t != uint5_t / Implement nasty casty?"): alias with `#define`.
 - Bit slices and concatenation are builtins named by width: `x(31, 25)` (or `uint32_31_25(x)`), `uint7_uint5(a, b)`
   (concatenation, `a` in the MSBs), `uint8_4(b)` (replication). Gotcha: the `x(hi, lo)` form works only on a plain
   name (local or parameter): on a struct field, `mem.result(1, 0)` stops the parser with a Python exception,

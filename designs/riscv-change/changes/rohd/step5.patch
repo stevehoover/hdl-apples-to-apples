@@ -1,0 +1,75 @@
+diff -ruN 4/riscv.dart 5/riscv.dart
+--- 4/riscv.dart	2026-12-10 00:15:58.599246771 -0500
++++ 5/riscv.dart	2026-12-10 00:17:28.041777149 -0500
+@@ -1,7 +1,8 @@
+-// The five-stage RV32I pipeline (../../riscv/SPEC.md, changed by ../SPEC.md: nregs registers, Zba and Zbb) in ROHD,
+-// built on its Pipeline abstraction: each signal flows down the stages with its instruction, and each stage's logic
+-// reads and rewrites its own copy (and peeks at later stages' for hazards). Pipeline flops have no reset: reset
+-// invalidates fetches, flushing the pipeline in 4 cycles.
++// The five-stage RV32I pipeline of ../../riscv/SPEC.md as changed by ../SPEC.md (nregs registers, Zba and Zbb,
++// forwarding from WB only, branches resolved in MEM, data-memory wait states) in ROHD, built on its Pipeline
++// abstraction: each signal flows down the stages with its instruction, and each stage's logic reads and rewrites its
++// own copy (and peeks at later stages' for hazards). Pipeline flops have no reset: reset invalidates fetches,
++// flushing the pipeline in 4 cycles.
+ import 'dart:io';
+ 
+ // BEGIN-COMPONENT
+@@ -59,12 +60,13 @@
+ 
+ class RiscV extends Module {
+   /// [nregs] registers (32: RV32I; 16: RV32E), named by register indices narrowed to their width.
+-  RiscV(Logic clk, Logic reset, Logic imemData, Logic dmemRdata, {int nregs = 32})
++  RiscV(Logic clk, Logic reset, Logic imemData, Logic dmemRdata, Logic dmemReady, {int nregs = 32})
+       : super(name: 'riscv', definitionName: 'riscv_dut') {
+     clk = addInput('clk', clk);
+     reset = addInput('reset', reset);
+     imemData = addInput('imem_data', imemData, width: 32);
+     dmemRdata = addInput('dmem_rdata', dmemRdata, width: 32);
++    dmemReady = addInput('dmem_ready', dmemReady);
+     final imemAddr = addOutput('imem_addr', width: 32);
+     final dmemAddr = addOutput('dmem_addr', width: 32);
+     final dmemWstrb = addOutput('dmem_wstrb', width: 4);
+@@ -89,6 +91,7 @@
+     // Other stage logic.
+     final regs = [Const(0, width: 32), for (var r = 1; r < nregs; r++) Logic(name: 'x$r', width: 32)];
+     final readsRs1 = Logic(name: 'reads_rs1'), readsRs2 = Logic(name: 'reads_rs2'), stall = Logic(name: 'stall');
++    final hold = Logic(name: 'hold'); // MEM waits for dmem: every stage holds (overriding a stall and its bubble).
+     Logic word(String name) => Logic(name: name, width: 32);
+     final a = word('a'), b = word('b'), opB = word('op_b'), sum = word('sum'), alu = word('alu'), unary = word('unary');
+     final f7 = Logic(name: 'f7', width: 7), taken = Logic(name: 'taken');
+@@ -98,7 +101,7 @@
+ 
+     // In a stage, p.get(x) is the stage's x, or with an offset, a later stage's. (Each p.get() of a stage's own
+     // signal can be used in only one Conditional, so reused values are stage-local signals.)
+-    final pipe = Pipeline(clk, signals: [pc, instr], stalls: [stall, null, null, null], stages: [
++    final pipe = Pipeline(clk, signals: [pc, instr], stalls: [stall | hold, hold, hold, hold], stages: [
+       // IF
+       (p) => [p.get(valid) < ~(reset | redirect)],
+ 
+@@ -249,6 +252,7 @@
+           dmemWstrb < mux(p.get(valid) & i().isA(Opcode.store), strobe << offset(), Const(0, width: 4)),
+           p.get(rdData) < mux(i().isA(Opcode.load), loaded, p.get(result)),
+           redirect < p.get(jumps),
++          hold < ~reset & p.get(valid) & (i().isA(Opcode.load) | i().isA(Opcode.store)) & ~dmemReady,
+         ];
+       },
+     ]);
+@@ -260,7 +264,8 @@
+     ]);
+ 
+     // IF
+-    pc <= flop(clk, mux(redirect, pipe.get(target, 3), mux(stall, pc, pc + 4)), reset: reset);
++    // (A redirect and a hold are exclusive: MEM holds a control transfer or a load/store.)
++    pc <= flop(clk, mux(redirect, pipe.get(target, 3), mux(stall | hold, pc, pc + 4)), reset: reset);
+     // END-CORE
+     imemAddr <= pc;
+     dmemAddr <= pipe.get(result, 3);
+@@ -269,7 +274,7 @@
+ // END-COMPONENT
+ 
+ Future<void> main(List<String> args) async {
+-  final cpu = RiscV(Logic(), Logic(), Logic(width: 32), Logic(width: 32), nregs: 16); // RV32E
++  final cpu = RiscV(Logic(), Logic(), Logic(width: 32), Logic(width: 32), Logic(), nregs: 16); // RV32E
+   await cpu.build();
+   File('${args[0]}/riscv.sv').writeAsStringSync(cpu.dumpSystemVerilog());
+ }

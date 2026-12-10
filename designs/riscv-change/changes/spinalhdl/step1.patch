@@ -1,0 +1,58 @@
+diff -ruN 0/Riscv.scala 1/Riscv.scala
+--- 0/Riscv.scala	2026-12-03 17:20:10.460184336 -0500
++++ 1/Riscv.scala	2026-12-09 23:42:29.770602084 -0500
+@@ -1,4 +1,4 @@
+-// The five-stage RV32I pipeline (../SPEC.md) in SpinalHDL, with its Pipeline API (spinal.lib.misc.pipeline): a
++// The five-stage RV32I pipeline (../SPEC.md; RV32E at nregs = 16) in SpinalHDL, with its Pipeline API (spinal.lib.misc.pipeline): a
+ // CtrlLink per stage, StageLinks (the pipeline registers) between them, and Payloads that the builder carries
+ // (registered) from the stage that sets them to every later stage that reads them.
+ //> using scala 2.13.16
+@@ -32,7 +32,7 @@
+ import Opcode._
+ // END-CORE
+ 
+-case class Riscv() extends Component {
++case class Riscv(nregs: Int = 32) extends Component {  // nregs: the register file's size.
+   val io = new Bundle {
+     val imem = master(ImemBus())
+     val dmem = master(DmemBus())
+@@ -41,19 +41,20 @@
+   val PC, IMM, SRC1, SRC2, RESULT = Payload(UInt(32 bits))  // RESULT: ALU result, link or load/store address.
+   val INSTR = Payload(Bits(32 bits))
+   val OPCODE = Payload(Opcode())
+-  val RD = Payload(UInt(5 bits)) // 0 for instructions that write no register.
++  val regBits = log2Up(nregs)  // Register indices are narrowed to this.
++  val RD = Payload(UInt(regBits bits)) // 0 for instructions that write no register.
+   val ALT = Payload(Bool())      // SUB/SRA.
+ 
+   val pipeline = new StageCtrlPipeline
+   val Seq(fetch, decode, execute, memory, writeback) = (0 to 4).map(pipeline.ctrl)
+-  val regs = Mem(UInt(32 bits), 32)
++  val regs = Mem(UInt(32 bits), nregs)
+   val redirect = Bool()
+   val target = UInt(32 bits)
+ 
+   def sext(b: Bits) = b.asSInt.resize(32 bits).asUInt
+   // Whether the instruction in a stage writes register r.
+   def writes(stage: CtrlLink, r: UInt) = stage.isValid && stage(RD) === r && r =/= 0
+-  def fields(i: Bits) = (i(19 downto 15).asUInt, i(24 downto 20).asUInt, i(14 downto 12))  // rs1, rs2, funct3
++  def fields(i: Bits) = (i(15, regBits bits).asUInt, i(20, regBits bits).asUInt, i(14 downto 12))  // rs1, rs2, funct3
+ 
+   val fetcher = new fetch.Area {
+     val pc = Reg(UInt(32 bits)) init 0
+@@ -73,7 +74,7 @@
+     op.assignFromBits(i(6 downto 0))
+     def oneOf(ops: Opcode.E*) = ops.map(op === _).orR
+     OPCODE := op
+-    RD := oneOf(OP, OP_IMM, LOAD, JAL, JALR, LUI, AUIPC) ? i(11 downto 7).asUInt | U(0, 5 bits)
++    RD := oneOf(OP, OP_IMM, LOAD, JAL, JALR, LUI, AUIPC) ? i(7, regBits bits).asUInt | U(0, regBits bits)
+     ALT := i(30) && (op === OP || funct3 === B"101")
+     IMM := op.mux(
+       STORE -> sext(i(31 downto 25) ## i(11 downto 7)),
+@@ -156,5 +157,5 @@
+   SpinalConfig(targetDirectory = args(0), genLineComments = true, device = Device.NONE,
+     defaultConfigForClockDomains = ClockDomainConfig(resetKind = SYNC))
+     .withoutEnumString()  // (Enum-name registers are for simulation only.)
+-    .generateVerilog(Riscv().setDefinitionName("riscv_dut").noIoPrefix())  // ../SPEC.md "Interface".
++    .generateVerilog(Riscv(nregs = 16).setDefinitionName("riscv_dut").noIoPrefix())  // ../SPEC.md "Interface".
+ }

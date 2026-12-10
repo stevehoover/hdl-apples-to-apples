@@ -1,0 +1,112 @@
+diff -ruN 1/Riscv.hs 2/Riscv.hs
+--- 1/Riscv.hs	2026-12-09 23:55:51.120641507 -0500
++++ 2/Riscv.hs	2026-12-09 23:57:43.134351377 -0500
+@@ -1,4 +1,4 @@
+--- The five-stage RV32I/RV32E pipeline (../SPEC.md) in Clash: a pure function per stage, wired with a register per stage.
++-- The five-stage RV32I/RV32E pipeline with Zba and Zbb (../SPEC.md) in Clash: a pure function per stage, wired with a register per stage.
+ -- The register count is the type-level parameter n (Index n register numbers): 32 for RV32I, 16 for RV32E.
+ {-# LANGUAGE NamedFieldPuns, RecordWildCards #-}
+ module Riscv where
+@@ -17,6 +17,9 @@
+ type Reg n = Index n
+ 
+ data AluOp = Add | Sub | Sll | Slt | Sltu | Xor | Srl | Sra | Or | And
++           | Sh1add | Sh2add | Sh3add                                    -- Zba
++           | Andn | Orn | Xnor | Clz | Ctz | Cpop | Max | Maxu | Min | Minu -- Zbb
++           | SextB | SextH | ZextH | Rol | Ror | OrcB | Rev8
+   deriving (Generic, NFDataX)
+ data Cond = Beq | Bne | Blt | Bge | Bltu | Bgeu
+   deriving (Generic, NFDataX)
+@@ -45,7 +48,7 @@
+ decode readReg (pc, i) = Decoded {pc, op, imm, rd, rs1, rs2, val1 = readReg rs1I, val2 = readReg rs2I}
+   where
+     f3 = slice d14 d12 i
+-    alt = testBit i 30
++    f7 = slice d31 d25 i
+     reg = unpack . resize  -- Narrowed to the index width (x16-x31 are unspecified for RV32E).
+     (rdI, rs1I, rs2I) = (reg (slice d11 d7 i), reg (slice d19 d15 i), reg (slice d24 d20 i))
+     immI = signExtend (slice d31 d20 i)
+@@ -55,8 +58,8 @@
+     immU = slice d31 d12 i ++# 0
+     size = case slice d13 d12 i of 0 -> Byte; 1 -> Half; _ -> Full
+     (op, imm, rd, rs1, rs2) = case slice d6 d0 i of
+-      0b0110011 -> (Alu (aluOp alt) False, 0, rdI, rs1I, rs2I)
+-      0b0010011 -> (Alu (aluOp (alt && f3 == 5)) True, immI, rdI, rs1I, 0)
++      0b0110011 -> (Alu (aluOp f7) False, 0, rdI, rs1I, rs2I)
++      0b0010011 -> (Alu (aluOp (if f3 == 1 || f3 == 5 then f7 else 0)) True, immI, rdI, rs1I, 0)  -- Shifts' funct7.
+       0b0000011 -> (Load size (testBit i 14), immI, rdI, rs1I, 0)
+       0b0100011 -> (Store size, immS, 0, rs1I, rs2I)
+       0b1100011 -> (Branch cond, immB, 0, rs1I, rs2I)
+@@ -65,14 +68,33 @@
+       0b0110111 -> (Lui, immU, rdI, 0, 0)
+       0b0010111 -> (Auipc, immU, rdI, 0, 0)
+       _ -> (Nop, 0, 0, 0, 0)
+-    aluOp sub = case f3 of
+-      0 -> if sub then Sub else Add
+-      1 -> Sll
+-      2 -> Slt
+-      3 -> Sltu
+-      4 -> Xor
+-      5 -> if sub then Sra else Srl
+-      6 -> Or
++    -- From funct7 and funct3 (OP-IMM's unary Zbb instructions by the rs2 field: clz, ctz, cpop, sext.b, sext.h).
++    aluOp funct7 = case (funct7, f3) of
++      (0b0100000, 0) -> Sub
++      (0b0100000, 4) -> Xnor
++      (0b0100000, 5) -> Sra
++      (0b0100000, 6) -> Orn
++      (0b0100000, 7) -> Andn
++      (0b0010000, 2) -> Sh1add
++      (0b0010000, 4) -> Sh2add
++      (0b0010000, 6) -> Sh3add
++      (0b0000101, 4) -> Min
++      (0b0000101, 5) -> Minu
++      (0b0000101, 6) -> Max
++      (0b0000101, 7) -> Maxu
++      (0b0000100, 4) -> ZextH
++      (0b0110000, 1) | not (testBit i 5) -> case slice d22 d20 i of 0 -> Clz; 1 -> Ctz; 2 -> Cpop; 4 -> SextB; _ -> SextH
++                     | otherwise -> Rol
++      (0b0110000, 5) -> Ror
++      (0b0010100, 5) -> OrcB
++      (0b0110100, 5) -> Rev8
++      (_, 0) -> Add
++      (_, 1) -> Sll
++      (_, 2) -> Slt
++      (_, 3) -> Sltu
++      (_, 4) -> Xor
++      (_, 5) -> Srl
++      (_, 6) -> Or
+       _ -> And
+     cond = case f3 of 0 -> Beq; 1 -> Bne; 4 -> Blt; 5 -> Bge; 6 -> Bltu; _ -> Bgeu
+ 
+@@ -88,7 +110,29 @@
+   Sra -> pack (signed a `shiftR` sh)
+   Or -> a .|. b
+   And -> a .&. b
+-  where sh = fromEnum (slice d4 d0 b)
++  Sh1add -> (a `shiftL` 1) + b
++  Sh2add -> (a `shiftL` 2) + b
++  Sh3add -> (a `shiftL` 3) + b
++  Andn -> a .&. complement b
++  Orn -> a .|. complement b
++  Xnor -> complement (a `xor` b)
++  Clz -> fromIntegral (countLeadingZeros a)
++  Ctz -> fromIntegral (countTrailingZeros a)
++  Cpop -> fromIntegral (popCount a)
++  Max -> pack (max (signed a) (signed b))
++  Maxu -> max a b
++  Min -> pack (min (signed a) (signed b))
++  Minu -> min a b
++  SextB -> widen False (slice d7 d0 a)
++  SextH -> widen False (slice d15 d0 a)
++  ZextH -> widen True (slice d15 d0 a)
++  Rol -> a `rotateL` sh
++  Ror -> a `rotateR` sh
++  OrcB -> pack (map (\b8 -> if b8 == 0 then 0 else maxBound) (bytes a) :: Vec 4 (BitVector 8))
++  Rev8 -> pack (reverse (bytes a))
++  where
++    sh = fromEnum (slice d4 d0 b)
++    bytes = unpack :: Value -> Vec 4 (BitVector 8)
+ 
+ taken :: Cond -> Value -> Value -> Bool
+ taken c a b = case c of

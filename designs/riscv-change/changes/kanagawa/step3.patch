@@ -1,0 +1,50 @@
+diff -ruN 2/riscv.k 3/riscv.k
+--- 2/riscv.k	2026-12-10 00:34:39.195502956 -0500
++++ 3/riscv.k	2026-12-10 00:36:12.374554347 -0500
+@@ -1,6 +1,6 @@
+-// The five-stage RV32I/RV32E pipeline with Zba and Zbb (../SPEC.md) in Kanagawa, its register count NREGS a class template parameter. The pipeline registers and the register file are class
+-// members, and a method, tick, computes one cycle combinationally, the caller calling it every cycle, and the memories
+-// are callbacks. As for the ring (toolchains/kanagawa/README.md), the spec's
++// The five-stage RV32I/RV32E pipeline with Zba and Zbb (../SPEC.md) in Kanagawa, its register count NREGS a class
++// template parameter. The pipeline registers and the register file are class members, and a method, tick, computes
++// one cycle combinationally, the caller calling it every cycle, and the memories are callbacks. As for the ring (toolchains/kanagawa/README.md), the spec's
+ // cycle-level pipeline is RTL in Kanagawa syntax: the compiler's own pipelining schedules a thread's operations
+ // into stages and handles the flow between them, but it doesn't synthesize forwarding, stalls or speculative fetch
+ // across threads, and a loop issuing an instruction per cycle can't call the memory callbacks.
+@@ -159,12 +159,12 @@
+     return d;
+ }
+ 
+-// The value of register r in EX, from the youngest older instruction that writes it.
++// The value of register r in EX: WB's result if it writes r, else the value read in ID. (EX doesn't forward from
++// MEM: ID stalls instead.)
+ template <auto NREGS>
+-inline uint32 forward(index_t<NREGS> r, uint32 val, optional<Executed<NREGS>> mem, optional<Retired<NREGS>> wb)
++inline uint32 forward(index_t<NREGS> r, uint32 val, optional<Retired<NREGS>> wb)
+ {
+     return r == 0 ? val
+-         : mem.is_valid && mem.value.rd == r ? mem.value.result
+          : wb.is_valid && wb.value.rd == r ? wb.value.result
+          : val;
+ }
+@@ -328,16 +328,16 @@
+         // IF
+         const Fetched fetched = {pc, cast<Instr>(imem(pc))};
+ 
+-        // ID, holding with a bubble into EX if EX's load writes a register it reads.
++        // ID, holding with a bubble into EX if EX's instruction writes a register it reads.
+         auto decoded = decode<NREGS>(id.value);
+         decoded.rs1_val = read_reg(cast<index_t<NREGS>>(id.value.instr.r.rs1));
+         decoded.rs2_val = read_reg(cast<index_t<NREGS>>(id.value.instr.r.rs2));
+-        const bool stall = id.is_valid && ex.is_valid && ex.value.op == Opcode::LOAD && ex.value.rd != 0 &&
++        const bool stall = id.is_valid && ex.is_valid && ex.value.rd != 0 &&
+                            (decoded.rs1 == ex.value.rd || decoded.rs2 == ex.value.rd);
+ 
+         // EX, squashing the two younger instructions on a redirect.
+-        const auto a = forward(ex.value.rs1, ex.value.rs1_val, mem, wb);
+-        const auto b = forward(ex.value.rs2, ex.value.rs2_val, mem, wb);
++        const auto a = forward(ex.value.rs1, ex.value.rs1_val, wb);
++        const auto b = forward(ex.value.rs2, ex.value.rs2_val, wb);
+         const auto target = redirect(ex.value, a, b);
+         const bool squash = ex.is_valid && target.is_valid;
+         const Executed<NREGS> executed = {ex.value.op, ex.value.funct3, ex.value.rd, result(ex.value, a, b), b};

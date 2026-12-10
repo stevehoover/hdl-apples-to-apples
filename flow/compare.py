@@ -74,7 +74,7 @@ def heavy_slot(light):
 
 def config(design):
     """The design's flow settings (designs/<design>/design.toml, optional). By default an implementation's module is
-    <design>_dut with clock "clk". A drop-in design instead replaces modules of existing Verilog (dropin: their
+    <design>_dut (top: another name) with clock "clk". A drop-in design instead replaces modules of existing Verilog (dropin: their
     files, in the host's source directory): the implementation's modules take their names and must match their
     ports exactly, and the testbench also compiles the rest of the host. With several, a module in the design's
     directory (top: its name, in <top>.sv) instantiates them all, to be measured as one; synthesis keeps the
@@ -123,7 +123,7 @@ def code_metrics(src, res):
     return sources
 
 
-def compare(design, hdl, out, sim_only=False):
+def compare(design, hdl, out, sim_only=False, tb_name=None):
     """Measure implementation designs/<design>/<hdl> (a toolchain name, optionally with "@<variant>")."""
     src = ROOT / "designs" / design / hdl
     cfg = config(design)
@@ -163,7 +163,9 @@ def compare(design, hdl, out, sim_only=False):
     # Simulate with the design's shared testbench (its top: the file named *_tb, or else the first), plus any host; a
     # variant with its own testbench (tb@<variant>/, e.g. one checking timing more loosely) uses that.
     tbdir = ROOT / "designs" / design / "tb"
-    if "@" in hdl and (vtb := tbdir.with_name("tb@" + hdl.split("@")[1])).is_dir():
+    if tb_name:  # (A testbench chosen on the command line, e.g. a change study's step: --tb.)
+        tbdir = tbdir.with_name("tb@" + tb_name)
+    elif "@" in hdl and (vtb := tbdir.with_name("tb@" + hdl.split("@")[1])).is_dir():
         tbdir = vtb
     tb = sorted(f for f in tbdir.iterdir() if f.suffix in (".sv", ".v"))
     tb.sort(key=lambda f: not f.stem.endswith("_tb"))
@@ -492,9 +494,13 @@ def main():
                          "time, e.g. after recording --no-record runs made under load with --from-build.")
     ap.add_argument("--sim-only", action="store_true",
                     help="Just build and simulate (for quick iteration while developing; implies --no-record).")
+    ap.add_argument("--tb", metavar="NAME",
+                    help="Simulate with the design's tb@NAME testbench (e.g. a change study's step; implies "
+                         "--sim-only).")
     ap.add_argument("-j", "--jobs", type=int, default=1,
                     help="HDLs to process in parallel (skews build times; use 1 for recorded results).")
     args = ap.parse_args()
+    args.sim_only |= bool(args.tb)
     ddir = ROOT / "designs" / args.design
     hdls = args.hdls or sorted(d.name for d in ddir.iterdir()
                                if (ROOT / "toolchains" / toolchain(d.name) / "build.sh").exists())
@@ -532,7 +538,7 @@ def main():
     def one(hdl):
         try:
             with heavy_slot(args.sim_only):
-                r = compare(args.design, hdl, ROOT / "build" / args.design / hdl, args.sim_only)
+                r = compare(args.design, hdl, ROOT / "build" / args.design / hdl, args.sim_only, args.tb)
             (ROOT / "build" / args.design / hdl / "result.json").write_text(json.dumps(r, indent=1) + "\n")
         except Exception as e:  # Report, and carry on with other HDLs.
             r = {"hdl": hdl, "code": {"total": {}, "core": None}, "error": repr(e)}

@@ -1,0 +1,26 @@
+diff -ruN 2/Riscv.scala 3/Riscv.scala
+--- 2/Riscv.scala	2026-12-09 23:45:01.941254538 -0500
++++ 3/Riscv.scala	2026-12-09 23:46:19.735070673 -0500
+@@ -1,4 +1,4 @@
+-// The five-stage RV32I/RV32E pipeline, with Zba and Zbb (../SPEC.md), in Chisel.
++// The five-stage RV32I/RV32E pipeline, with Zba and Zbb and forwarding only from WB (../SPEC.md), in Chisel.
+ //> using scala 2.13.18
+ //> using dep org.chipsalliance::chisel:7.17.0
+ //> using plugin org.chipsalliance:::chisel-plugin:7.17.0
+@@ -131,13 +131,12 @@
+   dec.rs2Val := read(dec.rs2)
+   val readsRs1 = op.isOneOf(Op, OpImm, Load, Store, Branch, Jalr)
+   val readsRs2 = op.isOneOf(Op, Store, Branch)
+-  val stall = id.valid && ex.valid && ex.bits.op === Load && ex.bits.rd =/= 0.U &&
++  // Stall on any dependency on the instruction in EX (there's no forwarding from MEM).
++  val stall = id.valid && ex.valid && ex.bits.rd =/= 0.U &&
+     (readsRs1 && dec.rs1 === ex.bits.rd || readsRs2 && dec.rs2 === ex.bits.rd)
+ 
+   // EX
+-  def forward(r: UInt, v: UInt) = MuxCase(v, Seq(
+-    writes(mem, r) -> mem.bits.result,
+-    writes(wb, r) -> wb.bits.result))
++  def forward(r: UInt, v: UInt) = Mux(writes(wb, r), wb.bits.result, v)
+   val e = ex.bits
+   val a = forward(e.rs1, e.rs1Val)
+   val b = forward(e.rs2, e.rs2Val)

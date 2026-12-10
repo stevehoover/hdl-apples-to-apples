@@ -1,0 +1,193 @@
+diff -ruN 4/riscv.fil 5/riscv.fil
+--- 4/riscv.fil	2026-12-10 00:38:35.985512752 -0500
++++ 5/riscv.fil	2026-12-10 00:41:29.275312702 -0500
+@@ -2,14 +2,14 @@
+ // indices are log2(NREGS) bits), 32 for RV32I by default; riscv_dut is RV32E (16).
+ //
+ // Every signal is in the one-cycle interval ['G, 'G+1] of an invocation that recurs every cycle (delay 1), and the
+-// pipeline registers are ContPrev (output: the previous cycle's input), as for the ring: see
++// pipeline registers are ContPrevs (output: the previous cycle's input) with hold muxes, as for the ring: see
+ // ../../../toolchains/filament/README.md "Why the ring's timing isn't in its types". The natural Filament reading of
+ // a pipeline, each instruction an invocation whose stage k is at 'G+k with Delay registers between stages, can't
+ // type-check this one: forwarding reads an older instruction's later stage ('G+4 of an earlier invocation, in this
+-// invocation's 'G+2), the PC and register file carry state from invocation to invocation, and the dependency
+-// stall and control-transfer squash make an instruction's stage timing data-dependent, while timeline intervals are static.
+-// So the timeline types check widths and structure here, not the pipeline's timing (Filament's own RISC-V example,
+-// apps/frisc, is written the same way, with its register file in Verilog).
++// invocation's 'G+2), the PC and register file carry state from invocation to invocation, and the dependency stall,
++// control-transfer squash and memory wait states make an instruction's stage timing data-dependent, while timeline
++// intervals are static. So the timeline types check widths and structure here, not the pipeline's timing
++// (Filament's own RISC-V example, apps/frisc, is written the same way, with its register file in Verilog).
+ // BEGIN-COMPONENT
+ import "primitives/core.fil";
+ import "primitives/reshape.fil";
+@@ -41,11 +41,11 @@
+    }
+ }
+ 
+-// A register that keeps its value while hold is set.
+-comp Hold[W]<'G: 1>(hold: ['G, 'G+1] 1, in: ['G, 'G+1] W) -> (out: ['G, 'G+1] W) where W > 0 {
++// A ContPrev that keeps its value while hold is set.
++comp Hold[W, ?SAFE=0]<'G: 1>(hold: ['G, 'G+1] 1, in: ['G, 'G+1] W) -> (prev: ['G, 'G+1] W) where W > 0 {
+    d := new Mux[W]<'G>(hold, r.prev, in);
+-   r := new ContPrev[W, 0]<'G>(d.out);
+-   out = r.prev;
++   r := new ContPrev[W, SAFE]<'G>(d.out);
++   prev = r.prev;
+ }
+ 
+ // x1..x{NREGS-1}; x0 reads as 0. A read of the register being written bypasses the write's value (write-through).
+@@ -461,6 +461,7 @@
+ comp Riscv[?NREGS=32]<'G: 1>(
+    imem_data: ['G, 'G+1] 32,
+    dmem_rdata: ['G, 'G+1] 32,
++   dmem_ready: ['G, 'G+1] 1,
+ ) -> (
+    imem_addr: ['G, 'G+1] 32,
+    dmem_addr: ['G, 'G+1] 32,
+@@ -470,27 +471,28 @@
+    let K = log2(NREGS);
+ } where K > 0, K <= 5, NREGS == pow2(K) {
+    // BEGIN-CORE
+-   // Pipeline registers (ContPrev[W, 1] resets to 0; ContPrev[W, 0] isn't reset) are named for the stage they
+-   // feed. Valid bits are folded into the flags that use them: ex_valid, mem_writes/mem_stores/mem_redirect,
+-   // wb_writes.
++   // Pipeline registers (Hold[W, 1] resets to 0; Hold[W, 0] isn't reset) are named for the stage they feed, and all
++   // hold while a load or store in MEM waits for dmem_ready. Valid bits are folded into the flags that use them:
++   // ex_valid, mem_writes/mem_loads/mem_stores/mem_redirect, wb_writes.
+    four := new Const[32, 4]<'G>();
+ 
+    // IF
+-   pc := new ContPrev[32, 1]<'G>(next_pc.out);
++   pc := new Hold[32, 1]<'G>(wait.out, next_pc.out);
+    pc4 := new Add[32]<'G>(pc.prev, four.out);
+    pc_held := new Mux[32]<'G>(stall.out, pc.prev, pc4.out);
+    next_pc := new Mux[32]<'G>(mem_redirect.prev, mem_target.prev, pc_held.out);
+-   // IF -> ID: hold on a stall or redirect; squash on a redirect.
++   // IF -> ID: hold on a stall, redirect or wait; squash on a redirect.
+    not_stall := new Not[1]<'G>(stall.out);
+    not_redirect := new Not[1]<'G>(mem_redirect.prev);
+    id_keep := new Or[1]<'G>(not_stall.out, id_valid.prev);
+    id_valid_in := new And[1]<'G>(not_redirect.out, id_keep.out);
+-   id_valid := new ContPrev[1, 1]<'G>(id_valid_in.out);
+-   id_pc := new Hold[32]<'G>(squash.out, pc.prev);
+-   id_instr := new Hold[32]<'G>(squash.out, imem_data);
++   id_valid := new Hold[1, 1]<'G>(wait.out, id_valid_in.out);
++   id_hold := new Or[1]<'G>(squash.out, wait.out);
++   id_pc := new Hold[32]<'G>(id_hold.out, pc.prev);
++   id_instr := new Hold[32]<'G>(id_hold.out, imem_data);
+ 
+    // ID
+-   dec := new Decode[K]<'G>(id_instr.out);
++   dec := new Decode[K]<'G>(id_instr.prev);
+    rf := new RegFile[K]<'G>(wb_writes.prev, wb_rd.prev, wb_result.prev, dec.rs1, dec.rs2);
+    // Stall on a dependency on the instruction in EX (no forwarding from MEM).
+    ex_rd_nonzero := new ReduceOr[K]<'G>(ex_rd.prev);
+@@ -505,25 +507,25 @@
+    squash := new Or[1]<'G>(stall.out, mem_redirect.prev);
+    not_squash := new Not[1]<'G>(squash.out);
+    ex_valid_in := new And[1]<'G>(id_valid.prev, not_squash.out);
+-   ex_valid := new ContPrev[1, 1]<'G>(ex_valid_in.out);
+-   ex_pc := new ContPrev[32, 0]<'G>(id_pc.out);
+-   ex_imm := new ContPrev[32, 0]<'G>(dec.imm);
+-   ex_rd := new ContPrev[K, 0]<'G>(dec.rd);
+-   ex_rs1 := new ContPrev[K, 0]<'G>(dec.rs1);
+-   ex_rs2 := new ContPrev[K, 0]<'G>(dec.rs2);
+-   ex_rs1_val := new ContPrev[32, 0]<'G>(rf.rs1_val);
+-   ex_rs2_val := new ContPrev[32, 0]<'G>(rf.rs2_val);
+-   ex_funct3 := new ContPrev[3, 0]<'G>(dec.funct3);
+-   ex_alt := new ContPrev[1, 0]<'G>(dec.alt);
+-   ex_reg_write := new ContPrev[1, 0]<'G>(dec.reg_write);
+-   ex_use_imm := new ContPrev[1, 0]<'G>(dec.use_imm);
+-   ex_is_load := new ContPrev[1, 0]<'G>(dec.is_load);
+-   ex_is_store := new ContPrev[1, 0]<'G>(dec.is_store);
+-   ex_is_branch := new ContPrev[1, 0]<'G>(dec.is_branch);
+-   ex_is_jal := new ContPrev[1, 0]<'G>(dec.is_jal);
+-   ex_is_jalr := new ContPrev[1, 0]<'G>(dec.is_jalr);
+-   ex_is_lui := new ContPrev[1, 0]<'G>(dec.is_lui);
+-   ex_is_auipc := new ContPrev[1, 0]<'G>(dec.is_auipc);
++   ex_valid := new Hold[1, 1]<'G>(wait.out, ex_valid_in.out);
++   ex_pc := new Hold[32, 0]<'G>(wait.out, id_pc.prev);
++   ex_imm := new Hold[32, 0]<'G>(wait.out, dec.imm);
++   ex_rd := new Hold[K, 0]<'G>(wait.out, dec.rd);
++   ex_rs1 := new Hold[K, 0]<'G>(wait.out, dec.rs1);
++   ex_rs2 := new Hold[K, 0]<'G>(wait.out, dec.rs2);
++   ex_rs1_val := new Hold[32, 0]<'G>(wait.out, rf.rs1_val);
++   ex_rs2_val := new Hold[32, 0]<'G>(wait.out, rf.rs2_val);
++   ex_funct3 := new Hold[3, 0]<'G>(wait.out, dec.funct3);
++   ex_alt := new Hold[1, 0]<'G>(wait.out, dec.alt);
++   ex_reg_write := new Hold[1, 0]<'G>(wait.out, dec.reg_write);
++   ex_use_imm := new Hold[1, 0]<'G>(wait.out, dec.use_imm);
++   ex_is_load := new Hold[1, 0]<'G>(wait.out, dec.is_load);
++   ex_is_store := new Hold[1, 0]<'G>(wait.out, dec.is_store);
++   ex_is_branch := new Hold[1, 0]<'G>(wait.out, dec.is_branch);
++   ex_is_jal := new Hold[1, 0]<'G>(wait.out, dec.is_jal);
++   ex_is_jalr := new Hold[1, 0]<'G>(wait.out, dec.is_jalr);
++   ex_is_lui := new Hold[1, 0]<'G>(wait.out, dec.is_lui);
++   ex_is_auipc := new Hold[1, 0]<'G>(wait.out, dec.is_auipc);
+ 
+    // EX
+    a := new Forward[K]<'G>(ex_rs1.prev, ex_rs1_val.prev, wb_writes.prev, wb_rd.prev, wb_result.prev);
+@@ -554,28 +556,33 @@
+    ex_rd_writes := new And[1]<'G>(ex_reg_write.prev, ex_rd_nonzero.out);
+    ex_writes := new And[1]<'G>(ex_live.out, ex_rd_writes.out);
+    ex_stores := new And[1]<'G>(ex_live.out, ex_is_store.prev);
+-   mem_redirect := new ContPrev[1, 1]<'G>(taken.out);
+-   mem_target := new ContPrev[32, 0]<'G>(target.out);
+-   mem_writes := new ContPrev[1, 1]<'G>(ex_writes.out);
+-   mem_stores := new ContPrev[1, 1]<'G>(ex_stores.out);
+-   mem_is_load := new ContPrev[1, 0]<'G>(ex_is_load.prev);
+-   mem_rd := new ContPrev[K, 0]<'G>(ex_rd.prev);
+-   mem_funct3 := new ContPrev[3, 0]<'G>(ex_funct3.prev);
+-   mem_result := new ContPrev[32, 0]<'G>(result.out);
+-   mem_store_data := new ContPrev[32, 0]<'G>(b.out);
++   ex_loads := new And[1]<'G>(ex_live.out, ex_is_load.prev);
++   mem_redirect := new Hold[1, 1]<'G>(wait.out, taken.out);
++   mem_target := new Hold[32, 0]<'G>(wait.out, target.out);
++   mem_writes := new Hold[1, 1]<'G>(wait.out, ex_writes.out);
++   mem_stores := new Hold[1, 1]<'G>(wait.out, ex_stores.out);
++   mem_loads := new Hold[1, 1]<'G>(wait.out, ex_loads.out);
++   mem_rd := new Hold[K, 0]<'G>(wait.out, ex_rd.prev);
++   mem_funct3 := new Hold[3, 0]<'G>(wait.out, ex_funct3.prev);
++   mem_result := new Hold[32, 0]<'G>(wait.out, result.out);
++   mem_store_data := new Hold[32, 0]<'G>(wait.out, b.out);
+ 
+    // MEM (and a taken control transfer redirects fetch, above)
+    offset := new Slice[32, 1, 0]<'G>(mem_result.prev);
+    size := new Slice[3, 1, 0]<'G>(mem_funct3.prev);
+    loaded := new LoadExtend<'G>(mem_funct3.prev, offset.out, dmem_rdata);
+-   wb_value := new Mux[32]<'G>(mem_is_load.prev, loaded.out, mem_result.prev);
++   wb_value := new Mux[32]<'G>(mem_loads.prev, loaded.out, mem_result.prev);
+    store := new StoreFormat<'G>(size.out, offset.out, mem_store_data.prev);
+    no_lanes := new Const[4, 0]<'G>();
+    wstrb := new Mux[4]<'G>(mem_stores.prev, store.lanes, no_lanes.out);
++   // A load or store waits for dmem_ready, holding the whole pipeline.
++   mem_access := new Or[1]<'G>(mem_loads.prev, mem_stores.prev);
++   not_ready := new Not[1]<'G>(dmem_ready);
++   wait := new And[1]<'G>(mem_access.out, not_ready.out);
+    // MEM -> WB
+-   wb_writes := new ContPrev[1, 1]<'G>(mem_writes.prev);
+-   wb_rd := new ContPrev[K, 0]<'G>(mem_rd.prev);
+-   wb_result := new ContPrev[32, 0]<'G>(wb_value.out);
++   wb_writes := new Hold[1, 1]<'G>(wait.out, mem_writes.prev);
++   wb_rd := new Hold[K, 0]<'G>(wait.out, mem_rd.prev);
++   wb_result := new Hold[32, 0]<'G>(wait.out, wb_value.out);
+    // (WB: the register file's write port, above.)
+    // END-CORE
+ 
+@@ -589,13 +596,14 @@
+ comp riscv_dut<'G: 1>(
+    imem_data: ['G, 'G+1] 32,
+    dmem_rdata: ['G, 'G+1] 32,
++   dmem_ready: ['G, 'G+1] 1,
+ ) -> (
+    imem_addr: ['G, 'G+1] 32,
+    dmem_addr: ['G, 'G+1] 32,
+    dmem_wstrb: ['G, 'G+1] 4,
+    dmem_wdata: ['G, 'G+1] 32,
+ ) {
+-   core := new Riscv[16]<'G>(imem_data, dmem_rdata);  // RV32E.
++   core := new Riscv[16]<'G>(imem_data, dmem_rdata, dmem_ready);  // RV32E.
+    imem_addr = core.imem_addr;
+    dmem_addr = core.dmem_addr;
+    dmem_wstrb = core.dmem_wstrb;

@@ -1,0 +1,38 @@
+diff -ruN 2/Riscv.bsv 3/Riscv.bsv
+--- 2/Riscv.bsv	2026-12-09 23:56:39.913515383 -0500
++++ 3/Riscv.bsv	2026-12-09 23:58:01.015304879 -0500
+@@ -159,7 +159,7 @@
+    Wire#(Word) dmem <- mkBypassWire;
+    RWire#(RegWrite#(nregs)) wbWrite <- mkRWire;  // WB's register write, for write-through (ID) and forwarding (EX).
+    RWire#(Word) redirect <- mkRWire;  // To the target of a taken control transfer in EX.
+-   PulseWire stall <- mkPulseWire;  // The load-use stall.
++   PulseWire stall <- mkPulseWire;  // ID reads EX's destination.
+ 
+    function Word readReg(RIdx#(nregs) r);
+       if (r == 0) return 0;
+@@ -167,10 +167,9 @@
+       else return rf.sub(r);
+    endfunction
+ 
+-   // An EX operand (if src is Invalid, it's unused).
++   // An EX operand, forwarded from WB (if src is Invalid, it's unused).
+    function Word forward(Maybe#(RIdx#(nregs)) src, Word v);
+-      if (memValid && mem.dst == src) return mem.result;
+-      else if (wbWrite.wget matches tagged Valid .w &&& tagged Valid w.rd == src) return w.value;
++      if (wbWrite.wget matches tagged Valid .w &&& tagged Valid w.rd == src) return w.value;
+       else return v;
+    endfunction
+ 
+@@ -206,9 +205,10 @@
+       ToEx#(nregs) d = decode(id);
+       d.val1 = readReg(truncate(i.rs1));
+       d.val2 = readReg(truncate(i.rs2));
+-      Bool hazard = idValid && exValid && ex.op == Load && isValid(ex.dst) && (ex.dst == d.src1 || ex.dst == d.src2);
++      Bool squashed = isValid(redirect.wget);  // (A redirect, e.g. by a JAL whose link ID reads, overrides the stall.)
++      Bool hazard = idValid && !squashed && exValid && isValid(ex.dst) && (ex.dst == d.src1 || ex.dst == d.src2);
+       if (hazard) stall.send;
+-      exValid <= idValid && !hazard && !isValid(redirect.wget);
++      exValid <= idValid && !hazard && !squashed;
+       ex <= d;
+    endrule
+ 

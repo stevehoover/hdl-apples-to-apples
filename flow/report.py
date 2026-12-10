@@ -5,6 +5,7 @@ import base64
 import collections
 import copy
 import csv
+import functools
 import html
 import json
 import re
@@ -33,6 +34,7 @@ THEMES = {
               "ordinal": ["#86b6ef", "#3987e5", "#256abf", "#104281"], "ordinal_ink": ["#0b0b0b", "#0b0b0b", "#fcfcfb", "#fcfcfb"],
               "tiers": ["#104281", "#3987e5", "#86b6ef"],  # (Code tiers, most to least emphasized.)
               "core_parts": ["#c2410c", "#1baf7a"],  # (Within the core: stitching, library.)
+              "categorical": ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
               "border": "rgba(11,11,11,0.10)"},
     "dark": {"surface": "#1a1a19", "page": "#0d0d0d", "primary": "#f0efec", "secondary": "#c3c2b7",
              "muted": "#898781", "grid": "#2c2c2a", "baseline": "#383835", "series1": "#3987e5",
@@ -40,6 +42,7 @@ THEMES = {
              "ordinal": ["#184f95", "#256abf", "#3987e5", "#86b6ef"], "ordinal_ink": ["#f0efec", "#f0efec", "#0b0b0b", "#0b0b0b"],
              "tiers": ["#86b6ef", "#3987e5", "#184f95"],
              "core_parts": ["#f08a4b", "#199e70"],
+             "categorical": ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],
              "border": "rgba(255,255,255,0.10)"},
 }
 FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif'
@@ -53,7 +56,7 @@ def load():
     return taxonomy, hdls, designs
 
 
-DESIGN_ORDER = ["ring", "riscv", "uart", "jpeg-input", "jpeg-idct", "jpeg-idct2d", "jpeg-output", "jpeg-decoder"]  # (Others follow, alphabetically.)
+DESIGN_ORDER = ["ring", "riscv", "riscv-change", "uart", "jpeg-input", "jpeg-idct", "jpeg-idct2d", "jpeg-output", "jpeg-decoder"]  # (Others follow, alphabetically.)
 
 
 def display(impl, hdls):
@@ -100,7 +103,44 @@ def rows(design, results, hdls):
             # (Promptness, from testbenches that report it in tenths of a cycle: uart's @sequential.)
             **{k: (r.get("tb_metrics") or {})[f"{k}_x10"] / 10 for k in ("tx_gap", "rx_latency")
                if f"{k}_x10" in (r.get("tb_metrics") or {})},
+            **change_fields(design).get(r["hdl"], {}),
         })
+    return out
+
+
+def change_steps(design):
+    """A change study's steps (designs/<design>/change.toml; METRICS.md "Change studies"), else []."""
+    f = ROOT / "designs" / design / "change.toml"
+    return tomllib.loads(f.read_text())["step"] if f.exists() else []
+
+
+@functools.cache
+def change_fields(design):
+    """Per implementation of a change study, per step k: core LLM tokens changed (added + removed), chg<k>_tokens;
+    hunks, chg<k>_hunks; and the agent's attempts and failed attempts, chg<k>_attempts and chg<k>_failed; plus totals
+    (chg_tokens, chg_hunks) and churn (core tokens changed over the base implementation's core)."""
+    if not (steps := change_steps(design)):
+        return {}
+    base_design = tomllib.loads((ROOT / "designs" / design / "change.toml").read_text())["base"]
+    base = {r["hdl"]: (r["code"].get("core") or {}).get("tokens")
+            for r in json.loads((ROOT / "designs" / base_design / "results.json").read_text())}
+    effort = collections.defaultdict(lambda: collections.Counter())
+    for r in ai_rounds({design: None}).get(design, []):
+        effort[r["impl"], r.get("step")].update(attempts=r["attempts"], failed=r["failed_attempts"])
+    out = {}
+    for log in (ROOT / "designs" / design / "changes").glob("*/log.json"):
+        hdl, f = log.parent.name, {}
+        for e in json.loads(log.read_text()):
+            if (k := e["step"]) and (c := e.get("change", {}).get("core")):
+                f[f"chg{k}_tokens"] = c["tokens_added"] + c["tokens_removed"]
+                f[f"chg{k}_hunks"] = c["hunks"]
+                f[f"chg{k}_attempts"] = effort[hdl, k]["attempts"]
+                f[f"chg{k}_failed"] = effort[hdl, k]["failed"]
+        if len([k for k in f if k.endswith("_tokens")]) == len(steps):
+            f["chg_tokens"] = sum(f[f"chg{k}_tokens"] for k in range(1, len(steps) + 1))
+            f["chg_hunks"] = sum(f[f"chg{k}_hunks"] for k in range(1, len(steps) + 1))
+            f["chg_churn"] = round(f["chg_tokens"] / base[hdl], 2) if base.get(hdl) else None
+        out[hdl] = f
     return out
 
 
@@ -521,9 +561,42 @@ def chart_learning_counts(t, hdls):
     }
 
 
+def chart_change(t, steps, measure, title, subtitle, axis):
+    """A change study's stacked bars: measure (chg<k>_<measure>) per implementation, a segment per step."""
+    names = [f"{k}. {s['name']}" for k, s in enumerate(steps, 1)]
+    fields = [f"chg{k}_{measure}" for k in range(1, len(steps) + 1)]
+    return {
+        "title": {"text": title, "subtitle": subtitle}, "height": {"step": 22}, "width": 560,
+        "transform": [{"filter": f"isValid(datum.{fields[0]})"},
+                      {"fold": fields, "as": ["field", "value"]},
+                      {"calculate": f"indexof({json.dumps(fields)}, datum.field)", "as": "step_index"},
+                      {"calculate": f"{json.dumps(names)}[datum.step_index]", "as": "step"},
+                      {"joinaggregate": [{"op": "sum", "field": "value", "as": "total"}], "groupby": ["impl"]}],
+        "mark": {"type": "bar", "size": 14},
+        "encoding": {
+            "y": {"field": "name", "type": "nominal", "title": None, "sort": {"field": "total", "op": "max"}},
+            "x": {"field": "value", "type": "quantitative", "aggregate": "sum", "title": axis},
+            "color": {"field": "step", "type": "nominal", "title": "Step",
+                      "scale": {"domain": names, "range": t["categorical"][:len(names)]}},
+            "order": {"field": "step_index", "type": "quantitative"},
+            "tooltip": [{"field": "name", "title": "HDL"}, {"field": "step", "title": "Step"},
+                        {"field": "value", "title": axis}, {"field": "total", "title": "All steps"}]},
+    }
+
+
 def charts(records, theme, taxonomy=None, hdls=None):
     sv = next((r["sky130_area_um2"] for r in records if r["impl"] == "systemverilog"), None)
-    specs = {
+    steps = change_steps(records[0]["design"]) if records else []
+    specs = {} if not steps else {
+        "change-size": chart_change(theme, steps, "tokens", "Change size",
+                                    "Core LLM tokens added and removed by each step, comments and formatting "
+                                    "excluded (see methodology)", "LLM tokens changed"),
+        "change-scatter": chart_change(theme, steps, "hunks", "Change scatter",
+                                       "Contiguous runs of changed core lines (hunks) per step", "Hunks"),
+        "change-attempts": chart_change(theme, steps, "attempts", "Change effort",
+                                        "The agent's compile/simulate attempts per step", "Attempts"),
+    }
+    specs |= {
         "code-size": chart_code_size(theme, any(r.get("core_tokens") for r in records),
                                      [p for p, f in (("Stitching", "stitch_tokens"), ("Library", "library_tokens"))
                                       if any(r.get(f) for r in records)]),
@@ -547,9 +620,10 @@ def charts(records, theme, taxonomy=None, hdls=None):
     return specs
 
 
-CHART_FIELDS = {"area": "sky130_area_um2", "timing": "critical_path_ns", "power": "power_mw",
+CHART_FIELDS = {"change-size": "chg1_tokens", "change-scatter": "chg1_tokens", "change-attempts": "chg1_tokens",
+                "area": "sky130_area_um2", "timing": "critical_path_ns", "power": "power_mw",
                 "names-preserved": "core_tokens", "rtl-cleanup": "core_tokens", "feature-vs-size": "core_tokens"}
-CHART_IDS = ("code-size", "generated-lines", "build-time", "area", "names-preserved", "rtl-cleanup",
+CHART_IDS = ("change-size", "change-scatter", "change-attempts", "code-size", "generated-lines", "build-time", "area", "names-preserved", "rtl-cleanup",
              "timing", "power", "feature-vs-size")
 
 
@@ -679,7 +753,7 @@ def ai_rounds(designs):
     agents (flow/ai_effort.py --design); a task naming one HDL counts only that HDL, and SystemVerilog, the
     reference the others check against, counts only where it's an agent's main HDL."""
     early = lambda r: r["task"].startswith("You're implementing")
-    later = re.compile(r"^You're continuing a task|hdl-brief|^Your HDL is .*decoder-brief")
+    later = re.compile(r"^You're continuing a task|hdl-brief|^Your HDL is .*(decoder|change)-brief")
     ai = {d: [r for r in json.loads(f.read_text()) if (early(r) and (
               d != "riscv" or r["impl"] not in ("systemverilog", "tl-verilog") or " in an HDL" in r["task"]))
               or later.search(r["task"])]

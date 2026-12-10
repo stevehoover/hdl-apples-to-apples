@@ -1,0 +1,139 @@
+diff -ruN 1/src/main.spade 2/src/main.spade
+--- 1/src/main.spade	2026-12-10 00:11:10.764896507 -0500
++++ 2/src/main.spade	2026-12-10 00:13:35.900034126 -0500
+@@ -1,4 +1,5 @@
+-// The five-stage RISC-V pipeline (../../SPEC.md) in Spade: RV32I with NREGS registers (RV32E's 16 in riscv_dut).
++// The five-stage RISC-V pipeline (../../SPEC.md) in Spade: RV32I with Zba and Zbb, and NREGS
++// registers (RV32E's 16 in riscv_dut).
+ 
+ // BEGIN-COMPONENT
+ use std::mem::clocked_memory;
+@@ -17,7 +18,11 @@
+ }
+ 
+ // BEGIN-CORE
+-enum AluOp { Add, Sub, Sll, Slt, Sltu, Xor, Srl, Sra, Or, And }
++enum AluOp {
++    Add, Sub, Sll, Slt, Sltu, Xor, Srl, Sra, Or, And,
++    Sh1add, Sh2add, Sh3add,  // Zba
++    Andn, Orn, Xnor, Clz, Ctz, Cpop, Max, Maxu, Min, Minu, SextB, SextH, ZextH, Rol, Ror, OrcB, Rev8,  // Zbb
++}
+ enum Cond { Eq, Ne, Lt, Ge, Ltu, Geu }
+ enum Width { Byte, Half, Word }
+ 
+@@ -50,16 +55,44 @@
+     trunc(i >> lo)
+ }
+ 
+-fn alu_op(funct3: uint<3>, alt: bool) -> AluOp {
+-    match funct3 {
+-        0 => if alt { AluOp::Sub } else { AluOp::Add },
+-        1 => AluOp::Sll,
+-        2 => AluOp::Slt,
+-        3 => AluOp::Sltu,
+-        4 => AluOp::Xor,
+-        5 => if alt { AluOp::Sra } else { AluOp::Srl },
+-        6 => AluOp::Or,
+-        _ => AluOp::And,
++// A register-register (imm false) or register-immediate instruction's operation, from its funct3, funct7 and rs2
++// fields. (A register-immediate instruction's funct7 is part of its immediate unless funct3 is 1 or 5.)
++fn alu_op(imm: bool, funct3: uint<3>, funct7: uint<7>, rs2: uint<5>) -> AluOp {
++    match (imm, funct7, funct3) {
++        (false, 0b0100000, 0) => AluOp::Sub,
++        (false, 0b0010000, 2) => AluOp::Sh1add,
++        (false, 0b0010000, 4) => AluOp::Sh2add,
++        (false, 0b0010000, 6) => AluOp::Sh3add,
++        (false, 0b0100000, 4) => AluOp::Xnor,
++        (false, 0b0100000, 6) => AluOp::Orn,
++        (false, 0b0100000, 7) => AluOp::Andn,
++        (false, 0b0000101, 4) => AluOp::Min,
++        (false, 0b0000101, 5) => AluOp::Minu,
++        (false, 0b0000101, 6) => AluOp::Max,
++        (false, 0b0000101, 7) => AluOp::Maxu,
++        (false, 0b0000100, 4) => AluOp::ZextH,  // (rs2 is 0.)
++        (false, 0b0110000, 1) => AluOp::Rol,
++        (true, 0b0110000, 1) => match rs2 {
++            0 => AluOp::Clz,
++            1 => AluOp::Ctz,
++            2 => AluOp::Cpop,
++            4 => AluOp::SextB,
++            _ => AluOp::SextH,
++        },
++        (true, 0b0010100, 5) => AluOp::OrcB,
++        (true, 0b0110100, 5) => AluOp::Rev8,
++        (_, 0b0110000, 5) => AluOp::Ror,  // ror, rori
++        (_, 0b0100000, 5) => AluOp::Sra,
++        _ => match funct3 {
++            0 => AluOp::Add,
++            1 => AluOp::Sll,
++            2 => AluOp::Slt,
++            3 => AluOp::Sltu,
++            4 => AluOp::Xor,
++            5 => AluOp::Srl,
++            6 => AluOp::Or,
++            _ => AluOp::And,
++        },
+     }
+ }
+ 
+@@ -89,7 +122,6 @@
+ // Register fields are narrowed to R bits (instructions naming registers beyond NREGS are unspecified).
+ fn decode<#uint R>(i: uint<32>) -> Insn<R> {
+     let funct3: uint<3> = bits(i, 12);
+-    let alt = bits::<1>(i, 30) == 1;
+     let s = i.as_int();
+     let imm_i = (s >>> 20).as_uint();
+     let imm_s = (imm_i & 0xffff_ffe0) | zext(bits::<5>(i, 7));
+@@ -102,8 +134,8 @@
+     let imm_j = sext(j.as_int()).as_uint();
+     // (kind, reads rs1, reads rs2, writes rd, immediate)
+     let (kind, r1, r2, w, imm) = match bits::<7>(i, 0) {
+-        0b0110011 => (Kind::Reg(alu_op(funct3, alt)), true, true, true, 0),
+-        0b0010011 => (Kind::Imm(alu_op(funct3, alt && funct3 == 5)), true, false, true, imm_i),
++        0b0110011 => (Kind::Reg(alu_op(false, funct3, bits(i, 25), bits(i, 20))), true, true, true, 0),
++        0b0010011 => (Kind::Imm(alu_op(true, funct3, bits(i, 25), bits(i, 20))), true, false, true, imm_i),
+         0b0000011 => (Kind::Load(width(funct3), funct3 < 4), true, false, true, imm_i),
+         0b0100011 => (Kind::Store(width(funct3)), true, true, false, imm_s),
+         0b1100011 => (Kind::Branch(cond(funct3)), true, true, false, imm_b),
+@@ -133,8 +165,14 @@
+     if signed { a.as_int() < b.as_int() } else { a < b }
+ }
+ 
++// The number of false elements after the last true one.
++fn leading_zeros(bits: [bool; 32]) -> uint<32> {
++    zext(bits.fold(0u6, fn |n, b| if b { 0 } else { n +. 1 }))
++}
++
+ fn alu(op: AluOp, a: uint<32>, b: uint<32>) -> uint<32> {
+     let shamt = b & 31;
++    let bytes = a.as_bits().chunks::<8>();  // Byte 0 first.
+     match op {
+         AluOp::Add => a +. b,
+         AluOp::Sub => a -. b,
+@@ -146,6 +184,26 @@
+         AluOp::Sra => (a.as_int() >>> shamt.as_int()).as_uint(),
+         AluOp::Or => a | b,
+         AluOp::And => a & b,
++        AluOp::Sh1add => (a << 1) +. b,
++        AluOp::Sh2add => (a << 2) +. b,
++        AluOp::Sh3add => (a << 3) +. b,
++        AluOp::Andn => a & ~b,
++        AluOp::Orn => a | ~b,
++        AluOp::Xnor => ~(a ^ b),
++        AluOp::Clz => leading_zeros(a.as_bits()),
++        AluOp::Ctz => leading_zeros(a.as_bits().reversed()),
++        AluOp::Cpop => zext(a.as_bits().fold(0u6, fn |n, b| if b { n +. 1 } else { n })),
++        AluOp::Max => if less(a, b, true) { b } else { a },
++        AluOp::Maxu => if less(a, b, false) { b } else { a },
++        AluOp::Min => if less(a, b, true) { a } else { b },
++        AluOp::Minu => if less(a, b, false) { a } else { b },
++        AluOp::SextB => extend(a, Width::Byte, true),
++        AluOp::SextH => extend(a, Width::Half, true),
++        AluOp::ZextH => extend(a, Width::Half, false),
++        AluOp::Rol => (a << shamt) | (a >> ((0 -. shamt) & 31)),
++        AluOp::Ror => (a >> shamt) | (a << ((0 -. shamt) & 31)),
++        AluOp::OrcB => bytes.map(fn |x| [x.reduce_or(); 8]).flatten().as_uint(),
++        AluOp::Rev8 => bytes.reversed().flatten().as_uint(),
+     }
+ }
+ 

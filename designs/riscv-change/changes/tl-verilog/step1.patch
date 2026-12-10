@@ -1,0 +1,59 @@
+diff -ruN 0/riscv.tlv 1/riscv.tlv
+--- 0/riscv.tlv	2026-12-03 14:29:36.575166758 -0500
++++ 1/riscv.tlv	2026-12-10 00:34:41.124504746 -0500
+@@ -1,13 +1,16 @@
+ \m5_TLV_version 1d --clkAlways: tl-x.org
+ \m5
+-   // The five-stage RV32I pipeline (../SPEC.md) in TL-Verilog: one |cpu pipeline, with each instruction a
++   // The five-stage RV32I/RV32E pipeline (../SPEC.md) in TL-Verilog: one |cpu pipeline, with each instruction a
+    // transaction flowing through @0 (IF) to @4 (WB); hazards are references to older transactions (>>N).
+    // (--clkAlways: when-conditions don't gate clocks here; tl-verilog@low-power is this code with clock gating.)
+    // BEGIN-COMPONENT
+    use(m5-1.0)
+-\TLV cpu($_reset, $_imem_data, $_dmem_rdata)
++\TLV cpu($_reset, $_imem_data, $_dmem_rdata, #_nregs)
+    // The pipeline, |cpu: instructions are fetched from $_imem_data (the word at @0$fetch_pc), and MEM (@3)
+-   // accesses data memory at $result, reading $_dmem_rdata, and writing $wdata's bytes $wstrb.
++   // accesses data memory at $result, reading $_dmem_rdata, and writing $wdata's bytes $wstrb. #_nregs is the
++   // number of registers (NREGS): 32 (RV32I) if omitted, 16 for RV32E; register indices are $clog2 of it wide.
++   m5_var(NRegs, m5_if_eq(['#_nregs'], [''], 32, #_nregs))
++   m5_var(RegBits, \$clog2(m5_NRegs))
+    // BEGIN-CORE
+    |cpu
+       @0  // IF
+@@ -37,7 +40,7 @@
+          $is_lui = $opcode == 7'b0110111;
+          $is_auipc = $opcode == 7'b0010111;
+          // $rd is 0 if unused, so hazard checks need no separate write flag.
+-         $rd[4:0] = $is_op || $is_op_imm || $is_load || $is_jal || $is_jalr || $is_lui || $is_auipc ? $instr[11:7] : 5'b0;
++         $rd[m5_RegBits-1:0] = $is_op || $is_op_imm || $is_load || $is_jal || $is_jalr || $is_lui || $is_auipc ? $instr[7 +: m5_RegBits] : '0;
+          $alt = $instr[30] && ($is_op || $funct3 == 3'b101);  // SUB, SRA, SRAI
+          $imm[31:0] = $is_store ? {{20{$instr[31]}}, $instr[31:25], $instr[11:7]} :
+                       $is_branch ? {{19{$instr[31]}}, $instr[31], $instr[7], $instr[30:25], $instr[11:8], 1'b0} :
+@@ -48,7 +51,7 @@
+          /src[2:1]
+             $read = #src == 1 ? ! (|cpu$is_jal || |cpu$is_lui || |cpu$is_auipc || |cpu$opcode == 7'b0001111) :
+                                 |cpu$is_op || |cpu$is_store || |cpu$is_branch;
+-            $reg[4:0] = #src == 1 ? |cpu$instr[19:15] : |cpu$instr[24:20];
++            $reg[m5_RegBits-1:0] = #src == 1 ? |cpu$instr[15 +: m5_RegBits] : |cpu$instr[20 +: m5_RegBits];
+             // (The register file's state is the cycle before WB's write, so bypass that write here.)
+             $reg_value[31:0] = $reg == 0 ? 32'b0 :
+                                |cpu>>3$valid && |cpu>>3$rd == $reg ? |cpu>>3$wb_value :
+@@ -108,7 +111,7 @@
+                                                 $src2;
+       @4  // WB
+          // Each register is state written under a when-condition (so --clkGate clocks it only when written).
+-         /xreg[31:1]
++         /xreg[m5_calc(m5_NRegs-1):1]
+             $wr = |cpu$valid && |cpu$rd == #xreg;
+             ?$wr
+                <<1$Value[31:0] = |cpu$wb_value;
+@@ -120,7 +123,7 @@
+                      output logic [31:0] dmem_addr, output logic [3:0] dmem_wstrb, output logic [31:0] dmem_wdata,
+                      input logic [31:0] dmem_rdata);
+ \TLV
+-   m5+cpu(*reset, *imem_data, *dmem_rdata)
++   m5+cpu(*reset, *imem_data, *dmem_rdata, 16)  // RV32E
+    |cpu
+       @0
+          *imem_addr = $fetch_pc;

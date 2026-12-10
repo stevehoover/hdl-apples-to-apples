@@ -1,0 +1,51 @@
+diff -ruN 3/Riscv.scala 4/Riscv.scala
+--- 3/Riscv.scala	2026-12-09 23:47:14.396939407 -0500
++++ 4/Riscv.scala	2026-12-09 23:49:09.156659074 -0500
+@@ -1,7 +1,7 @@
+-// The five-stage RV32I pipeline (../../riscv/SPEC.md) with Zba and Zbb and no forwarding from MEM, as changed by
+-// ../SPEC.md (RV32E at nregs = 16), in SpinalHDL, with its Pipeline API (spinal.lib.misc.pipeline): a
+-// CtrlLink per stage, StageLinks (the pipeline registers) between them, and Payloads that the builder carries
+-// (registered) from the stage that sets them to every later stage that reads them.
++// The five-stage RV32I pipeline (../../riscv/SPEC.md) with Zba and Zbb, no forwarding from MEM and branches
++// resolved in MEM, as changed by ../SPEC.md (RV32E at nregs = 16), in SpinalHDL, with its Pipeline API
++// (spinal.lib.misc.pipeline): a CtrlLink per stage, StageLinks (the pipeline registers) between them, and Payloads
++// that the builder carries (registered) from the stage that sets them to every later stage that reads them.
+ //> using scala 2.13.16
+ //> using dep com.github.spinalhdl::spinalhdl-core:1.15.1
+ //> using dep com.github.spinalhdl::spinalhdl-lib:1.15.1
+@@ -58,12 +58,13 @@
+     val dmem = master(DmemBus())
+   }
+   // BEGIN-CORE
+-  val PC, IMM, SRC1, SRC2, RESULT = Payload(UInt(32 bits))  // RESULT: ALU result, link or load/store address.
++  val PC, IMM, SRC1, SRC2, RESULT, TARGET = Payload(UInt(32 bits))  // RESULT: ALU result, link or load/store address.
+   val INSTR = Payload(Bits(32 bits))
+   val OPCODE = Payload(Opcode())
+   val regBits = log2Up(nregs)  // Register indices are narrowed to this.
+   val RD = Payload(UInt(regBits bits)) // 0 for instructions that write no register.
+   val ALT = Payload(Bool())      // SUB/SRA.
++  val REDIRECT = Payload(Bool()) // A taken control transfer (to TARGET), decided in EX and redirecting from MEM.
+   val BITOP = Payload(BitOp())
+ 
+   val pipeline = new StageCtrlPipeline
+@@ -154,8 +155,9 @@
+       6 -> (a < b),
+       default -> (a >= b))
+     val jump = op === JAL || op === JALR
+-    redirect := isValid && (jump || op === BRANCH && taken)
+-    target := (op === JALR) ? (addr & ~U(1, 32 bits)) | (pc + IMM)
++    REDIRECT := jump || op === BRANCH && taken
++    TARGET := (op === JALR) ? (addr & ~U(1, 32 bits)) | (pc + IMM)
++    throwWhen(redirect)
+     RESULT := op.mux((LOAD, STORE) -> addr, (JAL, JALR) -> (pc + 4), LUI -> execute(IMM), AUIPC -> (pc + IMM),
+       default -> bitOp)
+   }
+@@ -165,6 +167,8 @@
+     val (addr, data) = (up(RESULT), memory(SRC2).asBits)
+     val size = funct3(1 downto 0)
+     io.dmem.addr := addr
++    redirect := isValid && memory(REDIRECT)
++    target := memory(TARGET)
+     io.dmem.wdata := size.mux(0 -> data(7 downto 0) #* 4, 1 -> data(15 downto 0) #* 2, default -> data)
+     io.dmem.wstrb := (isValid && memory(OPCODE) === STORE) ?
+       (size.mux(0 -> B"0001", 1 -> B"0011", default -> B"1111") |<< addr(1 downto 0)) | B"0000"

@@ -1,0 +1,64 @@
+diff -ruN 3/riscv.dart 4/riscv.dart
+--- 3/riscv.dart	2026-12-10 00:14:16.181806505 -0500
++++ 4/riscv.dart	2026-12-10 00:15:58.599246771 -0500
+@@ -84,14 +84,16 @@
+     final rs2Val = Logic(name: 'rs2_val', width: 32);
+     final result = Logic(name: 'result', width: 32); // From EX: the ALU result, link address or load/store address.
+     final rdData = Logic(name: 'rd_data', width: 32); // From MEM: the value written to rd.
++    final jumps = Logic(name: 'jumps'), target = Logic(name: 'target', width: 32); // A taken control transfer, from EX.
+ 
+     // Other stage logic.
+     final regs = [Const(0, width: 32), for (var r = 1; r < nregs; r++) Logic(name: 'x$r', width: 32)];
+     final readsRs1 = Logic(name: 'reads_rs1'), readsRs2 = Logic(name: 'reads_rs2'), stall = Logic(name: 'stall');
+     Logic word(String name) => Logic(name: name, width: 32);
+     final a = word('a'), b = word('b'), opB = word('op_b'), sum = word('sum'), alu = word('alu'), unary = word('unary');
+-    final f7 = Logic(name: 'f7', width: 7), taken = Logic(name: 'taken'), redirect = Logic(name: 'redirect');
+-    final target = word('target'), loaded = word('loaded'), strobe = Logic(name: 'strobe', width: 4);
++    final f7 = Logic(name: 'f7', width: 7), taken = Logic(name: 'taken');
++    final redirect = Logic(name: 'redirect'); // From MEM: squashes IF, ID and EX.
++    final loaded = word('loaded'), strobe = Logic(name: 'strobe', width: 4);
+     const wbFromId = 3, wbFromEx = 2; // Stage distances.
+ 
+     // In a stage, p.get(x) is the stage's x, or with an offset, a later stage's. (Each p.get() of a stage's own
+@@ -127,9 +129,8 @@
+           ]),
+           p.get(rs1Val) < read(reg(i().rs1)),
+           p.get(rs2Val) < read(reg(i().rs2)),
+-          stall < // On a dependency on EX (unless EX squashes ID).
+-              ~redirect &
+-                  p.get(valid) &
++          stall < // On a dependency on EX (whose valid excludes a squashed instruction, so a redirect overrides it).
++              p.get(valid) &
+                   p.get(valid, 1) &
+                   exRd.neq(0) &
+                   (readsRs1 & reg(i().rs1).eq(exRd) | readsRs2 & reg(i().rs2).eq(exRd)),
+@@ -207,9 +208,10 @@
+           ], defaultItem: [
+             taken < a.gte(b)
+           ]),
+-          redirect <
++          p.get(valid) < p.get(valid) & ~redirect,
++          p.get(jumps) <
+               p.get(valid) & (i().isA(Opcode.jal) | i().isA(Opcode.jalr) | i().isA(Opcode.branch) & taken),
+-          target < mux(i().isA(Opcode.jalr), [sum.getRange(1), Const(0)].concat(), p.get(pc) + p.get(imm)),
++          p.get(target) < mux(i().isA(Opcode.jalr), [sum.getRange(1), Const(0)].concat(), p.get(pc) + p.get(imm)),
+           If.block([
+             Iff(i().isA(Opcode.load) | i().isA(Opcode.store), [p.get(result) < sum]),
+             ElseIf(i().isA(Opcode.jal) | i().isA(Opcode.jalr), [p.get(result) < p.get(pc) + 4]),
+@@ -246,6 +248,7 @@
+           ]),
+           dmemWstrb < mux(p.get(valid) & i().isA(Opcode.store), strobe << offset(), Const(0, width: 4)),
+           p.get(rdData) < mux(i().isA(Opcode.load), loaded, p.get(result)),
++          redirect < p.get(jumps),
+         ];
+       },
+     ]);
+@@ -257,7 +260,7 @@
+     ]);
+ 
+     // IF
+-    pc <= flop(clk, mux(redirect, target, mux(stall, pc, pc + 4)), reset: reset);
++    pc <= flop(clk, mux(redirect, pipe.get(target, 3), mux(stall, pc, pc + 4)), reset: reset);
+     // END-CORE
+     imemAddr <= pc;
+     dmemAddr <= pipe.get(result, 3);

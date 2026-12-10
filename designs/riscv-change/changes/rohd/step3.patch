@@ -1,0 +1,38 @@
+diff -ruN 2/riscv.dart 3/riscv.dart
+--- 2/riscv.dart	2026-12-10 00:13:06.646202386 -0500
++++ 3/riscv.dart	2026-12-10 00:14:16.181806505 -0500
+@@ -92,7 +92,7 @@
+     final a = word('a'), b = word('b'), opB = word('op_b'), sum = word('sum'), alu = word('alu'), unary = word('unary');
+     final f7 = Logic(name: 'f7', width: 7), taken = Logic(name: 'taken'), redirect = Logic(name: 'redirect');
+     final target = word('target'), loaded = word('loaded'), strobe = Logic(name: 'strobe', width: 4);
+-    const wbFromId = 3, memFromEx = 1, wbFromEx = 2; // Stage distances.
++    const wbFromId = 3, wbFromEx = 2; // Stage distances.
+ 
+     // In a stage, p.get(x) is the stage's x, or with an offset, a later stage's. (Each p.get() of a stage's own
+     // signal can be used in only one Conditional, so reused values are stage-local signals.)
+@@ -127,10 +127,10 @@
+           ]),
+           p.get(rs1Val) < read(reg(i().rs1)),
+           p.get(rs2Val) < read(reg(i().rs2)),
+-          stall < // Load-use.
+-              p.get(valid) &
++          stall < // On a dependency on EX (unless EX squashes ID).
++              ~redirect &
++                  p.get(valid) &
+                   p.get(valid, 1) &
+-                  p.get(instr, 1).isA(Opcode.load) &
+                   exRd.neq(0) &
+                   (readsRs1 & reg(i().rs1).eq(exRd) | readsRs2 & reg(i().rs2).eq(exRd)),
+           p.get(valid) < p.get(valid) & ~stall & ~redirect,
+@@ -140,9 +140,8 @@
+       // EX
+       (p) {
+         Instr i() => p.get(instr);
+-        Logic forward(Logic r, Logic val) => mux(r.neq(0) & p.get(valid, memFromEx) & p.get(rd, memFromEx).eq(r),
+-            p.get(result, memFromEx),
+-            mux(r.neq(0) & p.get(valid, wbFromEx) & p.get(rd, wbFromEx).eq(r), p.get(rdData, wbFromEx), val));
++        Logic forward(Logic r, Logic val) =>
++            mux(r.neq(0) & p.get(valid, wbFromEx) & p.get(rd, wbFromEx).eq(r), p.get(rdData, wbFromEx), val);
+         final shamt = opB.getRange(0, 5);
+         final sign = Const(0x80000000, width: 32); // (Signed comparison: flip the sign bits.)
+         final less = (a ^ sign).lt(opB ^ sign), lessU = a.lt(opB);

@@ -1,0 +1,88 @@
+diff -ruN 4/Riscv.hs 5/Riscv.hs
+--- 4/Riscv.hs	2026-12-10 00:02:56.595632048 -0500
++++ 5/Riscv.hs	2026-12-10 00:06:43.382720512 -0500
+@@ -1,4 +1,5 @@
+--- The five-stage RV32I/RV32E pipeline with Zba and Zbb (../SPEC.md) in Clash: a pure function per stage, wired with a register per stage.
++-- The five-stage RV32I/RV32E pipeline with Zba and Zbb (../SPEC.md) in Clash: a pure function per stage, wired with a
++-- register per stage.
+ -- The register count is the type-level parameter n (Index n register numbers): 32 for RV32I, 16 for RV32E.
+ {-# LANGUAGE NamedFieldPuns, RecordWildCards #-}
+ module Riscv where
+@@ -82,8 +83,8 @@
+       (0b0000101, 6) -> Max
+       (0b0000101, 7) -> Maxu
+       (0b0000100, 4) -> ZextH
+-      (0b0110000, 1) | not (testBit i 5) -> case slice d22 d20 i of 0 -> Clz; 1 -> Ctz; 2 -> Cpop; 4 -> SextB; _ -> SextH
+-                     | otherwise -> Rol
++      (0b0110000, 1) | testBit i 5 -> Rol  -- OP, else OP-IMM:
++                     | otherwise -> case slice d22 d20 i of 0 -> Clz; 1 -> Ctz; 2 -> Cpop; 4 -> SextB; _ -> SextH
+       (0b0110000, 5) -> Ror
+       (0b0010100, 5) -> OrcB
+       (0b0110100, 5) -> Rev8
+@@ -192,6 +193,11 @@
+   Just (_, addr, _) -> (addr, 0, undefined)
+   Nothing -> (undefined, 0, undefined)
+ 
++-- MEM holds a load or store, which completes in a cycle in which the data memory is ready.
++accessing :: Maybe (InMem n) -> Bool
++accessing (Just (_, _, NoAccess)) = False
++accessing mem = isJust mem
++
+ lane :: Value -> Int
+ lane addr = fromEnum (slice d1 d0 addr)
+ 
+@@ -214,23 +220,27 @@
+ -- END-CORE
+ 
+ -- The core with n registers (d32: RV32I; d16: RV32E; Haskell arguments have no defaults):
+--- (imem_data, dmem_rdata) -> (imem_addr, (dmem_addr, dmem_wstrb, dmem_wdata))
++-- (imem_data, dmem_rdata, dmem_ready) -> (imem_addr, (dmem_addr, dmem_wstrb, dmem_wdata))
+ riscv :: (HiddenClockResetEnable dom, KnownNat n) =>
+-  SNat n -> Signal dom Value -> Signal dom Value -> (Signal dom Value, Signal dom (Value, BitVector 4, Value))
+-riscv nregs imemData dmemRdata = (pc, dmemPort <$> inMem)
++  SNat n -> Signal dom Value -> Signal dom Value -> Signal dom Bool ->
++  (Signal dom Value, Signal dom (Value, BitVector 4, Value))
++riscv nregs imemData dmemRdata dmemReady = (pc, dmemPort <$> inMem)
+   where
+     -- BEGIN-CORE
+-    -- Pipeline registers, named for the stage they feed (Nothing: a bubble). IF and ID hold on a stall, but a redirect
+-    -- (by the jump in MEM, decided in EX) takes precedence, squashing IF, ID and EX.
+-    pc = regEn 0 (redirecting .||. not <$> stall) (fromMaybe <$> pc + 4 <*> redirect)
++    -- Pipeline registers, named for the stage they feed (Nothing: a bubble). All hold unless the pipeline advances (it
++    -- doesn't while MEM waits for the data memory). IF and ID hold on a stall, but a redirect (by the jump in MEM,
++    -- decided in EX) takes precedence, squashing IF, ID and EX.
++    advance = dmemReady .||. not . accessing <$> inMem
++    fetch = advance .&&. (redirecting .||. not <$> stall)
++    pc = regEn 0 fetch (fromMaybe <$> pc + 4 <*> redirect)
+     redirecting = isJust <$> redirect
+-    idValid = regEn False (redirecting .||. not <$> stall) (not <$> redirecting)
+-    idPayload = delayEn undefined (not <$> (stall .||. redirecting)) (bundle (pc, imemData))
++    idValid = regEn False fetch (not <$> redirecting)
++    idPayload = delayEn undefined (advance .&&. not <$> (stall .||. redirecting)) (bundle (pc, imemData))
+     inId = mux idValid (Just <$> idPayload) (pure Nothing)
+-    inEx = register Nothing (mux (isJust <$> redirect .||. stall) (pure Nothing) decoded)
+-    redirect = register Nothing (mux redirecting (pure Nothing) exRedirect)
+-    inMem = register Nothing (mux redirecting (pure Nothing) toMem)
+-    inWb = register Nothing (fmap . memory <$> dmemRdata <*> inMem)
++    inEx = regEn Nothing advance (mux (isJust <$> redirect .||. stall) (pure Nothing) decoded)
++    redirect = regEn Nothing advance (mux redirecting (pure Nothing) exRedirect)
++    inMem = regEn Nothing advance (mux redirecting (pure Nothing) toMem)
++    inWb = regEn Nothing advance (fmap . memory <$> dmemRdata <*> inMem)
+     regs = delay (replicate nregs undefined) (writeReg <$> inWb <*> regs)
+     -- ID
+     decoded = fmap . decode <$> (readReg <$> regs <*> inWb) <*> inId
+@@ -242,10 +252,11 @@
+ -- END-CORE
+ -- END-COMPONENT
+ 
+-topEntity :: Clock Dom -> Reset Dom ->
+-  Signal Dom Value -> Signal Dom Value -> (Signal Dom Value, Signal Dom (Value, BitVector 4, Value))
++topEntity :: Clock Dom -> Reset Dom -> Signal Dom Value -> Signal Dom Value -> Signal Dom Bool ->
++  (Signal Dom Value, Signal Dom (Value, BitVector 4, Value))
+ topEntity clk rst = exposeClockResetEnable (riscv d16) clk rst enableGen
+ {-# ANN topEntity (Synthesize {t_name = "riscv_dut",
+-  t_inputs = [PortName "clk", PortName "reset", PortName "imem_data", PortName "dmem_rdata"],
++  t_inputs = [PortName "clk", PortName "reset", PortName "imem_data", PortName "dmem_rdata",
++              PortName "dmem_ready"],
+   t_output = PortProduct "" [PortName "imem_addr",
+                              PortProduct "" [PortName "dmem_addr", PortName "dmem_wstrb", PortName "dmem_wdata"]]}) #-}

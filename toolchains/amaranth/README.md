@@ -62,6 +62,8 @@ python designs/ring/amaranth/ring.py out/gen   # the design's __main__ writes ge
   logic on `ClockSignal()`. The `@low-power` variant (`designs/ring/amaranth@low-power/`) wraps each stop's packet
   register in its own `Module` under `EnableInserter`: its netlist matches `systemverilog@low-power`. Make the
   enable a `Signal` (not an expression), or its logic is copied into each submodule as extra ports.
+  `elaborate` may return `EnableInserter(en)(m)` with `en` computed inside `m` (riscv-change's whole-pipeline hold):
+  every `sync` register gets the enable, the domain's reset still overrides it, and `Memory` write ports are gated too.
 
 ## Makerchip integration notes
 

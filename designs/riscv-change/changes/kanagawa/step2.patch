@@ -1,0 +1,165 @@
+diff -ruN 1/riscv.k 2/riscv.k
+--- 1/riscv.k	2026-12-10 00:31:44.426774882 -0500
++++ 2/riscv.k	2026-12-10 00:34:39.195502956 -0500
+@@ -1,4 +1,4 @@
+-// The five-stage RV32I/RV32E pipeline (../SPEC.md) in Kanagawa, its register count NREGS a class template parameter. The pipeline registers and the register file are class
++// The five-stage RV32I/RV32E pipeline with Zba and Zbb (../SPEC.md) in Kanagawa, its register count NREGS a class template parameter. The pipeline registers and the register file are class
+ // members, and a method, tick, computes one cycle combinationally, the caller calling it every cycle, and the memories
+ // are callbacks. As for the ring (toolchains/kanagawa/README.md), the spec's
+ // cycle-level pipeline is RTL in Kanagawa syntax: the compiler's own pipelining schedules a thread's operations
+@@ -7,6 +7,8 @@
+ 
+ // BEGIN-COMPONENT
+ // BEGIN-CORE
++import data.bits
++
+ enum Opcode : uint7
+ {
+     LOAD     = 0b0000011,
+@@ -21,7 +23,12 @@
+     JAL      = 0b1101111
+ }
+ 
+-enum AluOp : uint3 { ADD, SLL, SLT, SLTU, XOR, SR, OR, AND }
++enum AluOp : uint5
++{
++    ADD, SUB, SLL, SLT, SLTU, XOR, SRL, SRA, OR, AND,
++    SH1ADD, SH2ADD, SH3ADD,                                                                  // Zba
++    ANDN, ORN, XNOR, CLZ, CTZ, CPOP, MAX, MAXU, MIN, MINU, SEXT_B, SEXT_H, ZEXT_H, ROL, ROR, ORC_B, REV8  // Zbb
++}
+ 
+ enum BranchOp : uint3 { BEQ = 0, BNE = 1, BLT = 4, BGE = 5, BLTU = 6, BGEU = 7 }
+ 
+@@ -50,7 +57,7 @@
+     uint32 pc;
+     Opcode op;
+     uint3 funct3;
+-    bool alt;  // SUB/SRA (instr[30])
++    AluOp alu_op;  // For OP and OP-IMM.
+     index_t<NREGS> rd;
+     index_t<NREGS> rs1;
+     index_t<NREGS> rs2;
+@@ -93,6 +100,38 @@
+          : Format::None;
+ }
+ 
++// An OP or OP-IMM instruction's ALU operation, from funct3 and funct7 (OP-IMM's unary operations by the rs2 field
++// too). Other encodings are unspecified.
++inline AluOp decode_alu_op(Opcode op, RType r)
++{
++    const uint3 f3 = r.funct3;
++    // OP-IMM's funct7 is immediate bits, but for its shifts and the operations encoded like them.
++    const uint7 f7 = op == Opcode::OP || f3 == 1 || f3 == 5 ? r.funct7 : 0;
++    const bool imm = op == Opcode::OP_IMM;
++    AluOp result;
++    switch (f7)
++    {
++    case 0b0100000:
++        result = mux(f3, AluOp::SUB, AluOp::SLL, AluOp::SLT, AluOp::SLTU, AluOp::XNOR, AluOp::SRA, AluOp::ORN, AluOp::ANDN);
++        break;
++    case 0b0110000:
++        result = f3 == 5 ? AluOp::ROR
++               : !imm ? AluOp::ROL
++               : mux(cast<uint3>(r.rs2), AluOp::CLZ, AluOp::CTZ, AluOp::CPOP, AluOp::CLZ,
++                     AluOp::SEXT_B, AluOp::SEXT_H, AluOp::CLZ, AluOp::CLZ);
++        break;
++    case 0b0000101: result = mux(cast<uint2>(f3), AluOp::MIN, AluOp::MINU, AluOp::MAX, AluOp::MAXU); break;
++    case 0b0010000: result = mux(cast<uint2>(f3 >> 1), AluOp::ADD, AluOp::SH1ADD, AluOp::SH2ADD, AluOp::SH3ADD); break;
++    case 0b0000100: result = AluOp::ZEXT_H; break;
++    case 0b0010100: result = AluOp::ORC_B; break;
++    case 0b0110100: result = AluOp::REV8; break;
++    default:
++        result = mux(f3, AluOp::ADD, AluOp::SLL, AluOp::SLT, AluOp::SLTU, AluOp::XOR, AluOp::SRL, AluOp::OR, AluOp::AND);
++        break;
++    }
++    return result;
++}
++
+ // Decode, but for the register values, narrowing register indices to NREGS's.
+ template <auto NREGS>
+ inline Decoded<NREGS> decode(Fetched f)
+@@ -104,7 +143,7 @@
+     d.pc = f.pc;
+     d.op = op;
+     d.funct3 = i.r.funct3;
+-    d.alt = (i.r.funct7 >> 5) == 1 && (op == Opcode::OP || i.r.funct3 == AluOp::SR);
++    d.alu_op = decode_alu_op(op, i.r);
+     d.rd = fmt == Format::S || fmt == Format::B || fmt == Format::None ? 0 : i.r.rd;
+     d.rs1 = fmt == Format::U || fmt == Format::J || fmt == Format::None ? 0 : i.r.rs1;
+     d.rs2 = fmt == Format::R || fmt == Format::S || fmt == Format::B ? i.r.rs2 : 0;
+@@ -130,20 +169,57 @@
+          : val;
+ }
+ 
+-inline uint32 alu(AluOp op, bool alt, uint32 a, uint32 b)
++// Each byte all ones if nonzero.
++inline uint32 orc_b(uint32 a)
++{
++    const auto bytes = cast<uint8[4]>(a);
++    uint8[4] result;
++    static for (const auto i : 4)
++    {
++        result[i] = bytes[i] == 0 ? 0 : 0xFF;
++    }
++    return cast<uint32>(result);
++}
++
++inline uint32 alu(AluOp op, uint32 a, uint32 b)
+ {
+     const uint5 shamt = b;
++    const bool lt = cast<int32>(a) < cast<int32>(b);
++    const auto msb = highest_one(a);  // (A call's result can't be member-accessed directly.)
++    const auto lsb = lowest_one(a);
+     uint32 result;
+     switch (op)
+     {
+-    case AluOp::ADD:  result = alt ? a - b : a + b; break;
+-    case AluOp::SLL:  result = a << shamt; break;
+-    case AluOp::SLT:  result = cast<uint1>(cast<int32>(a) < cast<int32>(b)); break;
+-    case AluOp::SLTU: result = cast<uint1>(a < b); break;
+-    case AluOp::XOR:  result = a ^ b; break;
+-    case AluOp::SR:   result = alt ? cast<uint32>(cast<int32>(a) >> shamt) : a >> shamt; break;
+-    case AluOp::OR:   result = a | b; break;
+-    case AluOp::AND:  result = a & b; break;
++    case AluOp::ADD:    result = a + b; break;
++    case AluOp::SUB:    result = a - b; break;
++    case AluOp::SLL:    result = a << shamt; break;
++    case AluOp::SLT:    result = cast<uint1>(lt); break;
++    case AluOp::SLTU:   result = cast<uint1>(a < b); break;
++    case AluOp::XOR:    result = a ^ b; break;
++    case AluOp::SRL:    result = a >> shamt; break;
++    case AluOp::SRA:    result = cast<uint32>(cast<int32>(a) >> shamt); break;
++    case AluOp::OR:     result = a | b; break;
++    case AluOp::AND:    result = a & b; break;
++    case AluOp::SH1ADD: result = (a << 1) + b; break;
++    case AluOp::SH2ADD: result = (a << 2) + b; break;
++    case AluOp::SH3ADD: result = (a << 3) + b; break;
++    case AluOp::ANDN:   result = a & ~b; break;
++    case AluOp::ORN:    result = a | ~b; break;
++    case AluOp::XNOR:   result = ~(a ^ b); break;
++    case AluOp::CLZ:    result = msb.is_valid ? 31 - msb.value : 32; break;
++    case AluOp::CTZ:    result = lsb.is_valid ? lsb.value : 32; break;
++    case AluOp::CPOP:   result = pop_count(a); break;
++    case AluOp::MAX:    result = lt ? b : a; break;
++    case AluOp::MAXU:   result = a < b ? b : a; break;
++    case AluOp::MIN:    result = lt ? a : b; break;
++    case AluOp::MINU:   result = a < b ? a : b; break;
++    case AluOp::SEXT_B: result = sext(cast<uint8>(a)); break;
++    case AluOp::SEXT_H: result = sext(cast<uint16>(a)); break;
++    case AluOp::ZEXT_H: result = cast<uint16>(a); break;
++    case AluOp::ROL:    result = rotl(a, shamt); break;
++    case AluOp::ROR:    result = rotr(a, shamt); break;
++    case AluOp::ORC_B:  result = orc_b(a); break;
++    case AluOp::REV8:   result = reverse_bytes(a); break;
+     }
+     return result;
+ }
+@@ -170,7 +246,7 @@
+          : ex.op == Opcode::AUIPC ? ex.pc + ex.imm
+          : ex.op == Opcode::JAL || ex.op == Opcode::JALR ? ex.pc + 4
+          : ex.op == Opcode::LOAD || ex.op == Opcode::STORE ? a + ex.imm
+-         : alu(cast<AluOp>(ex.funct3), ex.alt, a, ex.op == Opcode::OP ? b : ex.imm);
++         : alu(ex.alu_op, a, ex.op == Opcode::OP ? b : ex.imm);
+ }
+ 
+ // Where a taken branch or jump redirects fetch.

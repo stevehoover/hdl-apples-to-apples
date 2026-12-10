@@ -121,6 +121,17 @@ cd work && scala-cli run --jvm 17 --server=false --workspace . designs/ring/dfhd
   - An `if` expression as a *named* argument (`Decoded(rd = if (c) x else y)`) fails with "Found unexpected DFHDL
     boolean to Scala boolean conversion"; `c.sel(x, y)` works (positional `if` arguments compile).
   - `Encoded.Manual(7)` cases take Scala `Int`s (`case Load extends Opcode(0x03)`); `d"7'h03"` is rejected.
+- From the RISC-V change study (`designs/riscv-change/dfhdl/`), in 0.23.3:
+  - **A struct field can't be sized by an `Int <> CONST` parameter.** A field `UInt[W.type]` with `val W: Int <> CONST
+    = clog2(N)` compiles, but elaboration crashes (`None.get` in `DFType.widthUNSAFE`, from `StateAnalysis`) once a
+    field is read; and `UInt.until(N)` of a `CONST` is typed `UInt[Int]`, which a `UInt[CLog2[N.type]]` field
+    rejects. So `nregs` is a Scala `Int` constructor parameter (no SV `parameter`), with the structs declared in the
+    design body and their fields typed `UInt[idxW.type]` for a Scala `val idxW = clog2(nregs)`.
+  - Bit patterns with wildcards and `_` separators work as `match` cases (`case b"0110000_?????_..._0010011" =>`),
+    emitted as `case (i) inside` (fine for Verilator and yosys-slang): a decode table.
+  - The "two different patches" crash above also hits `case Base => alu` in a `match` expression; a `match`
+    *statement* assigning a `VAR` (`case Base => result := alu`) works.
+  - Slicing a `UInt` gives a `UInt` (`a(15, 0).resize(32)`, no `.uint`).
   - A register vector with dynamic-index writes (`regs(wb.rd).din := ...`) works; with two dynamic reads it's emitted
     as a packed array (`logic [31:0][31:0] regs`). Output is very readable: one `always_comb` for the combinational
     logic, one `always_ff` per domain, structs as `typedef struct packed` and enums as `typedef enum`.

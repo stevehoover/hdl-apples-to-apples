@@ -1,0 +1,53 @@
+diff -ruN 3/riscv.c 4/riscv.c
+--- 3/riscv.c	2026-12-10 00:42:37.909198328 -0500
++++ 4/riscv.c	2026-12-10 00:47:53.284493117 -0500
+@@ -74,6 +74,8 @@
+   uint3_t funct3;
+   uint32_t result;  // The ALU result, link address or load/store address.
+   uint32_t store_data;
++  uint1_t taken;  // A taken branch, JAL or JALR: redirects fetch to target, from MEM.
++  uint32_t target;
+ } mem_t;
+ 
+ typedef struct wb_t {
+@@ -271,13 +273,15 @@
+   static wb_t wb;
+   static uint32_t regs[NREGS];
+ 
+-  // MEM
++  // MEM; a taken control transfer here redirects fetch, squashing the instructions in IF, ID and EX.
+   uint32_t addr = mem.result;
+   uint32_t data = mem.store_data;
+   uint2_t offset = addr(1, 0);
+   uint2_t size = mem.funct3;  // (Truncated: funct3[1:0].)
+   wb_t to_wb = {.valid = mem.valid, .reg_write = mem.reg_write, .rd = mem.rd,
+                 .result = mem.is_load ? load_extend(mem.funct3, offset, dmem_rdata) : addr};
++  uint1_t redirect = mem.valid & mem.taken;
++  uint32_t target = mem.target;
+   // END-CORE
+   o.imem_addr = pc;  // IF
+   o.dmem_addr = mem.result;
+@@ -289,10 +293,12 @@
+   // EX
+   uint32_t a = forward(ex.rs1, ex.rs1_val, wb);
+   uint32_t b = forward(ex.rs2, ex.rs2_val, wb);
+-  uint1_t redirect = ex.valid & (ex.is_jal | ex.is_jalr | (ex.is_branch & branch_taken(ex.funct3, a, b)));
+-  uint32_t target = ex.is_jalr ? (a + ex.imm) & 0xFFFFFFFE : ex.pc + ex.imm;
++  uint1_t taken = ex.is_jal | ex.is_jalr | (ex.is_branch & branch_taken(ex.funct3, a, b));
+   mem_t to_mem = {.valid = ex.valid, .reg_write = ex.reg_write, .is_load = ex.is_load, .is_store = ex.is_store,
+-                  .rd = ex.rd, .funct3 = ex.funct3, .store_data = b};
++                  .rd = ex.rd, .funct3 = ex.funct3, .store_data = b, .taken = taken, .target = mem.target};
++  if (taken) {  // (Else target holds.)
++    to_mem.target = ex.is_jalr ? (a + ex.imm) & 0xFFFFFFFE : ex.pc + ex.imm;
++  }
+   if (ex.is_load | ex.is_store) {
+     to_mem.result = a + ex.imm;
+   } else if (ex.is_jal | ex.is_jalr) {
+@@ -322,6 +328,7 @@
+   regs[0] = 0;  // (Never written, but synthesis can't tell; as a constant, it has no flops.)
+   wb = to_wb;
+   mem = to_mem;
++  mem.valid = to_mem.valid & !redirect;
+   ex = dec;
+   ex.valid = dec.valid & !stall & !redirect;
+   if (redirect) {

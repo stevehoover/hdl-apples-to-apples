@@ -24,6 +24,9 @@ Designs so far (findings across them: [ANALYSIS.md](ANALYSIS.md)):
   measure composition: modularity and the code spent stitching sub-blocks together ([spec](designs/jpeg-idct2d/SPEC.md),
   [results](designs/jpeg-idct2d/RESULTS.md); [spec](designs/jpeg-output/SPEC.md),
   [results](designs/jpeg-output/RESULTS.md)).
+- **riscv-change**: each language's RISC-V core changed in five steps (a size parameter, added and removed logic, a
+  deeper pipeline, a pipeline-wide hold): how hard a language makes changing existing code
+  ([spec](designs/riscv-change/SPEC.md)).
 - **jpeg-decoder**: the whole decoder, replacing its top module, each language reusing its own jpeg-input,
   jpeg-idct2d and jpeg-output and adding the entropy decoding, with Huffman tables generated from the JPEG
   standard's definitions: composition at scale ([spec](designs/jpeg-decoder/SPEC.md),

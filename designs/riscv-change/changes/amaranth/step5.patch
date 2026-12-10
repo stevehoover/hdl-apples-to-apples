@@ -1,0 +1,54 @@
+diff -ruN 4/riscv.py 5/riscv.py
+--- 4/riscv.py	2026-12-09 23:47:13.564941417 -0500
++++ 5/riscv.py	2026-12-09 23:49:20.347631432 -0500
+@@ -7,7 +7,7 @@
+ from amaranth.back import verilog
+ 
+ # BEGIN-COMPONENT
+-from amaranth import C, Cat, Module, Mux, Signal
++from amaranth import C, Cat, EnableInserter, Module, Mux, Signal
+ from amaranth.lib import data, enum, wiring
+ from amaranth.lib.memory import Memory
+ from amaranth.lib.wiring import In, Out
+@@ -131,7 +131,8 @@
+ 
+ class RiscV(wiring.Component):
+     imem: Out(wiring.Signature({"addr": Out(32), "data": In(32)}))
+-    dmem: Out(wiring.Signature({"addr": Out(32), "wstrb": Out(4), "wdata": Out(32), "rdata": In(32)}))
++    dmem: Out(wiring.Signature({"addr": Out(32), "wstrb": Out(4), "wdata": Out(32), "rdata": In(32),
++                                    "ready": In(1)}))
+ 
+     def __init__(self, nregs=32):
+         self.nregs = nregs
+@@ -358,8 +359,13 @@
+         ]
+         with m.If(transfer):
+             m.d.sync += mem.target.eq(target)
++
++        # A load or store in MEM waiting for dmem holds the whole pipeline: its sync domain (every register above, and
++        # the register file's write) is enabled only when none is.
++        advance = Signal()
++        m.d.comb += advance.eq(~(mem_valid & (mem.load | mem.store) & ~self.dmem.ready))
++        return EnableInserter(advance)(m)
+         # END-CORE
+-        return m
+ # END-COMPONENT
+ 
+ 
+@@ -373,6 +379,7 @@
+     dmem_wstrb: Out(4)
+     dmem_wdata: Out(32)
+     dmem_rdata: In(32)
++    dmem_ready: In(1)
+ 
+     def elaborate(self, platform):
+         m = Module()
+@@ -382,7 +389,7 @@
+         m.d.comb += [
+             self.imem_addr.eq(cpu.imem.addr), cpu.imem.data.eq(self.imem_data),
+             self.dmem_addr.eq(cpu.dmem.addr), self.dmem_wstrb.eq(cpu.dmem.wstrb), self.dmem_wdata.eq(cpu.dmem.wdata),
+-            cpu.dmem.rdata.eq(self.dmem_rdata),
++            cpu.dmem.rdata.eq(self.dmem_rdata), cpu.dmem.ready.eq(self.dmem_ready),
+         ]
+         return m
+ 

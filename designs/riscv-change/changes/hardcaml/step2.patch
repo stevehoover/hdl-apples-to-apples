@@ -1,0 +1,112 @@
+diff -ruN 1/riscv.ml 2/riscv.ml
+--- 1/riscv.ml	2026-12-09 23:54:45.629810094 -0500
++++ 2/riscv.ml	2026-12-09 23:57:18.309415852 -0500
+@@ -1,5 +1,5 @@
+-(* The five-stage RV32I pipeline (../SPEC.md) in Hardcaml, with a parameterized register count. Prints the Verilog
+-   of RV32E's. *)
++(* The five-stage pipelined RV32I core with Zba and Zbb (../SPEC.md) in Hardcaml, for any register count. Prints
++   the Verilog of RV32E's. *)
+ (* BEGIN-COMPONENT *)
+ open! Core
+ open Hardcaml
+@@ -54,6 +54,31 @@
+     }
+ end
+ 
++(* Variants of OP and of OP-IMM's shifts (funct3 001 and 101), one-hot, with their funct7s (funct3 then selects the
++   operation; base RV32I's funct7 is 0). *)
++module Funct7 = struct
++  type 'a t =
++    { alt : 'a (* sub, sra(i); andn, orn, xnor (and, or, xor with the operand inverted) *)
++    ; shadd : 'a (* sh1add, sh2add, sh3add *)
++    ; minmax : 'a
++    ; zext : 'a (* zext.h *)
++    ; rot : 'a (* rol, ror(i); in OP-IMM's funct3 001, clz, ctz, cpop, sext.b, sext.h (rs2 selects) *)
++    ; orc : 'a (* orc.b *)
++    ; rev8 : 'a
++    }
++  [@@deriving hardcaml]
++
++  let codes =
++    { alt = 0b0100000
++    ; shadd = 0b0010000
++    ; minmax = 0b0000101
++    ; zext = 0b0000100
++    ; rot = 0b0110000
++    ; orc = 0b0010100
++    ; rev8 = 0b0110100
++    }
++end
++
+ (* The contents of the pipeline registers. *)
+ module Fetched = struct
+   type 'a t =
+@@ -77,7 +102,7 @@
+       { pc : 'a [@bits 32]
+       ; kind : 'a Kind.t
+       ; funct3 : 'a [@bits 3]
+-      ; alt : 'a (* SUB, SRA, SRAI *)
++      ; funct7 : 'a Funct7.t
+       ; imm : 'a [@bits 32]
+       ; rd : 'a [@bits reg_bits]
+       ; rs1 : 'a [@bits reg_bits]
+@@ -143,6 +168,7 @@
+     in
+     let rs2 = reg_if (kind.op |: kind.store |: kind.branch) 20 in
+     let funct3 = instr.:[14, 12] in
++    let has_funct7 = kind.op |: (kind.op_imm &: (funct3.:[1, 0] ==:. 0b01)) in
+     let imm =
+       let sext x = sresize x 32 in
+       mux2 kind.store (sext (instr.:[31, 25] @: instr.:[11, 7]))
+@@ -172,7 +198,7 @@
+           { Decoded.pc = id.value.pc
+           ; kind
+           ; funct3
+-          ; alt = instr.:[30, 30] &: (kind.op |: (funct3 ==:. 0b101))
++          ; funct7 = Funct7.map Funct7.codes ~f:(fun code -> has_funct7 &: (instr.:[31, 25] ==:. code))
+           ; imm
+           ; rd
+           ; rs1
+@@ -192,17 +218,35 @@
+     let a = forward e.rs1 e.rs1_val in
+     let b = forward e.rs2 e.rs2_val in
+     let op_b = mux2 e.kind.op b e.imm in
++    let f7 = e.funct7 in
+     let shift f = log_shift f a op_b.:[4, 0] in
++    let logic_b = mux2 f7.alt ~:op_b op_b in
++    let sh_add n = sll a n +: op_b in
++    let count f = uresize (f a) 32 in
++    (* clz, ctz, cpop, sext.b, sext.h, by rs2 (the immediate's low bits). *)
++    let unary =
++      mux2 e.imm.:[2, 2]
++        (mux2 e.imm.:[0, 0] (sresize a.:[15, 0] 32) (sresize a.:[7, 0] 32))
++        (mux e.imm.:[1, 0] [ count leading_zeros; count trailing_zeros; count popcount ])
++    in
++    let bytes = split_msb ~part_width:8 a in
+     let alu =
+       mux e.funct3
+-        [ mux2 e.alt (a -: op_b) (a +: op_b)
+-        ; shift sll
+-        ; uresize (a <+ op_b) 32
++        [ mux2 f7.alt (a -: op_b) (a +: op_b)
++        ; mux2 (f7.rot &: e.kind.op) (shift rotl) @@ mux2 f7.rot unary @@ shift sll
++        ; mux2 f7.shadd (sh_add 1) (uresize (a <+ op_b) 32)
+         ; uresize (a <: op_b) 32
+-        ; a ^: op_b
+-        ; mux2 e.alt (shift sra) (shift srl)
+-        ; a |: op_b
+-        ; a &: op_b
++        ; mux2 f7.minmax (mux2 (a <+ op_b) a op_b)
++          @@ mux2 f7.shadd (sh_add 2)
++          @@ mux2 f7.zext (uresize a.:[15, 0] 32)
++          @@ (a ^: logic_b)
++        ; mux2 f7.minmax (mux2 (a <: op_b) a op_b)
++          @@ mux2 f7.rot (shift rotr)
++          @@ mux2 f7.orc (concat_msb (List.map bytes ~f:(fun byte -> repeat (byte <>:. 0) 8)))
++          @@ mux2 f7.rev8 (concat_lsb bytes)
++          @@ mux2 f7.alt (shift sra) (shift srl)
++        ; mux2 f7.minmax (mux2 (a <+ op_b) op_b a) @@ mux2 f7.shadd (sh_add 3) (a |: logic_b)
++        ; mux2 f7.minmax (mux2 (a <: op_b) op_b a) (a &: logic_b)
+         ]
+     in
+     let taken = mux e.funct3 [ a ==: b; a <>: b; gnd; gnd; a <+ b; a >=+ b; a <: b; a >=: b ] in
