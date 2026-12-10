@@ -148,6 +148,6 @@ Compiling takes about 1 s. New gotchas are in `toolchains/pyrope/README.md`.
 | | pyrope | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 10,651 / 2,889 / 369 / 10,810 / 10,810 | 11,975 / 3,873 / 398 / 12,123 / 12,123 |
-| sky130 area (µm²) / flops | 1,249,774 / 30,123 | 1,262,318 / 30,116 |
+| sky130 area (µm²) / flops | 1,306,596 / 30,123 | 1,262,318 / 30,116 |
 | Logic depth | 38 | 35 |
-| Power / tool-gated power (mW) | 166.2161 / 35.5309 | 174.978 / 47.338 |
+| Power / tool-gated power (mW) | 153.667 / 24.0251 | 174.978 / 47.338 |

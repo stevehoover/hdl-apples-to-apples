@@ -122,6 +122,6 @@ results show). The new stages' enables needed care (C order, below). Other diffe
 | | pipelinec | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 11,781 / 2,886 / 367 / 12,219 / 12,227 | 11,975 / 3,873 / 398 / 12,123 / 12,123 |
-| sky130 area (µm²) / flops | 1,270,072 / 30,109 | 1,262,318 / 30,116 |
+| sky130 area (µm²) / flops | 1,326,367 / 30,109 | 1,262,318 / 30,116 |
 | Logic depth | 34 | 35 |
-| Power / tool-gated power (mW) | 169.485 / 37.6298 | 174.978 / 47.338 |
+| Power / tool-gated power (mW) | 154.1588 / 24.5709 | 174.978 / 47.338 |

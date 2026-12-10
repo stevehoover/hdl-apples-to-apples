@@ -126,6 +126,6 @@ gotchas, all now in `toolchains/pymtl3/README.md`:
 | | pymtl3 | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 12,905 / 3,059 / 452 / 13,424 / 13,631 | 11,975 / 3,873 / 398 / 12,123 / 12,123 |
-| sky130 area (µm²) / flops | 1,264,918 / 30,118 | 1,262,318 / 30,116 |
+| sky130 area (µm²) / flops | 1,326,387 / 30,118 | 1,262,318 / 30,116 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 179.5256 / 35.8445 | 174.978 / 47.338 |
+| Power / tool-gated power (mW) | 154.5224 / 23.4283 | 174.978 / 47.338 |

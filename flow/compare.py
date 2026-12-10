@@ -209,9 +209,11 @@ def compare(design, hdl, out, sim_only=False, tb_name=None):
         if not ok:
             continue
         res[f"fanout_buffers{tag}"] = buffer_fanout(unbuffered, out / f"netlist{tag}.json")
+        # (opt_clean -purge drops the JSON's alias net names, which write_verilog would otherwise emit, one assign
+        # each: millions, for a generator that names every expression, e.g. Spade's jpeg-decoder.)
         ok, _, txt = run(["yosys", "-p", f"read_liberty -lib {LIB}; read_json {out / f'netlist{tag}.json'}; "
-                          f"write_verilog -noattr {out / f'netlist{tag}.v'}; hierarchy -top {top}; stat -liberty {LIB}"],
-                         out / f"stat_sky130{tag}.log")
+                          f"opt_clean -purge; write_verilog -noattr {out / f'netlist{tag}.v'}; hierarchy -top {top}; "
+                          f"stat -liberty {LIB}"], out / f"stat_sky130{tag}.log")
         (out / f"netlist{tag}.json").unlink()
         if tag:
             unbuffered.unlink()

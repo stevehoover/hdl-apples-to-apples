@@ -841,14 +841,14 @@
     "tokens": 367
    }
   },
-  "build_s": 334.63,
+  "build_s": 344.19,
   "version": "PipelineC 3354a75",
   "generated": {
    "lines": 108399,
    "chars": 9763525,
-   "tokens": 3778451
+   "tokens": 3773252
   },
-  "verilate_s": 388.78,
+  "verilate_s": 367.99,
   "sim": "PASS",
   "tb_metrics": {
    "images": 5,
@@ -871,22 +871,24 @@
    "reset_bits": 975,
    "enable_bits": 46582
   },
-  "sky130_cells": 88490,
-  "sky130_area_um2": 1270071.849599,
+  "fanout_buffers": 7754,
+  "sky130_cells": 97703,
+  "sky130_area_um2": 1326367.091199,
   "flops": 30109,
   "clock_gates": 0,
   "gate_sim": "PASS",
-  "critical_path_ns": 166.61,
-  "power_mw": 169.485,
-  "sky130_cg_cells": 89717,
-  "sky130_cg_area_um2": 1011228.5984,
+  "critical_path_ns": 13.088,
+  "power_mw": 154.1588,
+  "fanout_buffers_cg": 5291,
+  "sky130_cg_cells": 97486,
+  "sky130_cg_area_um2": 1050961.7056,
   "flops_cg": 30109,
   "clock_gates_cg": 1806,
   "gate_sim_cg": "PASS",
-  "critical_path_cg_ns": 239.073,
-  "power_cg_mw": 37.6298,
+  "critical_path_cg_ns": 12.99,
+  "power_cg_mw": 24.5709,
   "logic_depth": 34,
-  "ice40_luts": 37472
+  "ice40_luts": 37458
  },
  {
   "hdl": "pymtl3",
@@ -927,14 +929,14 @@
     "tokens": 452
    }
   },
-  "build_s": 0.98,
+  "build_s": 0.87,
   "version": "PyMTL3 3.1.17",
   "generated": {
    "lines": 3217,
    "chars": 88069,
    "tokens": 42090
   },
-  "verilate_s": 17.65,
+  "verilate_s": 16.1,
   "sim": "PASS",
   "tb_metrics": {
    "images": 5,
@@ -959,20 +961,22 @@
    "reset_bits": 809,
    "enable_bits": 2084
   },
-  "sky130_cells": 91444,
-  "sky130_area_um2": 1264918.156799,
+  "fanout_buffers": 8188,
+  "sky130_cells": 99632,
+  "sky130_area_um2": 1326387.110399,
   "flops": 30118,
   "clock_gates": 0,
   "gate_sim": "PASS",
-  "critical_path_ns": 1312.61,
-  "power_mw": 179.5256,
-  "sky130_cg_cells": 90534,
-  "sky130_cg_area_um2": 994856.6464,
+  "critical_path_ns": 13.237,
+  "power_mw": 154.5224,
+  "fanout_buffers_cg": 5105,
+  "sky130_cg_cells": 95639,
+  "sky130_cg_area_um2": 1033180.9024,
   "flops_cg": 30118,
   "clock_gates_cg": 1806,
   "gate_sim_cg": "PASS",
-  "critical_path_cg_ns": 85.283,
-  "power_cg_mw": 35.8445,
+  "critical_path_cg_ns": 13.093,
+  "power_cg_mw": 23.4283,
   "logic_depth": 35,
   "ice40_luts": 20242
  },
@@ -1008,14 +1012,14 @@
     "tokens": 369
    }
   },
-  "build_s": 0.59,
+  "build_s": 0.67,
   "version": "LiveHD c28a3f533 (2026-11-27)",
   "generated": {
    "lines": 7508,
    "chars": 228064,
    "tokens": 114871
   },
-  "verilate_s": 41.42,
+  "verilate_s": 39.31,
   "sim": "PASS",
   "tb_metrics": {
    "images": 5,
@@ -1038,20 +1042,22 @@
    "reset_bits": 802,
    "enable_bits": 2418
   },
-  "sky130_cells": 88011,
-  "sky130_area_um2": 1249773.631999,
+  "fanout_buffers": 7569,
+  "sky130_cells": 95580,
+  "sky130_area_um2": 1306595.628799,
   "flops": 30123,
   "clock_gates": 0,
   "gate_sim": "PASS",
-  "critical_path_ns": 79.989,
-  "power_mw": 166.2161,
-  "sky130_cg_cells": 89909,
-  "sky130_cg_area_um2": 991413.344,
+  "critical_path_ns": 12.671,
+  "power_mw": 153.667,
+  "fanout_buffers_cg": 5126,
+  "sky130_cg_cells": 95035,
+  "sky130_cg_area_um2": 1029895.2512,
   "flops_cg": 30123,
   "clock_gates_cg": 1816,
   "gate_sim_cg": "PASS",
-  "critical_path_cg_ns": 79.522,
-  "power_cg_mw": 35.5309,
+  "critical_path_cg_ns": 13.962,
+  "power_cg_mw": 24.0251,
   "logic_depth": 38,
   "ice40_luts": 14456
  },
@@ -1097,14 +1103,14 @@
     "tokens": 670
    }
   },
-  "build_s": 3.24,
+  "build_s": 3.03,
   "version": "ROHD 0.7.6, Dart 3.14.1",
   "generated": {
    "lines": 9755,
    "chars": 190258,
    "tokens": 89938
   },
-  "verilate_s": 40.82,
+  "verilate_s": 36.75,
   "sim": "PASS",
   "tb_metrics": {
    "images": 5,
@@ -1127,20 +1133,22 @@
    "reset_bits": 854,
    "enable_bits": 46952
   },
-  "sky130_cells": 90927,
-  "sky130_area_um2": 1264027.302399,
+  "fanout_buffers": 8245,
+  "sky130_cells": 99172,
+  "sky130_area_um2": 1325924.166399,
   "flops": 30113,
   "clock_gates": 0,
   "gate_sim": "PASS",
-  "critical_path_ns": 1312.026,
-  "power_mw": 177.9745,
-  "sky130_cg_cells": 91499,
-  "sky130_cg_area_um2": 1006072.4032,
+  "critical_path_ns": 13.34,
+  "power_mw": 154.1807,
+  "fanout_buffers_cg": 5198,
+  "sky130_cg_cells": 96697,
+  "sky130_cg_area_um2": 1045094.8288,
   "flops_cg": 30113,
   "clock_gates_cg": 1821,
   "gate_sim_cg": "PASS",
-  "critical_path_cg_ns": 1315.406,
-  "power_cg_mw": 46.8167,
+  "critical_path_cg_ns": 13.229,
+  "power_cg_mw": 23.689,
   "logic_depth": 35,
   "ice40_luts": 37064
  },
@@ -1186,14 +1194,14 @@
     "tokens": 404
    }
   },
-  "build_s": 3.73,
+  "build_s": 3.5,
   "version": "Silice 1.0.11 '620487d'",
   "generated": {
    "lines": 6119,
    "chars": 146258,
    "tokens": 63345
   },
-  "verilate_s": 37.48,
+  "verilate_s": 33.54,
   "sim": "PASS",
   "tb_metrics": {
    "images": 5,
@@ -1216,20 +1224,22 @@
    "reset_bits": 831,
    "enable_bits": 1811
   },
-  "sky130_cells": 88042,
-  "sky130_area_um2": 1251401.443199,
+  "fanout_buffers": 8062,
+  "sky130_cells": 96104,
+  "sky130_area_um2": 1311924.489599,
   "flops": 30112,
   "clock_gates": 0,
   "gate_sim": "PASS",
-  "critical_path_ns": 78.904,
-  "power_mw": 164.7314,
-  "sky130_cg_cells": 91162,
-  "sky130_cg_area_um2": 995706.2112,
+  "critical_path_ns": 13.503,
+  "power_mw": 153.189,
+  "fanout_buffers_cg": 5192,
+  "sky130_cg_cells": 96354,
+  "sky130_cg_area_um2": 1034683.5936,
   "flops_cg": 30112,
   "clock_gates_cg": 1801,
   "gate_sim_cg": "PASS",
-  "critical_path_cg_ns": 96.19,
-  "power_cg_mw": 35.2198,
+  "critical_path_cg_ns": 13.332,
+  "power_cg_mw": 24.0137,
   "logic_depth": 35,
   "ice40_luts": 16578
  },

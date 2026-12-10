@@ -99,6 +99,6 @@ output in a `<::` tracker, as in jpeg-output: harmless. Build ~7 s.
 | | silice | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 11,978 / 3,610 / 404 / 12,198 / 12,388 | 11,975 / 3,873 / 398 / 12,123 / 12,123 |
-| sky130 area (µm²) / flops | 1,251,401 / 30,112 | 1,262,318 / 30,116 |
+| sky130 area (µm²) / flops | 1,311,924 / 30,112 | 1,262,318 / 30,116 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 164.7314 / 35.2198 | 174.978 / 47.338 |
+| Power / tool-gated power (mW) | 153.189 / 24.0137 | 174.978 / 47.338 |

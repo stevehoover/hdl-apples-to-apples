@@ -118,6 +118,6 @@ outputs by name, `CaseZ` for prefix matching.
 | | rohd | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 13,690 / 4,788 / 670 / 14,195 / 14,314 | 11,975 / 3,873 / 398 / 12,123 / 12,123 |
-| sky130 area (µm²) / flops | 1,264,027 / 30,113 | 1,262,318 / 30,116 |
+| sky130 area (µm²) / flops | 1,325,924 / 30,113 | 1,262,318 / 30,116 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 177.9745 / 46.8167 | 174.978 / 47.338 |
+| Power / tool-gated power (mW) | 154.1807 / 23.689 | 174.978 / 47.338 |
