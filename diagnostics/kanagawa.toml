@@ -1,0 +1,77 @@
+[undefined]
+mutation = "ring.k line 40: `exits = pkt.is_valid && ...` -> `exits = ptk.is_valid && ...`"
+bug_line = 40
+stage = "compiler"
+cites = "source"
+reported_line = 40
+level = 3
+message = """
+Error 1: /tmp/diag/kanagawa/undefined/ring/kanagawa/ring.k:40:32:
+   |
+40 |             const bool exits = ptk.is_valid && pkt.value.dest == i;
+   |                                ^
+Symbol name not in scope: `ptk`
+Perhaps you meant: `pkt`
+"""
+note = "Includes a \"did you mean\" suggestion. Followed by a note locating the template instantiation (line 52, `export Ring<4, 16>`, \"while compiling\"). ~1.8 s."
+
+[width]
+mutation = "ring.k line 40: `pkt.value.dest == i` -> `pkt.value.data == i` (the 16-bit data compared with the stop index; packets are forwarded whole)"
+bug_line = 40
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "Legal in Kanagawa: == compares mixed widths (as in Verilog); dest became unused and was optimized out of the ring registers. Verilator -Wall reports the same 31 warnings as the unmutated design, none about this. A forwarded-field variant (`_ring[i].value.dest = pkt.value.data;` added on line 45) also builds and lints clean: assignments narrow silently (toolchains/kanagawa/README.md). The generated SV has `// ring.k:39:30`-style comments, not `line directives, so lint couldn't cite the source anyway."
+
+[syntax]
+mutation = "ring.k line 46: the `}` closing the `static for` block removed"
+bug_line = 46
+stage = "compiler"
+cites = "source"
+reported_line = 21
+level = 1
+message = """
+Error 1: /tmp/diag/kanagawa/syntax/ring/kanagawa/ring.k:21:1:
+   |
+21 | class Ring
+   | ^^^^^^^^
+unexpected "class Ri"
+expecting "inline", "noinline", attribute specifier sequence, or type
+"""
+note = "Points to the start of the class (line 21), 25 lines above the bug, and says nothing about braces: the parser backtracks to the enclosing declaration and reports that it couldn't parse it (quoting an 8-character excerpt). One error."
+
+[paren]
+mutation = "ring.k line 38: `up_ring[(i + N - 1) % N]` -> `up_ring[(i + N - 1 % N]` (the closing `)` deleted)"
+bug_line = 38
+stage = "compiler"
+cites = "source"
+reported_line = 21
+level = 1
+message = """
+Error 1: /tmp/diag2/kanagawa/paren/ring/kanagawa/ring.k:21:1:
+   |
+21 | class Ring
+   | ^^^^^^^^
+unexpected "class Ri"
+expecting "inline", "noinline", attribute specifier sequence, or type
+"""
+note = "The same report as for the missing `}` (syntax): the parser backtracks to the enclosing class (line 21), 17 lines above the bug, and says nothing about parentheses. One error. ~1.3 s."
+
+[multiple]
+mutation = "ring.k: `result.in_ready[i] = !input[i].is_valid;` added after line 41 (line 42 in the mutated file), a second assignment to `in_ready[i]`"
+bug_line = 42
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "Legal in Kanagawa: statements are sequential and the last write wins, as in C++. No compiler warning; Verilator -Wall gives the same 31 warnings as without the bug, and Yosys `check` is clean. The testbench fails."
+
+[loop]
+mutation = "ring.k line 38: `up_ring[...]` -> `_ring[...]` (the ring register read directly, instead of the copy taken before the stops write it)"
+bug_line = 38
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "No loop results: a read of `_ring` after a write to it in the same call sees the write (toolchains/kanagawa/README.md), but stop 0 reads `_ring[3]` before stop 3 writes it, so the stops chain combinationally from 0 to 3. Silent everywhere (the same 31 lint warnings, Yosys `check` clean); the testbench fails."

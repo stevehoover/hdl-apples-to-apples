@@ -1,0 +1,232 @@
+name = "Silice"
+kind = "standalone"
+paradigms = ["rtl", "sequential"]
+replication = ["host-loop"]
+links = { repo = "https://github.com/sylefeb/Silice", docs = "https://github.com/sylefeb/Silice/blob/master/learn-silice/Documentation.md" }
+
+[features.payload-generic]
+level = 1
+how = "unit ring_stop(input auto up_data, input sameas(up_data) in_data, output sameas(up_data) dn_data, ...)"
+note = """Level 1: payloads are bit vectors, which features.toml caps at 1 (width-only genericity). `auto` ports take their width from the instantiating bindings and each instantiation specializes the unit; no \
+type parameter is declared. Payloads are bit vectors only (fields via `bitfield` views): groups can't be `auto`, and \
+named interfaces list their members."""
+evidence = "designs/ring/silice@generic/ring.si"
+
+[features.timing-abstraction]
+level = 2
+how = "{ stage0 -> stage1 -> stage2 }; algorithms: ++: steps, while loops compiled to FSM states"
+note = """Pipelines are language-level: `->` separates stages, assigned variables trickle down to later stages \
+automatically (with ^=, v=, vv= for cross-stage updates, and `stall`), so retiming means moving `->`. Algorithms \
+compile sequential code to FSMs by explicit, documented cycle rules; the compiler never schedules on its own. The \
+cycle-exact ring uses neither (always blocks)."""
+evidence = "https://github.com/sylefeb/Silice/blob/master/learn-silice/Documentation.md#pipelines"
+
+[features.flow-control]
+level = 2
+how = "inst <- (args); (outs) <- inst; isdone(inst); stall; (ring: plain valid signals)"
+note = """The compiler generates algorithm start/finish handshakes (run/done) for calls and joins, and stage validity \
+(bubbles on `stall`) for pipelines in algorithms. Data streams such as the ring's valid/ready are ordinary signals, \
+and pipelines in always blocks have no validity."""
+evidence = "https://github.com/sylefeb/Silice/blob/master/learn-silice/AlgoInOuts.md"
+
+[features.declarations]
+level = 1
+how = "uint$DW$ dest = up_valid ? up_dest : in_dest;  sameas(x) t = ...;"
+note = """Locals can be introduced where they're defined, with explicit types (or `sameas(v)`). `auto` is accepted by \
+the grammar for locals but fails to elaborate (only ports infer widths). Unit state is declared up front."""
+evidence = "designs/ring/silice/ring.si"
+
+[features.metaprogramming]
+level = 2
+how = "$$for i = 0, N-1 do ... stop_$i$<I=$i$>(...) ... $$end; $$W = widthof('in_data') // N"
+note = """A Lua preprocessor (full Lua with io/os) generates Silice source text, run again at each instantiation \
+with its parameters and port widths (widthof). It's text generation rather than circuit construction, but the \
+language is general-purpose with I/O."""
+evidence = "designs/ring/silice@generic/ring.si"
+
+[features.type-safety]
+level = 1
+how = "uint4 o = a;  // a: uint8, silently truncated"
+note = """Verilog width semantics: assignment truncation is silent (the linter's check is compiled out). Binding \
+width mismatches warn by default, and binding a wider `auto` source to a narrower slice is an error."""
+evidence = "https://github.com/sylefeb/Silice/blob/master/learn-silice/ExprBitWidth.md"
+
+[features.implicit-clock]
+level = 1
+how = "clock/reset are implicit in every unit; ring_stop s<@clk2,!rst2>(...) overrides"
+note = "Every unit receives its parent's clock and reset; reset initializers (`= 0`) become synchronous resets."
+evidence = "designs/ring/silice/ring.si"
+
+[features.clock-gating]
+level = 2
+how = "algorithm pipelines { ... -> ... }: stage registers load only in valid stages; clk_gate gate(...); pkt_reg r<@gclk>(...)"
+note = """In algorithm pipelines the compiler tracks each stage's validity (bubbles, stall), and trickled variables load \
+only when their stage is active: automatic, but enables, not gates. Clocks are uint1 signals that instances can be \
+bound to (<@gclk>), so explicit gating takes a clock-gate module imported from Verilog (no gate primitive): the \
+@low-power ring does that, since its always-block stops have no pipeline validity."""
+evidence = "toolchains/silice/README.md"
+
+[features.native-sim]
+level = 0
+how = "silice-make.py -b verilator (or icarus); __display/__finish in Silice testbenches"
+note = """Simulation runs the generated Verilog in Verilator or Icarus through Silice's board frameworks; testbenches \
+can be written in Silice itself (a main unit with __display/__finish), but there's no Silice-level simulator."""
+evidence = "https://github.com/sylefeb/Silice/blob/master/frameworks/boards/verilator"
+
+[learning]
+base = "C"
+base_relation = "imitates"
+vocabulary = { base = 29, new = 70 }
+grammar = { base = 13, new = 25 }
+grammar_items = [
+  "Unit definition with its port list: unit name(input T x, output T x(init), output! T y, interface-typed ports) <modifiers> { declarations and blocks }",
+  "Unit body blocks: always { }, always_before { }, always_after { }",
+  "Algorithm block: algorithm <autorun> { } (sequential code compiled to an FSM)",
+  "Power-up initializer declaration: T v(c) (vs T v = c, the reset value)",
+  "Sized literals: 8hff, 4b1010, 3d5",
+  "Part select: x[base, width]",
+  "Concatenation: {a, b}",
+  "Replication: {N{x}}",
+  "Modifier lists: <P=v, @clk, !rst, autorun> on instances, units and algorithms",
+  "Instantiation: unit_name inst<modifiers>(bindings)",
+  "Bindings: port <: expr, var :> port, <:>, <::, <:auto:> (also expression trackers T v <: expr)",
+  "Pipelines: instruction lists separated by -> stages",
+  "Algorithm steps: ++: between statements (one cycle)",
+  "Algorithm/subroutine call and join: (outs) <- alg <- (ins), alg <- (ins), (outs) <- alg",
+  "Subroutine definition: subroutine name(reads x, writes y, input/output ...) { }",
+  "Field-list definitions: bitfield / group / interface Name { members }",
+  "Bitfield access: Name(x).field",
+  "Memory declaration: bram T m<modifiers>[N] = {init}, with member ports m.addr, m.rdata, ...",
+  "Circuitry definition: circuitry name(input x, output y) { }",
+  "Circuitry instantiation: (outs) = c<P=v>(ins)",
+  "Lua preprocessor lines: $$ ...",
+  "Lua splices: $expr$ inside names, types and numbers",
+  "Lua for loop: $$for i = a, b do ... $$end",
+  "Lua conditional: $$if c then ... $$else ... $$end",
+  "Lua assignments: $$x = e, $$local x = e",
+]
+concepts.base = [
+  "Imperative sequential execution: statements run in order, and later statements read the values earlier assignments wrote",
+  "Structured control flow with nested block scopes: conditionals, multiway selection, loops with break",
+]
+concepts.new = [
+  "Units: always-running instances whose body is an always block (one cycle, RTL-like) or an algorithm",
+  "Algorithms: sequential code (loops, ++: steps, subroutines) compiled to FSMs by documented cycle rules, started and joined through generated run/done handshakes",
+  "Variables are flip-flops with sequential (C-like) semantics within a cycle: a read after a write sees the new value (per-stop logic in one always block chains silently)",
+  "Registered vs combinational outputs (output vs output!), and the always_before/always_after phases",
+  "Reset by initializer: = v resets synchronously, (v) is a power-up value, uninitialized is neither",
+  "Bindings: instance ports bound to parent variables (<:, :>), with the parent's clock and reset implicit unless rebound (<@clk, !rst>)",
+  "Groups and interfaces: bundles of variables passed to an instance in one binding (<:>), with directions from the interface",
+  "Language-level pipelines: variables trickle down stages, with cross-stage visibility (^=, v=, vv=) and stall bubbles",
+  "Elaboration by a Lua preprocessor that generates source text, rerun per instantiation with its parameters and port widths (auto, sameas, widthof)",
+]
+days_scratch = 12
+days_base = 11
+note = """About 12 days from scratch and 11 from C, a little more than SystemVerilog: C covers only the surface. \
+Silice's execution model and its traps dominate: sequential semantics silently miscompiled a first ring, \
+registered vs output! ports and initializer-decided reset are easy to get wrong, auto-port errors are cryptic, and \
+generic code takes a second language, Lua (toolchains/silice/README.md). Good docs for a one-author project, but a \
+small community."""
+counting = """Method: toolchains/systemverilog/features.toml (an HDL imitating another), with base = C's tokens \
+and rules used with C's meaning, from antlr/silice.g4 at the pinned commit and this repo's designs. Excluded \
+throughout: simulation/printing (__display, __write, __finish), formal directives (the 11 #-prefixed words), \
+Verilog import/inlining (import, append, __verilog), the RISC-V integration (riscv, compile), goto and state \
+labels, inout, deprecated stack:, delayed memories, _ and __id; delimiters ( ) [ ] { } < > , ; : belong to the \
+rules that use them, and member/port names of memories (addr, rdata, ...) are learned with the memory. The grammar \
+has 69 alphabetic literals. vocabulary.base (29): if else while switch case default break return; the C operators \
++ - * == != < <= > >= && || ! & | ^ ~ << >> ?: (Silice's precedence is C's; it has no / or %), = and member access \
+. (Silice has no for: loops are while, or Lua's $$for). vocabulary.new (70): unit algorithm always always_before \
+always_after autorun; input output outputs reginputs, bindings <: :> <:> <:: <:auto:>, the clock-rebinding sigil \
+@, and the implicit clock and reset; types and initializers int uint (the intN/uintN families) auto sameas widthof \
+uninitialized pad file; bitfield group interface bram brom dualport_bram simple_dualport_bram; subroutine reads \
+writes readwrites calls isdone stall onehot circuitry, ++: and <-; assignments := ::= ^= v= vv= and the stage \
+separator ->; === !== <<< >>>, the reductions ~& ~| and xnor ~^ (^~) (C's & | ^ also reduce, and ! also marks \
+output! ports and reset rebinding: one token each); __signed __unsigned; and the Lua preprocessor: the $$ and \
+$...$ markers, Lua's for do end if then local (Lua's lexer: tokens of their own), / and % (absent from Silice's \
+own expressions) and Silice's clog2 (Lua's other keywords not counted). grammar.base (13): binary infix operators \
+(C precedence and associativity, with parenthesized grouping), unary prefix operators, ?:, decimal literals, calls \
+(__signed(x), isdone(a)), indexing x[i], member access a.b, declarations with initializers (T x = e, tables T x[N] \
+= {...}), assignment statements (all assignment operators share the form), if/else, switch/case/default (braced \
+cases, no fallthrough), while (with break), and braces with ; terminators as the scoping rule. grammar.new (25): \
+grammar_items. Not counted as rules: := and the trackers' <: take C's declaration and assignment forms with new \
+operators; onehot takes switch's form; stall is a jump-like statement; Lua's expressions use C-like precedence."""
+sources = [
+  "https://github.com/sylefeb/Silice/blob/620487d6b83035dd98299734c8c8fccf8f636005/antlr/silice.g4",
+  "https://github.com/sylefeb/Silice/blob/620487d6b83035dd98299734c8c8fccf8f636005/learn-silice/Documentation.md",
+  "https://github.com/sylefeb/Silice/blob/620487d6b83035dd98299734c8c8fccf8f636005/learn-silice/Guidelines.md",
+  "toolchains/silice/README.md",
+]
+
+[ecosystem]
+codegen = [
+  { option = "--export <unit> with -f frameworks/boards/bare/bare.v", effect = "Emits the unit (and what it instantiates) as plain modules (M_<unit>, ports prefixed in_/out_), without board glue or a main wrapper", used = false },
+  { option = "-f <host framework> --top <name>", effect = "A framework (as for a board) wraps the main unit in a module it names (%TOP_NAME%), with main's ports matching declared pins under their own names (%TOP_SIGNATURE%, %MAIN_GLUE%) and its own clock and reset names", used = true },
+  { option = "--force-reset-init", effect = "Resets every initialized register, including power-up-only ones (v(0)): more reset logic", used = false },
+  { option = "-C name=value", effect = "Overrides framework settings, e.g. the BRAM/BROM Verilog templates used for memories (none here)", used = false },
+]
+codegen_note = """Exporting a unit with the bare framework is Silice's documented route to Verilog for other tools \
+(projects/verilog-export), but it can't name the module or its ports; the designs use a host framework, as boards do, \
+which can. No option controls internal names or adds source locations. The metrics are fair as built."""
+
+[ecosystem.source-mapping]
+level = 0
+how = "None: generated names derive from Silice names; comments mark blocks (// __block_1, // _always_pre), not locations"
+note = """No locations or source maps. Names are systematic (_q_x/_d_x registers, _t_x outputs, in_/out_ ports, M_ \
+modules), so a tool could demangle them, but nothing points at a source line."""
+evidence = "build/ring/silice/gen/ring.sv; toolchains/silice/README.md"
+
+[ecosystem.debug]
+level = 1
+how = "Simulate the generated Verilog (silice-make.py -b verilator or icarus) and view VCDs; per-unit .lpp, .fsm.log and cycle reports for the source side"
+note = """Source names survive with systematic prefixes (67% and 85% of the core's names in the ring and riscv) and \
+instance hierarchy is kept, but there's no Silice-aware viewer: values are flat vectors and algorithm state is FSM \
+state numbers."""
+evidence = "build/riscv/silice/gen/rv32i.sv; https://github.com/sylefeb/Silice/blob/620487d6b83035dd98299734c8c8fccf8f636005/learn-silice/Documentation.md"
+
+[ecosystem.verification]
+level = 2
+how = "Testbenches in Silice (a main unit with __display/__finish, on Verilator or Icarus); #assert, #assume, #restrict, #stableinput, #cover and #wasat with the formal framework (SymbiYosys BMC, k-induction, cover traces)"
+note = """The formal flow (silice-make.py -b formal, or make formal) checks properties written in Silice algorithms; \
+it needs SymbiYosys and a solver, and wasn't run here."""
+evidence = "https://github.com/sylefeb/Silice/blob/620487d6b83035dd98299734c8c8fccf8f636005/learn-silice/formal/README.md; https://github.com/sylefeb/Silice/tree/620487d6b83035dd98299734c8c8fccf8f636005/frameworks/boards/formal"
+
+[ecosystem.editor]
+level = 1
+how = "Syntax highlighting: a VS Code extension (sylefeb.silice, in the repo and the Marketplace), Emacs, Sublime Text (with build systems) and Notepad++"
+note = "No language server; the VS Code extension (~60 installs) is grammar only."
+evidence = "https://github.com/sylefeb/Silice/tree/620487d6b83035dd98299734c8c8fccf8f636005/tools/vscode/extensions/silice; https://marketplace.visualstudio.com/items?itemName=sylefeb.silice"
+
+[ecosystem.errors]
+level = 1
+how = "File, line and a caret excerpt of the source (mapped back through the Lua preprocessor)"
+note = """Between 1 and 2: many messages are clear ("variable 'x' was never declared"), and deprecations come with \
+migration notes, but others are cryptic ("cannot find value of 'UP_DATA_INIT' during instantiation of unit ''") and \
+some errors are wrong-results instead (silent truncation, the per-stop always-block bug), so 1."""
+evidence = "toolchains/silice/README.md"
+
+[ecosystem.libraries]
+level = 1
+how = "In the repo: projects/common (SDRAM controllers and arbiters, UART, SPI, VGA/HDMI/OLED/LCD, SD card, float32, dividers, multipliers), frameworks/libraries (memory ports, the ice-v RISC-V cores) and the riscv built-in (a soft core compiled with its C firmware)"
+note = """Between 1 and 2: plenty of reusable FPGA components and several RISC-V cores, but as copy-in example code by \
+one author, mostly board-specific, with no package system, so 1."""
+evidence = "https://github.com/sylefeb/Silice/tree/620487d6b83035dd98299734c8c8fccf8f636005/projects/common; https://github.com/sylefeb/Silice/tree/620487d6b83035dd98299734c8c8fccf8f636005/frameworks/libraries"
+
+[ecosystem.docs]
+level = 2
+how = "learn-silice: Documentation.md (a tutorial, then the language and preprocessor reference, ~2,500 lines), guidelines, formal verification and classroom material; ~45 example projects with READMEs"
+note = """Thorough, with many worked examples; recent language changes are explained mainly by the compiler's change-log \
+reports (CL000x), and the docs lag slightly (e.g. brace-less pipelines)."""
+evidence = "https://github.com/sylefeb/Silice/tree/620487d6b83035dd98299734c8c8fccf8f636005/learn-silice; https://github.com/sylefeb/Silice/tree/620487d6b83035dd98299734c8c8fccf8f636005/projects"
+
+[ecosystem.maintenance]
+level = 1
+how = "GitHub sylefeb/Silice: 86 commits in the year to Nov 2026 on the draft branch (3 reached master, last in June 2026); one author; no releases or tags"
+note = """Between 0 and 1: development is steady but bursty and by Sylvain Lefebvre alone, landing on master a few \
+times a year (master is what install.sh pins), so 1. The prebuilt yowasp-silice was last published March 2025."""
+evidence = "https://github.com/sylefeb/Silice/commits/draft; https://github.com/sylefeb/Silice/commits/master"
+
+[ecosystem.generated-code]
+level = 1
+how = "A Verilog module per unit instance (the ring's stop duplicated 4x), _d_/_q_/_t_-prefixed names, block-local values as `define macros, // __block_N comments, unused-input and FORMAL boilerplate"
+note = "Source names are embedded and expressions verbatim, but mangled beyond easy reading: the riscv's pipeline values are `_q___pip_12_1_2___stage___block_3_rs1`, and locals become macros (`` `_c_redirect ``) defined above the module and expanded inline. Hierarchy survives only as one module copy per instance (M_ring_stop_M_ring_stop_0..3). Names preserved (70-85%) overstates readability; size (6.8-10.7x) is closer, and no option controls naming."
+evidence = "build/ring/silice/gen/ring.sv, build/riscv/silice/gen/rv32i.sv"

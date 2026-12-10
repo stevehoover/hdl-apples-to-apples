@@ -1,0 +1,424 @@
+# CV32E40P batch 2: classifications (format: ../../SPEC.md "Classifying a bug").
+# triggers = 0 marks static defects (lint/structure) that need no stimulus to exist.
+
+[bug.48]
+class = 2
+also = []
+impact = "functional"
+found_by = "unclear"
+triggers = 1
+contexts = ["FPU"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """No fix diff: the old (pre-FPnew) FPU was replaced. From the issue and the source of the time
+(commit 825bcd9, rtl/riscv_decoder.sv): the OP-FP arms for fcvt.w.s (funct5 0x18) and fcvt.s.w (0x1A) set
+fpu_op_o = C_FPU_F2I_CMD / C_FPU_I2F_CMD without examining rs2[0], the bit that selects the unsigned variants, and
+the old FPU had no unsigned conversion command, so fcvt.wu.s/fcvt.s.wu executed as their signed forms. An
+unimplemented encoding variant (decoder plus FPU), not a wrong algorithm for an implemented one. Out of scope (no
+F extension). exhaustive-match doesn't apply: the case on funct5 had its arm; the missed distinction is in a field
+the case didn't examine (as pilot #152)."""
+
+[bug.105]
+class = 5
+also = [4]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 1
+contexts = ["PULP_XPULP"]
+cross_module = false
+in_scope = true
+prevented_by = []
+reduced_by = []
+rationale = """Same commit (520ef0a) and mechanism as pilot #106, in the neighbouring arm: in riscv_decoder.sv the
+pv.dotup arm (6'b10000_0) didn't set imm_b_mux_sel_o = IMMB_VU, so the default sign-extended vector immediate
+(IMMB_VS) was used for an unsigned dot product; pv.dotup.sci.h with imm 0x38 (bit 5 set) gave 0xfff70008 instead of
+0x37ffc8. The fix adds the select to that arm. In scope, as #106: an RV32I decode arm can equally leave an
+immediate-format or extension select at its default (LB vs LBU, I vs S immediate). Both immediates have the same
+width and type, so strict-widths sees nothing; no arm is missing, so exhaustive-match doesn't apply."""
+
+[bug.119]
+class = 2
+also = [1]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 1
+contexts = []
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """CSR writes to dpc and mepc in riscv_cs_registers.sv stored csr_wdata_int unmasked (depc_n =
+csr_wdata_int; mepc_n = csr_wdata_int), so bit 0 could be set, though with 16/32-bit instructions the spec keeps
+these PCs halfword-aligned (Spike clears bit 0). The fixes (PR #120, then PR #163 for mepc in both PULP_SECURE
+branches, after the reporter pointed out the first fix missed it) AND the write data with ~32'b1. An unimplemented
+field rule (the reporter asked whether it was a spec question; hence also 1). Out of scope: no CSRs. No property
+constrains which bits of a written value a register keeps."""
+
+[bug.125]
+class = 11
+also = [2]
+impact = "functional"
+found_by = "unclear"
+triggers = 1
+contexts = ["PULP_SECURE/USE_PMP", "INSTR_RDATA_WIDTH=128"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """No fix (won't-fix). In riscv_if_stage.sv the generate branch prefetch_128 instantiated
+riscv_prefetch_L0_buffer without instr_err_pmp_i and tied assign fetch_failed = 1'b0, unlike the prefetch_32 branch,
+so with INSTR_RDATA_WIDTH=128 and the PMP enabled a denied fetch was filtered but no instruction access fault was
+raised. The maintainer confirmed the combination was never implemented. A parameter-combination/integration gap
+(one generate branch not wiring a feature); out of scope (no parameters, PMP or exceptions). No property flags a
+tied-off status signal in one configuration."""
+
+[bug.142]
+class = 1
+also = []
+impact = "functional"
+found_by = "review"
+triggers = 1
+contexts = ["PULP_XPULP"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """Custom CSRs were deliberately placed at addresses the privileged spec reserves for standard CSRs:
+hardware-loop CSRs at 0x7C0-0x7C6 (machine debug range), FPREC at 0x006, UHARTID at 0x014, and PRIVLV at 0xC10,
+which is hpmcounter16, so an access to the standard CSR hit the custom one. PR #376 remaps them into the custom
+ranges (0x800-0x807, 0xCC0-0xCC1) in cv32e40p_pkg.sv, cs_registers and the decoder (also replacing casex on CSR
+addresses with case). The RTL did what was intended; the intent contradicted the CSR address map. Out of scope (no
+CSRs); no property bears on choosing addresses."""
+
+[bug.159]
+class = 1
+also = [2]
+impact = "security"
+found_by = "formal"
+triggers = 2
+contexts = ["PULP_SECURE/USE_PMP", "U-mode"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """No fix (waived; PMP later dropped). From the issue and riscv_pmp.sv of the time: each entry's
+match bit was computed only if the entry granted the needed permission (if (EN_rule[k] & X_rule[k]), likewise R/W
+for data), and an access faulted only if no permitted entry matched (|instr_match_region == 0). That is "any
+permitting entry grants", not the spec's static priority where the lowest-numbered matching entry decides, so a
+U-mode access matching entry 0 without X/R/W was allowed if another entry granted it. The mechanism is inferred
+from the source, since no fix exists. A misimplemented spec rule in a "basic MPU"; an access-control bypass, so
+security impact. Out of scope (no privilege modes or PMP). No property applies: the priority rule is semantics, not
+structure."""
+
+[bug.170]
+class = 2
+also = []
+impact = "functional"
+found_by = "formal"
+triggers = 1
+contexts = ["FPU"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """mstatus.FS (and SD) were hardwired to 0 even with FPU=1, and the decoder never consulted FS, so FP
+instructions and fcsr accesses executed with FS=Off instead of raising illegal-instruction. Commits 5512e6e and
+00c12f8 add an mstatus_fs_q register (FS_t enum) with its Dirty updates in cs_registers, an fs_off_o output, and
+fs_off_i terms in every FP decode arm and FP CSR check (csr_illegal = FPU == 0 || fs_off_i). An unimplemented
+requirement spanning cs_registers, decoder, id_stage and core. Out of scope (no F extension or mstatus). No
+property: nothing in a language says the FS state must gate every FP arm."""
+
+[bug.189]
+class = 7
+also = [6]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 2
+contexts = ["PULP_XPULP"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = ["atomic-actions"]
+rationale = """No fix diff: resolved by an ISA change (#598, CSR writes to hardware-loop registers made illegal).
+From the issue and riscv_id_stage.sv of the time: the hardware-loop register file had one write port, muxed as
+hwloop_we = (|hwloop_we_masked) ? hwloop_we_masked : csr_hwlp_we_i (and likewise regid/data), giving the lp.*
+instruction in ID priority over a CSR write coming from a later stage. csrrwi to lpstart0 followed by lp.endi made
+both writes land in one cycle and the older CSR write was silently dropped. A write-port conflict between in-flight
+instructions writing the same state from different stages. Out of scope: the RV32I design has one register-file
+writer. atomic-actions reduces it: as two rules calling the hwloop file's write method, the compiler would make
+them conflict and hold one back a cycle instead of discarding it. Not prevented: the designer could still merge
+both into one rule with the same priority mux."""
+
+[bug.264]
+class = 11
+also = []
+impact = "functional"
+found_by = "unclear"
+triggers = 1
+contexts = ["FPU"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """riscv_core.sv declared parameter FP_DIVSQRT = 0, so a core instantiated with FPU=1 and default
+parameters lacked FDIV/FSQRT, which RV32F requires. Commit f3e64d3 changes the default to 1. A wrong parameter
+default; the RV32I design has no parameters or FPU. No property checks that defaults form a compliant
+configuration."""
+
+[bug.418]
+class = 13
+also = [10]
+impact = "functional"
+found_by = "review"
+triggers = 2
+contexts = ["interrupts", "debug/triggers"]
+cross_module = false
+in_scope = true
+prevented_by = ["no-parallel-case"]
+reduced_by = []
+rationale = """(Added after classification, with the no-parallel-case property this bug motivated: a language without unchecked `unique` cannot claim the arms are exclusive.) In cv32e40p_controller.sv's DECODE state, unique case (1'b1) selected between the interrupt arm
+(irq_req_ctrl_i & irq_enable_int & ~debug_req_pending & ~debug_mode_q) and the debug arm
+((debug_req_pending || trigger_match_i) & ~debug_mode_q); the interrupt arm didn't exclude trigger_match_i (and the
+DECODE_HWLOOP copy tested debug_req_i, not debug_req_pending), so both arms could be true, violating unique and
+leaving synthesis free to treat them as parallel. The assertion meant to catch the overlap had been neutered
+(~('0 & irq_req_ctrl_i)). PR #419 replaces the unique case with an if/else-if chain giving debug priority. Classed
+13 because the defect is the unique (parallel_case) contract on non-exclusive conditions; the coincident events are
+the secondary 10. In scope by nature: an RV32I SystemVerilog control select (e.g. forwarding written as
+unique case (1'b1) when EX and MEM can both match) can make the same slip. No listed property covers it:
+exhaustive-match is about missing cases, not overlapping guards; languages whose conditionals are always priority
+chains can't express the pitfall, but the property set has no entry for that."""
+
+[bug.439]
+class = 6
+also = [10]
+impact = "functional"
+found_by = "formal"
+triggers = 3
+contexts = ["interrupts"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = ["typed-validity"]
+rationale = """EBREAK raised illegal-instruction. Fixed by PR #451 (with #442 and #449): in cv32e40p_controller.sv
+illegal_insn_n defaulted to illegal_insn_q and was set when an illegal instruction was decoded (staying in DECODE
+if !id_ready_i), but cleared only on the FLUSH_WB exception path; if an interrupt took over DECODE before that, the
+illegal instruction was killed but illegal_insn_q stayed 1, and the next instruction going through FLUSH_EX/FLUSH_WB
+(EBREAK here) was treated as illegal. Commit 92b2300 clears illegal_insn_n on entering the decode block; commit
+0274b48 (partial fix) stretches the instr_valid_irq_flush_q replay pulse until id_valid (the #449 mechanism). A flag
+not cleared when its instruction was cancelled, exposed by an interrupt coincidence: illegal instruction stalled in
+ID, interrupt, later flushing instruction. Out of scope (no exceptions or interrupts). typed-validity reduces it:
+the flag is data of a killed instruction kept past its validity; carried as a field of the ID instruction's
+valid-tagged transaction it would die with the instruction. Reduced, not prevented: the controller FSM's sticky
+flag is a design choice available in any language."""
+
+[bug.442]
+class = 6
+also = [10]
+impact = "functional"
+found_by = "formal"
+triggers = 3
+contexts = ["interrupts"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = ["typed-validity"]
+rationale = """FENCE raised illegal-instruction; same fix (PR #451) and mechanism as #439: illegal_insn_q in
+cv32e40p_controller.sv, set by an earlier illegal instruction that an interrupt then cancelled, was never cleared
+(it was cleared only on the FLUSH_WB exception path), so the next instruction routed through FLUSH_EX/FLUSH_WB
+(FENCE, like EBREAK, ECALL, WFI and xRET) took the illegal-instruction exception. Fix: illegal_insn_n = 1'b0 on
+entering the decode block, plus the #449 pulse stretch. Out of scope (no exceptions or interrupts). typed-validity
+reduces it for the same reason as #439: the stale flag belongs to a cancelled instruction."""
+
+[bug.509]
+class = 10
+also = [6]
+impact = "functional"
+found_by = "formal"
+triggers = 3
+contexts = ["interrupts", "debug"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = ["pipeline-control"]
+rationale = """After data-memory stalls, a retracted interrupt set cv32e40p_controller.sv's instr_valid_irq_flush_q
+("replay after interrupt speculation"), which re-validates the instruction left in ID (instr_valid_i ||
+instr_valid_irq_flush_q); a debug request then entered debug mode without clearing it, so the flushed sw was executed
+as the first instruction in debug mode. The flag had just been stretched until id_valid by #449's fix (commit
+0274b48), which plausibly opened this path. PR #511 rewrote the interrupt controller and removed IRQ_FLUSH and the
+replay flag altogether. A three-event coincidence; out of scope (no interrupts or debug). pipeline-control reduces
+it: with flush plumbing derived, the debug-entry flush clears ID's valid, whereas here validity was overridden by a
+hand-made side flag that one flush path forgot. Not prevented: the speculative interrupt flush and replay are still
+custom control."""
+
+[bug.563]
+class = 1
+also = [2, 11]
+impact = "functional"
+found_by = "review"
+triggers = 1
+contexts = ["debug", "external Debug Module"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """The core had no halted/running/havereset outputs: by design (mirroring Rocket's Debug Module) the
+PULP Debug Module inferred the hart's state itself, which the debug spec doesn't allow, since only the hart knows
+e.g. that it was reset other than by ndmreset; the DM's view could then go out of sync. PR #564 adds the outputs
+(derived from debug_mode_q and the controller FSM) through controller, id_stage and core. The discussion shows the
+interface was a deliberate choice that contradicted the spec, hence class 1 with the missing outputs (2) and the
+core/DM integration (11) secondary. Out of scope (no debug). No property applies."""
+
+[bug.650]
+class = 2
+also = []
+impact = "functional"
+found_by = "user"
+triggers = 1
+contexts = ["PULP_XPULP"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """For OPCODE_VECOP the decoder's unique case (instr_rdata_i[31:26]) accepted any instruction whose
+funct6 matched a PULP SIMD operation, without checking funct3 (vector mode) or bit 25, so undefined encodings (e.g.
+Xpulp_NN) executed instead of raising illegal-instruction (or being offloaded). PR #659 adds per-arm checks such as
+illegal_insn_o = 1 for funct3 3'b010/3'b011 and for bit 25 set outside the .sc/.sci forms. Missing illegal-encoding
+checks, as pilot #152; out of scope, since the RV32I design leaves other encodings unspecified. exhaustive-match
+doesn't apply: the case had a default; the missing checks were on fields it didn't examine."""
+
+[bug.724]
+class = 2
+also = [11]
+impact = "functional"
+found_by = "formal"
+triggers = 1
+contexts = ["FPU"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """In cv32e40p_decoder.sv the OP-FP arms for funct5 5'b01000 (fcvt between FP formats), 5'b01001
+(fmulex) and 5'b01010 (fmacex) decoded as legal even when the core was built without the smaller formats they need
+(C_XF16, C_XF16ALT, C_XF8 all 0), so these encodings executed and wrote the register file. Commit 82dbc96 adds
+illegal_insn_o = 1 when none of those formats is enabled (and requires one of them for the FP32 case of 01000). A
+missing illegal check that depends on the configuration (hence also 11). Out of scope (no F extension).
+exhaustive-match doesn't apply: the arms existed; their legality depended on parameters."""
+
+[bug.727]
+class = 12
+also = [3]
+impact = "functional"
+found_by = "formal"
+triggers = 1
+contexts = ["FPU"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """In the vendored CVFPU, fixed by the CVFPU 0.8.1 vendor update (commit f3a904f); the relevant part is
+fpnew_cast_multi.sv: the float-to-int overflow test (input_exp_q >= int_width - 1 + op_mod_q2) treated every input
+with exponent 31 as out of range for a signed result, including exactly -2^31, the most negative int, so
+fcvt.w.s of that value (or one rounding to it, here with RDN) set NV. The fix excludes the case !op_mod && sign &&
+exp == int_width-1 && mantissa == 1000...0. A conversion corner case of an arithmetic unit (the asymmetric signed
+range missing from the range check); out of scope. No property: the widths are right and nothing types the
+range."""
+
+[bug.730]
+class = 7
+also = [2]
+impact = "functional"
+found_by = "formal"
+triggers = 2
+contexts = ["FPU", "PULP_ZFINX", "PULP_XPULP"]
+cross_module = true
+in_scope = true
+prevented_by = []
+reduced_by = ["pipeline-control"]
+rationale = """cv.addNr/cv.subNr route their rd/rs operand into ALU operand A through OP_A_REGC_OR_FWD, but the APU
+dependency check in cv32e40p_id_stage.sv (the always_comb filling apu_read_regs from the operand mux selects)
+registered a read of operand A only for OP_A_REGA_OR_FWD and OP_A_REGB_OR_FWD, so after a multicycle Zfinx fdiv.s
+writing that register no stall was raised and the stale value was used. Commit 6cfb743 adds OP_A_REGC_OR_FWD to the
+operand-A arm (and drops the duplicate operand-C entry). Same mechanism as pilot #722 (a reader missed because it
+reads through an unusual mux path), and in scope for the same reason: RV32I's load-use stall must see every reader
+of a register. pipeline-control reduces it: stalls derived from declared register reads would not depend on
+re-deriving reads from mux selects. Not prevented: variable-latency units are seldom covered by such libraries, and
+a read declared outside them can still be missed."""
+
+[bug.742]
+class = 7
+also = [3]
+impact = "functional"
+found_by = "formal"
+triggers = 3
+contexts = ["FPU", "PULP_ZFINX", "PULP_XPULP"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = ["atomic-actions"]
+rationale = """A post-increment load (cv.lh.ri x4, x26(x4!)) writes the incremented address through the ALU
+write port and the loaded data through the LSU port. A preceding multicycle Zfinx fdiv.s took the ALU port in
+cv32e40p_ex_stage.sv, delaying the address write one cycle so it coincided with the load data written to the same
+register; the ALU port has priority, so x4 got the address. Commit c493675 adds data_req_i/data_rvalid_i (wired from
+the core) to the apu_valid suppression and apu_rvalid_q capture conditions, so the FP result yields the port while a
+load is in flight (its two copies diverged and caused pilot #887). Write-port contention among a variable-latency
+writer and two writers of one instruction; out of scope, as pilot #889. atomic-actions reduces it: with the FP
+write-back, the ALU write and the LSU write as rules on the register-file ports, the compiler would flag the
+same-cycle conflict instead of letting a hand-written priority decide. Not prevented, as the priority could still
+be encoded by hand."""
+
+[bug.869]
+class = 7
+also = [2]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 2
+contexts = ["FPU", "PULP_XPULP"]
+cross_module = true
+in_scope = true
+prevented_by = []
+reduced_by = ["pipeline-control"]
+rationale = """cv.bsetr takes its bit mask from rs2 through the bmask path (alu_bmask_b_mux_sel = BMASK_B_REG)
+while its operand B select is OP_B_IMM, so the APU dependency check in cv32e40p_id_stage.sv (apu_read_regs derived
+from alu_op_b_mux_sel) registered no read of rs2; after an FP instruction writing that integer register (fcvt) no
+stall was raised and the stale value was used. Commit eb0668c adds an OP_B_IMM arm that registers rs2 when
+alu_bmask_b_mux_sel == BMASK_B_REG (and OP_B_BMASK to the rs2 arm). The #722/#730 mechanism, a reader missed
+because it reads through a side path; in scope and reduced by pipeline-control for the reasons given for #730."""
+
+[bug.877]
+class = 7
+also = [2]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 2
+contexts = ["FPU", "PULP_XPULP"]
+cross_module = true
+in_scope = true
+prevented_by = []
+reduced_by = ["pipeline-control"]
+rationale = """cv.extractr/cv.extractur (and cv.bclrr, seen in the trace) read rs2 through the bit-manipulation
+mask path (OP_B_BMASK or OP_B_IMM with BMASK_B_REG), which the APU dependency check in cv32e40p_id_stage.sv didn't
+treat as a register read, so a preceding FP instruction writing that register (Zfinx fmin) caused no stall. Fixed
+by the same commit as #869 (eb0668c: OP_B_BMASK joins the rs2 arm, OP_B_IMM with BMASK_B_REG registers rs2, and
+operand C is excluded in those cases). Same mechanism, scope and property as #730/#869."""
+
+[bug.975]
+class = 6
+also = [9]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 1
+contexts = ["PULP_XPULP"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """When a hardware loop's last instruction was a CSR access that flushes the pipeline (csr_status_i),
+cv32e40p_controller.sv asserted hwlp_dec_cnt_o only later, in FLUSH_WB, but the hwloop registers in id_stage accept
+a decrement only while hwlp_valid = instr_valid_i & clear_instr_valid_o, which had dropped by then, so lpcount was
+never decremented and the loop could run forever. A first fix (ad7efbf: hwlp_valid also on csr_status) was reverted;
+commit 07050d7 asserts the decrement in DECODE/DECODE_HWLOOP when the CSR instruction leaves ID (id_ready_i) and
+keeps only the jump in FLUSH_WB. A counter update lost because it was issued in a cycle when the consuming module no
+longer qualified it (secondary 9). Out of scope (no hardware loops). No property: the decrement is a dropped valid
+command, not use of invalid data, and the FSM state isn't a pipeline stage that relative-timing could reference."""

@@ -1,0 +1,100 @@
+[undefined]
+mutation = "ring.fil line 29: `new And[1]<'G>(valid.out, at_dest.out)` -> `new And[1]<'G>(vaild.out, at_dest.out)`"
+bug_line = 29
+stage = "compiler"
+cites = "source"
+reported_line = 29
+level = 3
+message = """
+error: undefined invocation name: vaild
+   ┌─ /tmp/diag/filament/undefined/ring/filament/ring.fil:29:31
+   │
+29 │       exits := new And[1]<'G>(vaild.out, at_dest.out);
+   │                               ^^^^^ invocation `vaild' is not defined
+"""
+note = "Exact span, in Filament's terms (`valid` is an invocation, of the Or). No suggestion. Followed by \"Run with --show-models to generate assignments for failing constraints.\", which is boilerplate here. Instant."
+
+[width]
+mutation = "ring.fil line 34: `new ContPrev[D, 0]<'G>(dest.out)` -> `new ContPrev[D, 0]<'G>(data.out)`"
+bug_line = 34
+stage = "compiler"
+cites = "source"
+reported_line = 34
+level = 3
+message = """
+error: required bundle of width `D' but found bundle of width `W'
+   ┌─ /tmp/diag/filament/width/ring/filament/ring.fil:34:42
+   │
+34 │       dest_reg := new ContPrev[D, 0]<'G>(data.out);
+   │                                          ^^^^^^^^ source has width W
+"""
+note = "Widths are checked symbolically (in parameters D and W, not 2 and 16), and a second span points to the primitive's port declaration in tools/filament/primitives/state.fil:52 (\"destination has width D\")."
+
+[syntax]
+mutation = "ring.fil line 28: the `)` closing the `Eq` invocation's arguments removed (`here.out);` -> `here.out;`)"
+bug_line = 28
+stage = "compiler"
+cites = "source"
+reported_line = 28
+level = 2
+message = """
+Error: Failed to parse   --> /tmp/diag/filament/syntax/ring/filament/ring.fil:28:50
+   |
+28 |       at_dest := new Eq[D]<'G>(dest.out, here.out;
+   |                                                  ^---
+   |
+   = expected access: /tmp/diag/filament/syntax/ring/filament/ring.fil: 
+"""
+note = "A raw pest parser error at the exact column, but \"expected access\" (a grammar rule name) rather than a missing `)`; no cascade."
+
+[paren]
+mutation = "ring.fil line 22: `(i + N - 1) % N` -> `(i + N - 1 % N` (the closing `)` deleted)"
+bug_line = 22
+stage = "compiler"
+cites = "source"
+reported_line = 22
+level = 2
+message = """
+Error: Failed to parse   --> /tmp/diag2/filament/paren/ring/filament/ring.fil:22:30
+   |
+22 |       let up = (i + N - 1 % N;
+   |                              ^---
+   |
+   = expected op_mul, op_div, op_mod, op_add, or op_sub: /tmp/diag2/filament/paren/ring/filament/ring.fil: 
+"""
+note = "A raw pest parser error at the exact column, but listing grammar rules (more operators) rather than the missing `)`; no cascade. Instant."
+
+[multiple]
+mutation = "ring.fil: `ring_valid{i} = in_valid{i};` added after line 36 (line 37 in the mutated file), a second assignment to the bundle element"
+bug_line = 37
+stage = "compiler"
+cites = "source"
+reported_line = 36
+level = 3
+message = """
+error: Multiple errors encountered
+   ┌─ /tmp/diag2/filament/multiple/ring/filament/ring.fil:36:7
+36 │       ring_valid{i} = valid_reg.prev;
+   │       ^^^^^^^^^^^^^ assigned here
+37 │       ring_valid{i} = in_valid{i};
+   │       ------------- assigned here
+   = port `ring_valid{0}' is assigned to 2 times
+   = port `ring_valid{1}' is assigned to 2 times
+"""
+note = "Marks both assignments and explains per unrolled element (one line per stop, 0-3); the headline \"Multiple errors encountered\" is generic. Two blank gutter lines trimmed here. Instant."
+
+[loop]
+mutation = "ring.fil line 36: `ring_valid{i} = valid_reg.prev;` -> `ring_valid{i} = next_valid.out;` (the next stop reads this stop's next valid bit instead of its register)"
+bug_line = 36
+stage = "lint"
+cites = "generated"
+level = 1
+message = """
+%Warning-UNOPTFLAT: /tmp/diag2/filament/loop/out/gen/ring.sv:162:33: Signal unoptimizable: Circular combinational logic: 'ring_dut.ring.RING_9.NEXT_VALID_398.out'
+  162 |   output wire logic [WIDTH-1:0] out
+      |                                 ^~~
+                    /tmp/diag2/filament/loop/out/gen/ring.sv:162:33:      Example path: ring_dut.ring.RING_9.NEXT_VALID_398.out
+                    /tmp/diag2/filament/loop/out/gen/ring.sv:387:28:      Example path: ASSIGNW
+                    /tmp/diag2/filament/loop/out/gen/ring.sv:387:28:      Example path: ring_dut.ring.RING_9.DEST_580.out
+"""
+note = "Filament's timeline types accept it: next_valid.out and the register's output are both valid in ['G, 'G+1], and nothing checks for combinational cycles. Verilator's UNOPTFLAT locates a primitive's output port in the generated ring.sv (line 162, in the And module every instance shares); the instance names (NEXT_VALID_398, DEST_580) echo the source's. Yosys `check -assert` also reports the loop, in generated code only."

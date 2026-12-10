@@ -1,0 +1,204 @@
+name = "Filament"
+kind = "standalone"
+paradigms = ["timeline-typed"]
+replication = ["generate"]
+links = { home = "https://filamenthdl.com", repo = "https://github.com/cucapra/filament" }
+
+[features.payload-generic]
+level = 1
+how = "comp Ring[N, W]<'G: 1>(in_data[N]: ['G, 'G+1] W, ...)"
+note = "Level 1: payloads are bit vectors, which features.toml caps at 1 (width-only genericity). Signals are bit vectors only (no structs or type parameters), so a component is generic over a payload's width, not its type: the base ring already carries any W-bit payload, which producers and consumers pack by hand. No @generic variant."
+evidence = "designs/ring/filament/ring.fil"
+
+[features.timing-abstraction]
+level = 1
+how = "x := new Mult[32]<'G+1>(a, b); out: ['G+3, 'G+4] 32; Shift[W, D] delay chains"
+note = "Timing is explicit and type-checked rather than abstracted: invocations are placed at event offsets and every register is an instance (Delay, Register, library Shift chains); the checker proves a schedule correct but doesn't create one."
+evidence = "https://filamenthdl.com/docs/lang/pipelining.html"
+
+[features.flow-control]
+level = 2
+how = "in: ['G, 'G+1] W; go: interface['G]"
+note = "Validity is static: the type system tracks when each value is valid relative to its invocation's event, and the compiler generates the go/enable signals of sub-invocations. There's no dynamic valid/ready; the ring's valid bits are plain 1-bit signals."
+evidence = "toolchains/filament/README.md"
+
+[features.declarations]
+level = 1
+how = "bundle ring_valid[N]: ['G, 'G+1] 1; v := new Or[1]<'G>(a, b)"
+note = "Instance outputs are introduced where the instance is created, but each primitive's width is an explicit parameter; bundles (needed for the ring's forward references) are declared with width and interval before they're assigned."
+evidence = "designs/ring/filament/ring.fil"
+
+[features.metaprogramming]
+level = 1
+how = "comp Ring[N, W]; for i in 0..N { let up = (i + N - 1) % N; ... }; if/where on parameters"
+note = "A small, pure compile-time language over integer parameters (let, for, if, log2, constraints proved by SMT), plus external generator tools via `generate` blocks."
+evidence = "designs/ring/filament/ring.fil"
+
+[features.type-safety]
+level = 2
+how = "required bundle of width `W' but found bundle of width `log2(N)'"
+note = "Widths (and availability intervals) must match exactly, checked symbolically for all parameter values; conversions are explicit primitives (ZeroExtend, Slice, Concat)."
+evidence = "toolchains/filament/README.md"
+
+[features.implicit-clock]
+level = 1
+how = "clk: 1, reset: 1 in primitive signatures; never connected by the user"
+note = "Components' clk and reset are wired implicitly through the hierarchy; there's one clock domain."
+evidence = "designs/ring/filament/ring.fil"
+
+[features.clock-gating]
+level = 0
+how = "Register/Prev write_en: interface['G] (driven from the invocation's event); Delay/ContPrev load every cycle"
+note = """No gating construct. Validity is static: registers with a write_en load only in their invocation's scheduled \
+cycles, but pipelines' Delay registers load every cycle, and data-dependent validity like the ring's is ordinary \
+1-bit signals, so an enable is Mux feedback or extern Verilog. The tutorial calls fine-grained clock gating \
+generally not recommended. No @low-power variant."""
+evidence = "https://filamenthdl.com/docs/lang/tutorial.html"
+
+[features.native-sim]
+level = 1
+how = "fud e --to cocotb-out design.fil -s cocotb.data data.json"
+note = "Filament's harness (fud + cocotb, Python) drives the generated Verilog in Icarus/Verilator with JSON data, scheduled by the top's timing interface. Not installed here."
+evidence = "https://filamenthdl.com/docs/lang/run.html"
+
+[learning]
+base = ""
+base_relation = ""
+vocabulary = { base = 0, new = 70 }
+grammar = { base = 0, new = 19 }
+grammar_items = [
+  "Imports: import \"file.fil\";",
+  "Component definition: comp Name[N, ?P=expr]<'G: delay>(name: ['G, 'G+k] W, b[N]: ...) -> (outputs) with { let P = expr; } where a > b { commands }",
+  "Instances: x := new Comp[args], or instance and invocation at once: x := new Comp[args]<'G+k>(ports)",
+  "Invocations: y := x<'G+k>(ports)",
+  "Connections: dst = src;",
+  "Bundle declarations: bundle b[N]: ['G, 'G+1] W;",
+  "Compile-time bindings: let P = expr;",
+  "Compile-time loops: for i in a..b { }",
+  "Compile-time conditionals: if p > q { } else { }",
+  "Facts: assume / assert c; and c => c implications",
+  "Binary infix operators on parameters: * / % + - and comparisons (precedence and grouping)",
+  "Parameter function calls: log2(e), pow2(e)",
+  "Time expressions: 'G + e",
+  "Intervals: ['G+a, 'G+b] as the type of a port or bundle",
+  "Port references: inst.port",
+  "Bundle access: b{i} and slices b{a..b}",
+  "Output-parameter access: Comp::P",
+  "Integer literals",
+  "Scoping: braces and ; terminated commands; a component body's names are order-independent (uses may precede definitions)",
+]
+concepts.base = []
+concepts.new = [
+  "Timeline types: every port's value is available in an interval relative to its component's events ('G), and the compiler proves (with an SMT solver) that each read falls within the source's interval",
+  "Event delays: how often a component may be re-invoked, checked so that no instance is reused before it's free",
+  "Instances vs invocations: an instance is hardware; invoking it schedules a use at an event offset, from which the compiler derives its enables",
+  "Structural design: no operators or conditionals on signals; all logic is primitive components (Add, Mux, Eq, Register, ...)",
+  "extern primitives as trusted timing signatures over Verilog (ContPrev hides a cycle of latency: the idiom for feedback)",
+  "Bundles: arrays of ports with per-index intervals, declared before use for forward references",
+  "Compile-time parameters and constraints (where, some/opaque existential parameters, assume/assert), checked for all parameter values",
+  "Timing is static and per invocation: state across invocations, data-dependent latency and dynamic arbitration are outside the types",
+]
+days_scratch = 20
+days_base = 20
+note = """About 20 days (4 weeks) either way, in a research language with a small community: the timeline-type \
+model is genuinely novel, the docs lag the language, some unsupported cases panic the compiler, and stateful \
+designs need idioms the types don't explain (toolchains/filament/README.md). Valid/ready interfaces and \
+data-dependent timing are outside the type system, so the productive bar's designs fight the model."""
+counting = """Method: toolchains/systemverilog/features.toml (a standalone HDL), from crates/ast/src/syntax.pest \
+at the pinned commit and this repo's designs, excluding foreign Verilog (extern) and external generators \
+(generate, using). No base: the surface borrows Rust's look in places (let, for i in a..b, where, #[...], 'G like \
+a lifetime), but none of Rust's semantics carry over. The docs' tutorial syntax is stale; tests/ and primitives/ \
+are the real reference. Delimiters ( ) [ ] { } < > , ; : belong to the rules that use them, and the primitives' \
+port names (out, prev, left, ...) are learned with the primitives. vocabulary.new (70): 13 of the grammar's 20 \
+keyword literals (comp where let for in if else bundle new import assume assert with; not extern, generate, using, \
+interface, some, opaque, not); the parameter functions log2 and pow2 (not sin_bits, cos_bits, bit_rev); the \
+operators on parameters * / % + - > >= < <= == and the implication =>; the symbols ' (events), := (instances, \
+invocations), = (connections, lets), -> (inputs to outputs), .. (ranges), . (ports), :: (output parameters) and ? \
+(defaults); main (the top component); and 35 primitives, counted because with no signal operators they're every \
+design's vocabulary: primitives/core.fil's 33 (comb.fil's Const Add Sub MultComb And Or Xor Not Eq Neq Gt Lt Lte \
+Gte SignExtend ZeroExtend Concat Select Slice ReduceAnd ReduceOr ShiftLeft ShiftRight ArithShiftRight Mux Extend, \
+state.fil's Register Delay PassThroughRegister Prev ContPrev Shift Counter) and reshape.fil's SplitWire and \
+ConcatBundle, which a top level needs to pack bundles into ports. Attributes (#[toplevel], ...) aren't counted: \
+designs here need none. grammar.new (19): grammar_items, a component's signature (parameters with defaults, event \
+bindings, interval-typed ports, output parameters, constraints) being part of its definition; parameter \
+if-expressions (if c { e } else { e }) and instance liveness (in [...]) aren't counted (rare)."""
+sources = [
+  "https://github.com/cucapra/filament/blob/3c17db5ce85c354dd3da0af57f3adcb59bb295ac/crates/ast/src/syntax.pest",
+  "https://github.com/cucapra/filament/tree/3c17db5ce85c354dd3da0af57f3adcb59bb295ac/primitives",
+  "https://filamenthdl.com/docs/lang/tutorial.html",
+  "https://rachit.pl/files/pubs/filament.pdf",
+  "toolchains/filament/README.md",
+]
+
+[ecosystem]
+codegen = [
+  { option = "--backend calyx", effect = "Emits Calyx IR (~490 lines for the ring) instead of Verilog, for the Calyx compiler to lower; the default is direct Verilog (2,001 lines for the ring, with the linked primitives)", used = false },
+  { option = "--no-preserve-names", effect = "Renames the top's ports to generated names (in_16 and out_18 become p2 and p3); by default port names are kept", used = false },
+  { option = "--no-counter-fsms", effect = "Encodes component FSMs as counters instead of one-hot shift registers (no FSMs in these designs, so no change)", used = false },
+  { option = "--bindings <file>", effect = "Supplies parameter and generator bindings, so the output is monomorphized for them", used = false },
+]
+codegen_note = """Users producing Verilog take the default Verilog backend with names preserved, as build.sh does; there's \
+no option to add source locations or to drop the unused primitive modules that every output links in (~900 of the \
+ring's 2,001 lines). For fair metrics, measure only modules reachable from the top rather than changing the build."""
+
+[ecosystem.source-mapping]
+level = 0
+how = "None: no locations in the output; --dump-interface writes the top's ports and events as JSON"
+note = "Monomorphized components (comp20, comp26) and counter-suffixed instances (RING_9) carry no pointers to the source."
+evidence = "build/ring/filament/gen/ring.sv; toolchains/filament/README.md"
+
+[ecosystem.debug]
+level = 0
+how = "Simulate the generated Verilog and view its waveforms"
+note = """Port names survive, but components are renamed by monomorphization (comp20), instances get uppercase \
+counter names (VALID_REG_23) and bundles become numbered ports, keeping 43% and 25% of the core's names (ring, \
+riscv); no timeline-aware viewer."""
+evidence = "build/riscv/filament/gen/riscv.sv; toolchains/filament/README.md"
+
+[ecosystem.verification]
+level = 1
+how = "fud + cocotb harness: JSON input data per transaction, driven according to the top's timeline interface, with optional random delays between transactions"
+note = """Between 1 and 2: the type checker proves (with an SMT solver) that every value is read while valid and no \
+instance is reused too early, a formal guarantee about pipelining, but there are no functional assertions, formal \
+property checks or coverage; and the harness needs Calyx's fud setup (not installed here), so 1."""
+evidence = "https://filamenthdl.com/docs/lang/run.html; https://github.com/cucapra/filament/tree/3c17db5ce85c354dd3da0af57f3adcb59bb295ac/fud"
+
+[ecosystem.editor]
+level = 1
+how = "Syntax highlighting: a VS Code grammar and a Vim plugin in the repo (not on the Marketplace); a tree-sitter grammar"
+note = "The tree-sitter grammar is meant as a base for a language server, but none exists."
+evidence = "https://github.com/cucapra/filament/tree/3c17db5ce85c354dd3da0af57f3adcb59bb295ac/tools/vscode; https://github.com/cucapra/filament/tree/3c17db5ce85c354dd3da0af57f3adcb59bb295ac/tools/treesitter"
+
+[ecosystem.errors]
+level = 2
+how = "Rust-style (codespan) diagnostics with source spans; timing errors state both intervals"
+note = """E.g. "source port does not provide value for as long as destination requires ... available for ['G+1, \
+'G+2] / required for ['G, 'G+1]", and width errors are symbolic over parameters; some unsupported cases panic \
+(bundle ports on the top), and pow2/log2 facts need hand-written assumes."""
+evidence = "toolchains/filament/README.md"
+
+[ecosystem.libraries]
+level = 0
+how = "primitives/: operators, registers, Delay/Prev, muxes, (de)serializers; fixed-point, floating-point and complex math; FloPoCo-generated cores via generate blocks"
+note = """Between 0 and 1: more than gates (arithmetic, math and serializers), but none of the common components \
+(FIFOs, memories, arbiters, bus interfaces), so 0. The apps (FFT, BLAS, a RISC-V core) are research examples."""
+evidence = "https://github.com/cucapra/filament/tree/3c17db5ce85c354dd3da0af57f3adcb59bb295ac/primitives; https://github.com/cucapra/filament/tree/3c17db5ce85c354dd3da0af57f3adcb59bb295ac/apps"
+
+[ecosystem.docs]
+level = 0
+how = "filamenthdl.com: a short book (getting started, tutorial, running designs, pipelining, Verilog interop, metaprogramming) and the PLDI 2023 paper"
+note = """Out of date with the compiler: the tutorial uses the old syntax (comp main<G: 1>(@[G, G+1] a: 32)), so the \
+working references are the repo's primitives/ and tests/."""
+evidence = "https://filamenthdl.com/docs/lang/tutorial.html; toolchains/filament/README.md"
+
+[ecosystem.maintenance]
+level = 0
+how = "GitHub cucapra/filament: one commit in the year to Nov 2026 (a .gitignore change, July 2026); the last development was Aug 2025; no releases or tags"
+note = "A research prototype (Cornell's Capra group) that is effectively dormant, with no Cargo.lock, so dependencies float."
+evidence = "https://github.com/cucapra/filament/commits/main"
+
+[ecosystem.generated-code]
+level = 0
+how = "Structural netlist: every operator an instance of a linked primitive module (Add, Mux, Eq, Register...), components numbered comp1..compN, ports and nets suffixed with ids"
+note = "Instance names come from the source (EXITS_20, VALID_REG_23, RING_9), but each expression is decomposed into primitive instances wired through `NAME_N_left/_right/_out` nets inside numbered components (the ring's core is comp20), so the logic has to be reconstructed. Every output also links ~900 lines of unused primitives (std_add, Prev, ContPrev...). Size (9-18x source tokens) and readability agree; no option adds names or drops the primitives."
+evidence = "build/ring/filament/gen/ring.sv, build/riscv/filament/gen/riscv.sv"

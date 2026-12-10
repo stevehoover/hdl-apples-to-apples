@@ -1,0 +1,111 @@
+# Compiler: veryl 0.22.1 (`veryl build`, as toolchains/veryl/build.sh runs it, on a copy of the project under
+# <out>/work, so reports cite that copy). Lint: Verilator 5.055 `--lint-only -Wall` on the generated SV with the adapter.
+
+[undefined]
+mutation = "ring.veryl line 26: `let exits: logic = valid & dest == i;` -> `... = vaild & dest == i;`"
+bug_line = 26
+stage = "compiler"
+cites = "source"
+reported_line = 26
+level = 3
+message = """
+Error: undefined_identifier (https://doc.veryl-lang.org/book/07_appendix/02_semantic_error.html#undefined_identifier)
+
+  × "vaild" is undefined
+    ╭─[/tmp/diag/veryl/undefined/out/work/src/ring.veryl:26:39]
+ 25 │         let valid: logic            = up | in_valid[i];
+ 26 │         let exits: logic            = vaild & dest == i;
+    ·                                       ──┬──
+    ·                                         ╰── Error location
+"""
+note = "Clear, with a source excerpt and a link to the error's documentation; no did-you-mean suggestion (an empty `help:` line follows). Preceded by a generic `Error: × veryl check failed`."
+
+[width]
+mutation = "ring.veryl line 23: `let dest : logic<$clog2(N)> = if up ? ring_dest[UP] : in_dest[i];` -> `... : in_data[i];`"
+bug_line = 23
+stage = "lint"
+cites = "generated"
+level = 1
+message = """
+%Warning-WIDTHEXPAND: /tmp/diag/veryl/width/out/gen/ring.sv:23:71: Operator COND expects 16 bits on the Conditional True, but Conditional True's SEL generates 2 bits.
+                                                                 : ... note: In instance 'ring_dut.ring'
+   23 |         logic        [$clog2(N)-1:0] dest ; always_comb dest  = ((up) ? ( ring_dest[UP] ) : ( in_data[i] ));
+      |                                                                       ^
+"""
+note = "Veryl accepts the 16-to-2-bit assignment silently (truncation is legal, as in SystemVerilog; veryl check has no width rule for it). Verilator's warning cites only the generated ring.sv (no `line directives; Veryl writes a separate ring.sv.map source map), though generated line 23 happens to match the source line and the code is recognizable. Like SV's, the first warning blames the correct branch; WIDTHTRUNC ('expects 2 bits on the Assign RHS, but Assign RHS's COND generates 16 bits') follows, then UNUSEDSIGNAL on in_dest."
+
+[syntax]
+mutation = "ring.veryl line 33: the `}` closing the first always_ff block removed"
+bug_line = 33
+stage = "compiler"
+cites = "source"
+reported_line = 33       # In the mutated file: the next `always_ff`, where the `}` was.
+level = 2
+message = """
+Error: ParserError::SyntaxError
+
+  × Unexpected token: 'always_ff'
+    ╭─[/tmp/diag/veryl/syntax/out/work/src/ring.veryl:33:9]
+ 32 │             }
+ 33 │         always_ff (clk) {
+    ·         ────┬────
+    ·             ╰── Error location
+"""
+note = "At the right spot, but doesn't say a `}` is missing, and its help is misleading: \"'always_ff' is a reserved keyword and cannot be used as an identifier\"."
+
+[paren]
+mutation = "ring.veryl line 21: `const UP: u32 = (i + N - 1) % N;` -> `... = (i + N - 1 % N;` (the closing `)` deleted)"
+bug_line = 21
+stage = "compiler"
+cites = "source"
+reported_line = 21
+level = 2
+message = """
+Error: ParserError::SyntaxError
+
+  × Unexpected token: ';'
+    ╭─[/tmp/diag2/veryl/paren/out/work/src/ring.veryl:21:55]
+ 20 │     for i in 0..N :g_stop {
+ 21 │         const UP   : u32              = (i + N - 1 % N;
+    ·                                                       ┬
+    ·                                                       ╰── Error location
+"""
+note = "At the right spot, with a source excerpt, but names only the unexpected token, not the missing `)`; the `help:` line is empty. Single error, instant."
+
+[multiple]
+mutation = "ring.veryl line 38: `assign in_ready[i] = ~up;` duplicated and edited, as line 39: `assign in_ready[i] = ~valid;`"
+bug_line = 39
+stage = "compiler"
+cites = "source"
+reported_line = 38       # Both assignments (38 and 39) are labeled "Assigned".
+level = 3
+message = """
+Error: multiple_assignment (https://doc.veryl-lang.org/book/07_appendix/02_semantic_error.html#multiple_assignment)
+  × "in_ready" is assigned in multiple procedural blocks or assignment
+  │ statements
+    ╭─[/tmp/diag2/veryl/multiple/out/work/src/ring.veryl:38:16]
+ 38 │         assign in_ready[i]  = ~up;
+    ·                ─────┬─────
+    ·                     ╰── Assigned
+ 39 │         assign in_ready[i]  = ~valid;
+"""
+note = "(A blank line and the excerpt's context line 37 trimmed.) Shows both assignments, and its help says how to allow it if intentional (`#[allow(multiple_assign)]` on the declaration). Preceded by a generic `Error: × veryl check failed`. Single error (not one per generate instance)."
+
+[loop]
+mutation = "ring.veryl line 34: `always_ff (clk) {` -> `always_comb {` (the block registering ring_dest and ring_data), so `ring_dest[UP]` and `ring_data[UP]` (lines 23, 24) read the upstream stop's current values"
+bug_line = 34
+stage = "compiler"
+cites = "source"
+reported_line = 36
+level = 3
+message = """
+Error: combinational_loop (https://doc.veryl-lang.org/book/07_appendix/02_semantic_error.html#combinational_loop)
+
+  × combinational loop detected: ring_data[15:0] -> g_stop[1].data ->
+  │ ring_data[31:16] -> g_stop[2].data -> ring_data[47:32] -> g_stop[3].data
+  │ -> ring_data[63:48] -> g_stop[0].data -> ring_data[15:0]
+    ╭─[/tmp/diag2/veryl/loop/out/work/src/ring.veryl:36:13]
+ 35 │             ring_dest[i] = dest;
+ 36 │             ring_data[i] = data;
+"""
+note = "Veryl checks for combinational loops itself: it gives the whole cycle around the ring in source names, labels the assignment in the bug's block (36, 'involved in combinational feedback') and the read (24, 'also involved'). A second error gives the ring_dest cycle (lines 35 and 23). Preceded by a generic `Error: × veryl check failed`."

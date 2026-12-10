@@ -1,0 +1,268 @@
+// The five-stage RV32I pipeline (../../SPEC.md) in Spade.
+
+// BEGIN-COMPONENT
+use std::mem::clocked_memory;
+use std::mem::read_memory;
+
+// The memories are read combinationally: `data` is the word at `addr` in the same cycle.
+struct InstrBus {
+    addr: inv uint<32>,
+    data: uint<32>,
+}
+struct DataBus {
+    addr: inv uint<32>,
+    wstrb: inv uint<4>,
+    wdata: inv uint<32>,
+    rdata: uint<32>,
+}
+
+// BEGIN-CORE
+enum AluOp { Add, Sub, Sll, Slt, Sltu, Xor, Srl, Sra, Or, And }
+enum Cond { Eq, Ne, Lt, Ge, Ltu, Geu }
+enum Width { Byte, Half, Word }
+
+enum Kind {
+    Reg{op: AluOp},  // Register-register.
+    Imm{op: AluOp},  // Register-immediate.
+    Lui,
+    Auipc,
+    Jal,
+    Jalr,
+    Branch{cond: Cond},
+    Load{width: Width, signed: bool},
+    Store{width: Width},
+    Nop,             // FENCE.
+}
+
+struct Insn {
+    kind: Kind,
+    rd: Option<uint<5>>,   // The register written, if any (never x0).
+    rs1: Option<uint<5>>,  // The registers read, if any (never x0, which reads as 0).
+    rs2: Option<uint<5>>,
+    imm: uint<32>,
+}
+
+// A register write: (rd, value).
+type Write = Option<(uint<5>, uint<32>)>;
+
+fn bits<#uint N>(i: uint<32>, lo: uint<32>) -> uint<N> {
+    trunc(i >> lo)
+}
+
+fn alu_op(funct3: uint<3>, alt: bool) -> AluOp {
+    match funct3 {
+        0 => if alt { AluOp::Sub } else { AluOp::Add },
+        1 => AluOp::Sll,
+        2 => AluOp::Slt,
+        3 => AluOp::Sltu,
+        4 => AluOp::Xor,
+        5 => if alt { AluOp::Sra } else { AluOp::Srl },
+        6 => AluOp::Or,
+        _ => AluOp::And,
+    }
+}
+
+fn cond(funct3: uint<3>) -> Cond {
+    match funct3 {
+        0 => Cond::Eq,
+        1 => Cond::Ne,
+        4 => Cond::Lt,
+        5 => Cond::Ge,
+        6 => Cond::Ltu,
+        _ => Cond::Geu,
+    }
+}
+
+fn width(funct3: uint<3>) -> Width {
+    match funct3 & 0b11 {
+        0 => Width::Byte,
+        1 => Width::Half,
+        _ => Width::Word,
+    }
+}
+
+fn register(r: uint<5>, used: bool) -> Option<uint<5>> {
+    if used && r != 0 { Some(r) } else { None }
+}
+
+fn decode(i: uint<32>) -> Insn {
+    let funct3: uint<3> = bits(i, 12);
+    let alt = bits::<1>(i, 30) == 1;
+    let s = i.as_int();
+    let imm_i = (s >>> 20).as_uint();
+    let imm_s = (imm_i & 0xffff_ffe0) | zext(bits::<5>(i, 7));
+    let b: uint<13> = bits::<1>(i, 31) `concat` bits::<1>(i, 7) `concat` bits::<6>(i, 25) `concat` bits::<4>(i, 8)
+        `concat` 0u1;
+    let imm_b = sext(b.as_int()).as_uint();
+    let imm_u = i & 0xffff_f000;
+    let j: uint<21> = bits::<1>(i, 31) `concat` bits::<8>(i, 12) `concat` bits::<1>(i, 20) `concat` bits::<10>(i, 21)
+        `concat` 0u1;
+    let imm_j = sext(j.as_int()).as_uint();
+    // (kind, reads rs1, reads rs2, writes rd, immediate)
+    let (kind, r1, r2, w, imm) = match bits::<7>(i, 0) {
+        0b0110011 => (Kind::Reg(alu_op(funct3, alt)), true, true, true, 0),
+        0b0010011 => (Kind::Imm(alu_op(funct3, alt && funct3 == 5)), true, false, true, imm_i),
+        0b0000011 => (Kind::Load(width(funct3), funct3 < 4), true, false, true, imm_i),
+        0b0100011 => (Kind::Store(width(funct3)), true, true, false, imm_s),
+        0b1100011 => (Kind::Branch(cond(funct3)), true, true, false, imm_b),
+        0b1101111 => (Kind::Jal, false, false, true, imm_j),
+        0b1100111 => (Kind::Jalr, true, false, true, imm_i),
+        0b0110111 => (Kind::Lui, false, false, true, imm_u),
+        0b0010111 => (Kind::Auipc, false, false, true, imm_u),
+        _ => (Kind::Nop, false, false, false, 0),
+    };
+    Insn$(kind, rd: register(bits(i, 7), w), rs1: register(bits(i, 15), r1), rs2: register(bits(i, 20), r2), imm)
+}
+
+// Register r's value, given its value v in the register file and older instructions' writes, youngest last.
+fn forward<#uint N>(r: Option<uint<5>>, v: uint<32>, writes: [Write; N]) -> uint<32> {
+    writes.fold(v, fn |v, w| match w {
+        Some((rd, x)) => if r == Some(rd) { x } else { v },
+        None => v,
+    })
+}
+
+// A source register's value in ID, given the register file's: x0 reads as 0, and WB's write is visible.
+fn read_reg(r: Option<uint<5>>, stored: uint<32>, write: Write) -> uint<32> {
+    if r.is_some() { forward(r, stored, [write]) } else { 0 }
+}
+
+fn less(a: uint<32>, b: uint<32>, signed: bool) -> bool {
+    if signed { a.as_int() < b.as_int() } else { a < b }
+}
+
+fn alu(op: AluOp, a: uint<32>, b: uint<32>) -> uint<32> {
+    let shamt = b & 31;
+    match op {
+        AluOp::Add => a +. b,
+        AluOp::Sub => a -. b,
+        AluOp::Sll => a << shamt,
+        AluOp::Slt => zext(less(a, b, true).as_uint()),
+        AluOp::Sltu => zext(less(a, b, false).as_uint()),
+        AluOp::Xor => a ^ b,
+        AluOp::Srl => a >> shamt,
+        AluOp::Sra => (a.as_int() >>> shamt.as_int()).as_uint(),
+        AluOp::Or => a | b,
+        AluOp::And => a & b,
+    }
+}
+
+fn taken(c: Cond, a: uint<32>, b: uint<32>) -> bool {
+    match c {
+        Cond::Eq => a == b,
+        Cond::Ne => a != b,
+        Cond::Lt => less(a, b, true),
+        Cond::Ge => !less(a, b, true),
+        Cond::Ltu => less(a, b, false),
+        Cond::Geu => !less(a, b, false),
+    }
+}
+
+fn extend(word: uint<32>, width: Width, signed: bool) -> uint<32> {
+    match width {
+        Width::Byte => { let x: uint<8> = trunc(word); if signed { sext(x.as_int()).as_uint() } else { zext(x) } },
+        Width::Half => { let x: uint<16> = trunc(word); if signed { sext(x.as_int()).as_uint() } else { zext(x) } },
+        Width::Word => word,
+    }
+}
+// END-CORE
+
+pipeline(4) riscv(clk: clock, rst: bool, wire imem: InstrBus, wire dmem: DataBus) {
+    // BEGIN-CORE
+        // IF
+        reg(clk) pc: uint<32> reset(rst: 0) = match stage(ex).redirect {
+            Some(target) => target,
+            None => if stage.ready { pc +. 4 } else { pc },  // (Not ready: a load-use stall.)
+        };
+        set imem.addr = pc;
+        let instr = imem.data;
+        let valid = !rst && stage(ex).redirect.is_none();  // (Reset, held 5 cycles, flushes the pipeline.)
+    reg;
+        'id
+        let insn = decode(instr);
+        let wire regs: Memory<uint<32>, 32> = inst clocked_memory(clk, [match stage(wb).write {
+            Some((rd, x)) => (true, rd, x),
+            None => (false, 0, 0),
+        }]);
+        let rs1_val = read_reg(insn.rs1, inst read_memory(regs, bits(instr, 15)), stage(wb).write);
+        let rs2_val = read_reg(insn.rs2, inst read_memory(regs, bits(instr, 20)), stage(wb).write);
+        let stall = match stage(ex).loading {
+            Some(rd) => insn.rs1 == Some(rd) || insn.rs2 == Some(rd),
+            None => false,
+        };
+        let valid = valid && stage(ex).redirect.is_none();
+    reg[!stall];  // A stall holds IF and ID, and EX gets a bubble (!stage.valid).
+        'ex
+        let valid = valid && stage.valid;
+        let writes = [stage(wb).write, stage(mem).bypass];
+        let a = forward(insn.rs1, rs1_val, writes);
+        let b = forward(insn.rs2, rs2_val, writes);
+        let result = match insn.kind {
+            Kind::Reg(op) => alu(op, a, b),
+            Kind::Imm(op) => alu(op, a, insn.imm),
+            Kind::Lui => insn.imm,
+            Kind::Auipc => pc +. insn.imm,
+            Kind::Jal => pc +. 4,
+            Kind::Jalr => pc +. 4,
+            _ => a +. insn.imm,  // Load/store address.
+        };
+        let redirect = if valid {
+            match insn.kind {
+                Kind::Jal => Some(pc +. insn.imm),
+                Kind::Jalr => Some((a +. insn.imm) & 0xffff_fffe),
+                Kind::Branch(c) => if taken(c, a, b) { Some(pc +. insn.imm) } else { None },
+                _ => None,
+            }
+        } else { None };
+        let rd = if valid { insn.rd } else { None };
+        let loading = match insn.kind {
+            Kind::Load(_, _) => rd,
+            _ => None,
+        };
+    reg;
+        'mem
+        let bypass = rd.map(fn |r| (r, result));  // (A load's is its address, but see the stall.)
+        let offset: uint<2> = trunc(result);
+        let (wstrb, wdata) = match (valid, insn.kind) {
+            (true, Kind::Store(Width::Byte)) => {
+                let x: uint<8> = trunc(b);
+                (0b0001u4 << zext(offset), x `concat` x `concat` x `concat` x)
+            },
+            (true, Kind::Store(Width::Half)) => {
+                let x: uint<16> = trunc(b);
+                (0b0011u4 << zext(offset), x `concat` x)
+            },
+            (true, Kind::Store(Width::Word)) => (0b1111, b),
+            _ => (0, b),
+        };
+        set dmem.addr = result;
+        set dmem.wstrb = wstrb;
+        set dmem.wdata = wdata;
+        let value = match insn.kind {
+            Kind::Load(w, signed) => extend(dmem.rdata >> (zext(offset) << 3), w, signed),
+            _ => result,
+        };
+    reg;
+        'wb
+        let write = rd.map(fn |r| (r, value));
+    // END-CORE
+}
+// END-COMPONENT
+
+// The testbench's module: no_mangle(all) keeps its and its ports' names; outputs are inv ports, which the buses'
+// inv fields take directly.
+#[no_mangle(all)]
+entity riscv_dut(
+    clk: clock,
+    r#reset: bool,
+    imem_addr: inv uint<32>,
+    imem_data: uint<32>,
+    dmem_addr: inv uint<32>,
+    dmem_wstrb: inv uint<4>,
+    dmem_wdata: inv uint<32>,
+    dmem_rdata: uint<32>,
+) {
+    let imem = InstrBus$(addr: imem_addr, data: imem_data);
+    let dmem = DataBus$(addr: dmem_addr, wstrb: dmem_wstrb, wdata: dmem_wdata, rdata: dmem_rdata);
+    inst(4) riscv(clk, r#reset, imem, dmem);
+}

@@ -1,0 +1,86 @@
+[undefined]
+mutation = "ring.py line 33: `s.val[i] @= s.up_val[i] | ...` -> `s.val[i] @= s.up_vla[i] | ...`"
+bug_line = 33
+stage = "compiler"
+cites = "source"
+reported_line = 33
+level = 3
+message = """
+pymtl3.dsl.errors.VarNotDeclaredError:
+In file /tmp/diag/pymtl3/undefined/src/ring.py:33 in stops
+
+33                 s.val[i] @= s.up_vla[i] | s.recv[i].val
+
+^^^ Field "up_vla" of object "s" (class "Ring") is accessed in block "stops",
+    but s does not have field "up_vla".
+"""
+note = "Raised by elaborate(), which resolves the update block's names. The final exception is clear (with a suggestion line), but it's preceded by a bare `'Ring' object has no attribute 'up_vla'` line and a chained AttributeError traceback through PyMTL3 internals (where Python's `Did you mean: 'up_val'?` appears)."
+
+[width]
+mutation = "ring.py line 47: `s.ring_pkt[i] <<= s.pkt[i]` -> `s.ring_pkt[i] <<= s.pkt[i].payload` (packets are copied whole: the 16-bit payload assigned to the 18-bit packet register, whose dest it would feed)"
+bug_line = 47
+stage = "compiler"
+cites = "source"
+reported_line = 47
+level = 3
+message = """
+pymtl3.passes.rtlir.errors.PyMTLTypeError:
+In file /tmp/diag/pymtl3/width/src/ring.py, Line 47, Col 16:
+  s.ring_pkt[i] <<= s.pkt[i].payload
+  ^
+- LHS and RHS of assignment should have the same bitwidth (LHS target#1 of Struct RingPacket__dest_2__payload_16 (18 bits) vs Vector16 (16 bits))!
+"""
+note = "Elaboration accepts it; the Verilog translation pass's type check rejects it, at the end of a ~25-frame traceback through the translator."
+
+[syntax]
+mutation = "ring.py line 33: `s.val[i] @= s.up_val[i] | s.recv[i].val` over-indented by 4 spaces"
+bug_line = 33
+stage = "compiler"
+cites = "source"
+reported_line = 33
+level = 3
+message = """
+  File "/tmp/diag/pymtl3/syntax/src/ring.py", line 33
+    s.val[i] @= s.up_val[i] | s.recv[i].val
+IndentationError: unexpected indent
+"""
+note = "Python's parser, before any PyMTL3 code runs. Instant."
+
+[paren]
+mutation = "ring.py line 38: `s.out_val[i] @= s.val[i] & (s.pkt[i].dest == i)` -> `... & (s.pkt[i].dest == i` (closing paren removed)"
+bug_line = 38
+stage = "compiler"
+cites = "source"
+reported_line = 38
+level = 3
+message = """
+  File "/tmp/diag2/pymtl3/paren/src/ring.py", line 38
+    s.out_val[i] @= s.val[i] & (s.pkt[i].dest == i
+                               ^
+SyntaxError: '(' was never closed
+"""
+note = "Python's parser, pointing at the unclosed paren, before any PyMTL3 code runs. Instant."
+
+[multiple]
+mutation = "ring.py line 33 (inserted): `s.recv[i].rdy @= ~s.up_val[i]` duplicated in the same @update block and edited to `s.recv[i].rdy @= ~s.recv[i].val`"
+bug_line = 33
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "Legal by PyMTL3's semantics: `@=` is a blocking assignment, so within an update block the last wins (PyMTL3 rejects multiple writers only across blocks). The translator emits both in the always_comb (`recv__rdy[2'(i)] = ~up_val[2'(i)];` then `= ~recv__val[2'(i)];`); Verilator -Wall reports nothing new (3 warnings, as unmutated) and Yosys's check passes."
+
+[loop]
+mutation = "ring.py line 33: `s.val[i] @= s.up_val[i] | s.recv[i].val` -> `s.val[i] @= s.val[i - 1] | s.recv[i].val` (the upstream stop's current-cycle valid instead of its register)"
+bug_line = 33
+stage = "lint"
+cites = "generated"
+level = 1
+message = """
+%Warning-ALWCOMBORDER: /tmp/diag2/pymtl3/loop/out/gen/ring.v:53:7: always_comb reads 'val' before assigning it later in the same block; behavior may imply latch/state-like behavior and is not purely combinational
+                                                                 : ... note: In instance 'ring_dut.ring'
+                       /tmp/diag2/pymtl3/loop/out/gen/ring.v:53:20: ... Location of earlier read
+   53 |       val[2'(i)] = val[2'(i) - 2'd1] | recv__val[2'(i)];
+      |                    ^~~
+"""
+note = "PyMTL3 elaborates and translates it silently (the stops share one update block, and it checks only for cycles between blocks). Verilator's first new warning, ALWCOMBORDER, is at the translated bug line itself, then UNOPTFLAT (`Circular combinational logic: 'ring_dut.ring.val[3]'`); Yosys `check -assert` fails with a logic loop through ring.v:53. No `line directives, but the generated file quotes each update block's Python source in a comment, with its location (`// At .../ring.py:29`)."

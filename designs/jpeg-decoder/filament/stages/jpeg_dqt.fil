@@ -1,0 +1,133 @@
+// core_jpeg's jpeg_dqt, as the SystemVerilog design's (../../systemverilog/jpeg_dqt.sv, whose header describes it):
+// the quantization tables (DQT segments' bodies, written into a 4 x 64-byte RAM) and a two-stage pipeline that
+// dequantizes each coefficient and moves it from zig-zag order to its row-major position in the block.
+// BEGIN-COMPONENT
+import "primitives/core.fil";
+import "common.fil";
+
+// BEGIN-CORE
+// BEGIN-STITCH
+comp JpegDqt<'G: 1>(
+   img_start_i: ['G, 'G+1] 1,          // Drops the coefficients in flight.
+   img_dqt_table_y_i: ['G, 'G+1] 2,
+   img_dqt_table_cb_i: ['G, 'G+1] 2,
+   img_dqt_table_cr_i: ['G, 'G+1] 2,
+   cfg_valid_i: ['G, 'G+1] 1,          // A DQT segment's body: per table, its number then 64 entries.
+   cfg_data_i: ['G, 'G+1] 8,
+   cfg_last_i: ['G, 'G+1] 1,
+   inport_valid_i: ['G, 'G+1] 1,       // A coefficient.
+   inport_data_i: ['G, 'G+1] 16,
+   inport_idx_i: ['G, 'G+1] 6,         // Its position in zig-zag order.
+   inport_id_i: ['G, 'G+1] 32,         // Its block's id (kind in [31:30]).
+   inport_eob_i: ['G, 'G+1] 1,         // The block ends (with or without a coefficient).
+   outport_accept_i: ['G, 'G+1] 1,     // The IDCT can take a block.
+) -> (
+   inport_blk_space_o: ['G, 'G+1] 1,   // A block may start: the IDCT can take it and no block end is in flight.
+   outport_valid_o: ['G, 'G+1] 1,
+   outport_data_o: ['G, 'G+1] 16,
+   outport_idx_o: ['G, 'G+1] 6,        // Row-major.
+   outport_id_o: ['G, 'G+1] 32,
+   outport_eob_o: ['G, 'G+1] 1,
+) {
+   // END-STITCH
+   bundle zigzag[64]: ['G, 'G+1] 6;
+   for k in 0..64 {
+      z := new ZigZag[k];
+      pos := new Const[6, z::ROW * 8 + z::COL]<'G>();
+      zigzag{k} = pos.out;
+   }
+
+   // The tables: a segment's bytes are numbered from its first table's number (0xFF), as the original does, so that
+   // a second table in the same segment overwrites the first's. The number is held complemented (no register resets
+   // to 1).
+   one8 := new Const[8, 1]<'G>();
+   zero8 := new Const[8, 0]<'G>();
+   cfg_dec := new Sub[8]<'G>(cfg_n.out, one8.out);
+   cfg_n_next := new Mux[8]<'G>(cfg_last_i, zero8.out, cfg_dec.out);
+   cfg_n := new Reg[8]<'G>(cfg_valid_i, cfg_n_next.out);
+   cfg_head := new Is[8, 0]<'G>(cfg_n.out);
+   table_byte := new And[1]<'G>(cfg_valid_i, cfg_head.out);
+   number := new Slice[8, 1, 0]<'G>(cfg_data_i);
+   cfg_table := new DataReg[2]<'G>(table_byte.out, number.out);
+   entry_byte := new Not[1]<'G>(cfg_head.out);
+   cfg_write := new And[1]<'G>(cfg_valid_i, entry_byte.out);
+   cfg_idx := new Not[8]<'G>(cfg_n.out);
+   cfg_pos := new Slice[8, 5, 0]<'G>(cfg_idx.out);
+   cfg_addr := new Concat[2, 6]<'G>(cfg_table.out, cfg_pos.out);
+
+   // Stage 1: the coefficient, and its table's entry (by its block's kind: Y, Cb or Cr; end-of-image blocks use table
+   // 0) read from the RAM.
+   kind := new Slice[32, 31, 30]<'G>(inport_id_i);
+   zero2 := new Const[2, 0]<'G>();
+   bundle tables[4]: ['G, 'G+1] 2;
+   tables{0} = img_dqt_table_y_i;
+   tables{1} = img_dqt_table_cb_i;
+   tables{2} = img_dqt_table_cr_i;
+   tables{3} = zero2.out;
+   table_sel := new Pick[2, 2]<'G>(kind.out, tables{0..4});
+   rd_addr := new Concat[2, 6]<'G>(table_sel.out, inport_idx_i);
+   // BEGIN-STITCH
+   dqt := new Ram[8, 8]<'G>(cfg_write.out, cfg_addr.out, cfg_data_i, rd_addr.out);
+   // END-STITCH
+   not_start := new Not[1]<'G>(img_start_i);
+   valid1_next := new And[1]<'G>(inport_valid_i, not_start.out);
+   valid1 := new ContPrev[1, 1]<'G>(valid1_next.out);
+   data1 := new DataReg[16]<'G>(inport_valid_i, inport_data_i);
+   idx1 := new DataReg[6]<'G>(inport_valid_i, inport_idx_i);
+   id1 := new DataReg[32]<'G>(inport_valid_i, inport_id_i);
+   entry1 := new DataReg[8]<'G>(inport_valid_i, dqt.out);
+   eob0 := new Select[2, 0]<'G>(eob.prev);
+   eob_next := new Concat[1, 1]<'G>(eob0.out, inport_eob_i);
+   eob := new ContPrev[2, 1]<'G>(eob_next.out);  // Per stage.
+
+   // Stage 2: the dequantized coefficient at its position.
+   valid2_next := new And[1]<'G>(valid1.prev, not_start.out);
+   valid2 := new ContPrev[1, 1]<'G>(valid2_next.out);
+   entry16 := new ZeroExtend[8, 16]<'G>(entry1.out);
+   product := new MultComb[16]<'G>(data1.out, entry16.out);
+   data2 := new DataReg[16]<'G>(valid1.prev, product.out);
+   pos := new Pick[6, 6]<'G>(idx1.out, zigzag{0..64});
+   idx2 := new DataReg[6]<'G>(valid1.prev, pos.out);
+   id2 := new DataReg[32]<'G>(valid1.prev, id1.out);
+   eob2 := new Select[2, 1]<'G>(eob.prev);
+   no_eob := new Is[2, 0]<'G>(eob.prev);
+   space := new And[1]<'G>(outport_accept_i, no_eob.out);
+   // BEGIN-STITCH
+   inport_blk_space_o = space.out;
+   outport_valid_o = valid2.prev;
+   outport_data_o = data2.out;
+   outport_idx_o = idx2.out;
+   outport_id_o = id2.out;
+   outport_eob_o = eob2.out;
+   // END-STITCH
+}
+
+// Zig-zag order (T.81 Figure 5): the K-th coefficient's row and column in the block, a step from the K-1st's along
+// the anti-diagonals (row + column), up-right on even ones and down-left on odd ones, turning at the block's edges.
+comp ZigZag[K]() -> () with { some ROW; some COL; } {
+   if K == 0 {
+      ROW := 0;
+      COL := 0;
+   } else {
+      p := new ZigZag[K-1];
+      if (p::ROW + p::COL) % 2 == 0 {
+         if p::COL == 7 {
+            ROW := p::ROW + 1;
+            COL := 7;
+         } else {
+            ROW := if p::ROW == 0 {0} else {p::ROW - 1};
+            COL := p::COL + 1;
+         }
+      } else {
+         if p::ROW == 7 {
+            ROW := 7;
+            COL := p::COL + 1;
+         } else {
+            ROW := p::ROW + 1;
+            COL := if p::COL == 0 {0} else {p::COL - 1};
+         }
+      }
+   }
+}
+// END-CORE
+// END-COMPONENT

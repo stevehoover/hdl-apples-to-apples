@@ -1,0 +1,31 @@
+# Source this file (bash) to put this repo's installed tools on PATH and to keep toolchain caches under tools/.
+# Every script in the repo sources it, so sourcing it yourself is only needed for interactive use.
+A2A_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export A2A_ROOT
+export A2A_TOOLS="$A2A_ROOT/tools"
+# Toolchain homes (see each toolchains/*/install.sh).
+export GHCUP_INSTALL_BASE_PREFIX="$A2A_TOOLS"  # ghcup -> tools/.ghcup
+export CABAL_DIR="$A2A_TOOLS/cabal"
+export RUSTUP_HOME="$A2A_TOOLS/rustup"
+export CARGO_HOME="$A2A_TOOLS/cargo"
+export COURSIER_CACHE="$A2A_TOOLS/coursier"
+export COURSIER_ARCHIVE_CACHE="$A2A_TOOLS/coursier-arc"  # (scala-cli's JVM downloads)
+export SCALA_CLI_HOME="$A2A_TOOLS/scala-cli-home"
+export OPAMROOT="$A2A_TOOLS/opam"
+export TIKTOKEN_CACHE_DIR="$A2A_TOOLS/cache/tiktoken"  # (bin/compare's LLM tokenizer encoding)
+export PUB_CACHE="$A2A_TOOLS/pub-cache"
+export MAMBA_ROOT_PREFIX="$A2A_TOOLS/mamba"
+for _d in "$A2A_TOOLS/bin" "$A2A_TOOLS/venv/bin" "$A2A_TOOLS/.ghcup/bin" "$CABAL_DIR/bin" "$CARGO_HOME/bin" \
+          "$A2A_TOOLS/oss-cad-suite/bin" "$A2A_TOOLS/bsc/bin"; do
+   case ":$PATH:" in *":$_d:"*) ;; *) PATH="$_d:$PATH" ;; esac
+done
+unset _d
+export PATH
+
+# For install scripts: download URL $1 to file $2 (with retries).
+a2a_fetch() { curl -fL --retry 3 --retry-delay 2 -o "$2" "$1"; }
+# For install scripts: ensure the shared Python venv (tools/venv) exists and pip-install "$@" into it.
+a2a_pip() {
+   [[ -x $A2A_TOOLS/venv/bin/python ]] || python3 -m venv "$A2A_TOOLS/venv"
+   "$A2A_TOOLS/venv/bin/pip" install --quiet --upgrade "$@"
+}

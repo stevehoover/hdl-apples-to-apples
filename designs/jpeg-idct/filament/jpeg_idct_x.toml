@@ -1,0 +1,2 @@
+# jpeg_idct_x (rows): 16-bit coefficients, results shifted by 11, row-major output index.
+params.JpegIdct = [16, 11, 0]

@@ -1,0 +1,91 @@
+# Compiler: GHDL 7.0.0-dev synthesis (`ghdl --synth --std=08 --out=verilog`), as toolchains/vhdl/build.sh runs it.
+
+[undefined]
+mutation = "ring.vhd line 36: `exits <= valid when ...` -> `exits <= vaild when ...`"
+bug_line = 36
+stage = "compiler"
+cites = "source"
+reported_line = 36
+level = 3
+message = """
+/tmp/diag/vhdl/undefined/src/ring.vhd:36:14:error: no declaration for "vaild"
+    exits <= vaild when pkt.dest = i else '0';
+             ^
+"""
+note = "Clear and exact, no did-you-mean suggestion. Single error, instant."
+
+[width]
+mutation = "ring.vhd line 34: the input packet aggregate's `unsigned(in_dest(i * DW + DW - 1 downto i * DW))` -> `unsigned(in_data(i * W + W - 1 downto i * W))` (dest field from the data)"
+bug_line = 34
+stage = "compiler"
+cites = "source"
+reported_line = 34
+level = 3
+message = """
+/tmp/diag/vhdl/width/src/ring.vhd:34:21:error: mismatching vector length; got 16, expect 2
+           (unsigned(in_data(i * W + W - 1 downto i * W)), in_data(i * W + W - 1 downto i * W));
+                    ^
+"""
+note = "Illegal in VHDL (lengths must match). Reported during elaboration, once per generate instance (4 identical errors), then a cascade of 4 spurious `ring.vhd:30:12:error: latch infered for net \"stops.(0).pkt\" (use --latches)`."
+
+[syntax]
+mutation = "ring.vhd line 43: the reset if's `end if;` removed"
+bug_line = 43
+stage = "compiler"
+cites = "source"
+reported_line = 45       # In the mutated file: `end process;`, 2 lines after the removed line.
+level = 3
+message = """
+/tmp/diag/vhdl/syntax/src/ring.vhd:45:9:error: 'if' is expected instead of 'process'
+    end process;
+        ^
+"""
+note = "The outer if's `end if;` closes the inner if, so the error lands at `end process;` (2 lines from the bug), saying an `end if` is missing. Two follow-on errors at the same spot ('missing \";\" at end of statement', \"'end' is expected instead of 'process'\")."
+
+[paren]
+mutation = "ring.vhd line 29: `constant UP : natural := (i + N - 1) mod N;` -> `... := (i + N - 1 mod N;` (the closing `)` deleted)"
+bug_line = 29
+stage = "compiler"
+cites = "source"
+reported_line = 29
+level = 3
+message = """
+/tmp/diag2/vhdl/paren/src/ring.vhd:29:46:error: missing ')' for opening parenthesis at line 29:30.
+    constant UP : natural := (i + N - 1 mod N;
+                                             ^
+"""
+note = "Says what's missing and where the unmatched `(` is. Single error, instant (parse stage)."
+
+[multiple]
+mutation = "ring.vhd line 47: `in_ready(i) <= not ring_valid(UP);` duplicated and edited, as line 48: `in_ready(i) <= not valid;`"
+bug_line = 48
+stage = "compiler"
+cites = "source"
+reported_line = 13       # The in_ready port declaration.
+level = 2
+message = """
+/tmp/diag2/vhdl/multiple/src/ring.vhd:13:5:error: multiple assignments for "in_ready" offsets 0:0
+    in_ready   : out std_logic_vector(N - 1 downto 0);
+    ^
+/tmp/diag2/vhdl/multiple/src/ring.vhd:13:5:note:  this concerns these parts of the signal:
+/tmp/diag2/vhdl/multiple/src/ring.vhd:13:5:note:   in_ready(0)
+"""
+note = "Legal VHDL for simulation (std_logic_vector is a resolved type, so the two concurrent drivers resolve, to 'X' where they differ), but GHDL's synthesis rejects it. Names the problem and the bits, but locates it at the port's declaration, 35 lines from the bug, citing neither assignment. One error per bit (4)."
+
+[loop]
+mutation = "ring.vhd line 44: `ring_pkt(i) <= pkt;` moved out of the clocked process, after `end process;` (line 46 in the mutated file), so `ring_pkt(UP)` (line 33) reads the upstream stop's current packet"
+bug_line = 46
+stage = "lint"
+cites = "generated"
+level = 1
+message = """
+%Warning-UNOPTFLAT: /tmp/diag2/vhdl/loop/out/gen/ring.v:101:67: Signal unoptimizable: Circular combinational logic: 'ring_dut.ring.n116'
+  101 |   (* src="/tmp/diag2/vhdl/loop/src/ring.vhd:26.10" *) wire [71:0] n116;
+      |                                                                   ^~~~
+                    /tmp/diag2/vhdl/loop/out/gen/ring.v:101:67:      Example path: ring_dut.ring.n116
+                    /tmp/diag2/vhdl/loop/out/gen/ring.v:17:67:      Example path: ASSIGNW
+                    /tmp/diag2/vhdl/loop/out/gen/ring.v:17:67:      Example path: ring_dut.ring.n5
+                    /tmp/diag2/vhdl/loop/out/gen/ring.v:83:67:      Example path: ASSIGNW
+                    /tmp/diag2/vhdl/loop/out/gen/ring.v:101:67:      Example path: ring_dut.ring.n116
+"""
+note = "GHDL synthesizes it silently (no loop check). Verilator's warning cites the generated ring.v, with GHDL-named nets (n116); the `src` attribute in the excerpt points to ring.vhd:26 (ring_pkt's declaration), not the bug. Yosys `check -assert` reports 18 logic loops (per bit) with `src` attributes for ring.vhd lines 26, 30 and 33 (the mux reading ring_pkt(UP)), never line 46."

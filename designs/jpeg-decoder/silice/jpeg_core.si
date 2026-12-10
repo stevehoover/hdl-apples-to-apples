@@ -1,0 +1,111 @@
+// core_jpeg's jpeg_core (../SPEC.md) in Silice: the whole baseline JPEG decoder, JPEG file bytes in and RGB pixels
+// with their coordinates out, as a pipeline of units (in stages/, one file each):
+//
+//   jpeg_input      markers and segments: DQT bodies to jpeg_dqt, the frame header's fields to the stages, scan bytes
+//   jpeg_bitbuffer  the scan's next 32 bits, from any bit position
+//   jpeg_mcu_proc   Huffman decoding of each block's coefficients (with jpeg_dht, the standard tables generated from
+//                   T.81 Annex K by the Lua preprocessor, and jpeg_mcu_id, each block's kind and position)
+//   jpeg_dqt        dequantization, and zig-zag order to row-major
+//   jpeg_idct       the 2-D IDCT (block buffers and idct_1d, for rows and for columns)
+//   jpeg_output     YCbCr to RGB (4:2:0 chroma upsampled) and the pixel output
+//
+// Flow control: the bit buffer holds back scan bytes when full; a block's decoding starts only when the IDCT can
+// take it; the output stage holds back IDCT blocks when its buffers are full. Reused as a team reuses its own
+// modules, with only the units' names (each `main` there) and code-tier markers changed (each file's header says):
+// jpeg_input (jpeg-input), jpeg_idct and idct_1d (jpeg-idct2d, jpeg-idct) and jpeg_output (jpeg-output, whose
+// accept is also `output(!)`). The entropy decoding is new. Outputs that meet another stage's in a handshake are
+// `output(!)`: Silice's cycle check assumes an instance's `output!` depends on all its inputs. Throughout, reset (and an image start) clears only control state, and the RAMs have the
+// original's read timing. The original's writable Huffman tables (SUPPORT_WRITABLE_DHT) aren't implemented: the
+// host uses the standard ones, and DHT segments are accepted and ignored, as there. `main` is the component, and only
+// connects the stages: its core is stitching. The host framework (jpeg_core.framework.v) makes its ports the
+// module's, under their own names, with clk_i and rst_i.
+
+// BEGIN-COMPONENT
+$include('stages/jpeg_input.si')
+$include('stages/jpeg_bitbuffer.si')
+$include('stages/jpeg_dht.si')
+$include('stages/jpeg_output.si')  // (Before the stages that use its modes, kinds and block_id.)
+$include('stages/jpeg_mcu_proc.si')
+$include('stages/jpeg_dqt.si')
+$include('stages/jpeg_idct.si')
+
+unit main(
+  input   uint1  inport_valid_i,       // JPEG file bytes, four per word (AXI-Stream).
+  input   uint32 inport_data_i,
+  input   uint4  inport_strb_i,
+  input   uint1  inport_last_i,
+  input   uint1  outport_accept_i,
+  output! uint1  inport_accept_o,
+  output  uint1  outport_valid_o,      // A pixel.
+  output! uint16 outport_width_o, output! uint16 outport_height_o,
+  output  uint16 outport_pixel_x_o, output uint16 outport_pixel_y_o,
+  output  uint8  outport_pixel_r_o, output uint8 outport_pixel_g_o, output uint8 outport_pixel_b_o,
+  output  uint1  idle_o
+) {
+  // BEGIN-CORE
+  // BEGIN-STITCH
+  uint1  one <: 1;
+  uint1  img_start = uninitialized;  uint1 img_end = uninitialized;
+  uint16 img_width = uninitialized;  uint16 img_height = uninitialized;  uint2 img_mode = uninitialized;
+  uint2  dqt_table_y = uninitialized;  uint2 dqt_table_cb = uninitialized;  uint2 dqt_table_cr = uninitialized;
+  uint1  dqt_cfg_valid = uninitialized;  uint8 dqt_cfg_data = uninitialized;  uint1 dqt_cfg_last = uninitialized;
+  uint1  scan_valid = uninitialized;  uint8 scan_data = uninitialized;  uint1 scan_last = uninitialized;
+  uint1  scan_accept = uninitialized;
+  jpeg_input parser(
+    dqt_cfg_accept_i <: one, dht_cfg_accept_i <: one, data_accept_i <: scan_accept, img_start_o :> img_start,
+    img_end_o :> img_end, img_width_o :> img_width, img_height_o :> img_height, img_mode_o :> img_mode,
+    img_dqt_table_y_o :> dqt_table_y, img_dqt_table_cb_o :> dqt_table_cb, img_dqt_table_cr_o :> dqt_table_cr,
+    dqt_cfg_valid_o :> dqt_cfg_valid, dqt_cfg_data_o :> dqt_cfg_data, dqt_cfg_last_o :> dqt_cfg_last,
+    data_valid_o :> scan_valid, data_data_o :> scan_data, data_last_o :> scan_last,
+    <:auto:>);  // (The inport_ ports: main's.)
+
+  uint1  bits_valid = uninitialized;  uint32 bits = uninitialized;  uint6 bits_pop = uninitialized;
+  jpeg_bitbuffer bitbuffer(
+    img_start_i <: img_start, inport_valid_i <: scan_valid, inport_data_i <: scan_data, inport_last_i <: scan_last,
+    outport_pop_i <: bits_pop, inport_accept_o :> scan_accept, outport_valid_o :> bits_valid,
+    outport_data_o :> bits);
+
+  uint1  lookup_req = uninitialized;  uint2 lookup_table = uninitialized;  uint16 lookup_input = uninitialized;
+  uint1  lookup_valid = uninitialized;  uint5 lookup_width = uninitialized;  uint8 lookup_value = uninitialized;
+  jpeg_dht dht(
+    lookup_req_i <: lookup_req, lookup_table_i <: lookup_table, lookup_input_i <: lookup_input,
+    lookup_valid_o :> lookup_valid, lookup_width_o :> lookup_width, lookup_value_o :> lookup_value);
+
+  uint1  coeff_valid = uninitialized;  uint16 coeff_data = uninitialized;  uint6 coeff_idx = uninitialized;
+  uint32 coeff_id = uninitialized;  uint1 coeff_eob = uninitialized;  uint1 blk_space = uninitialized;
+  jpeg_mcu_proc mcu_proc(
+    img_start_i <: img_start, img_end_i <: img_end, img_width_i <: img_width, img_mode_i <: img_mode,
+    inport_valid_i <: bits_valid, inport_data_i <: bits, lookup_valid_i <: lookup_valid,
+    lookup_width_i <: lookup_width, lookup_value_i <: lookup_value, outport_blk_space_i <: blk_space,
+    inport_pop_o :> bits_pop, lookup_req_o :> lookup_req, lookup_table_o :> lookup_table,
+    lookup_input_o :> lookup_input, outport_valid_o :> coeff_valid, outport_data_o :> coeff_data,
+    outport_idx_o :> coeff_idx, outport_id_o :> coeff_id, outport_eob_o :> coeff_eob);
+
+  uint1  dq_valid = uninitialized;  int16 dq_data = uninitialized;  uint6 dq_idx = uninitialized;
+  uint32 dq_id = uninitialized;  uint1 dq_eob = uninitialized;  uint1 idct_accept = uninitialized;
+  jpeg_dqt dqt(
+    img_start_i <: img_start, img_dqt_table_y_i <: dqt_table_y, img_dqt_table_cb_i <: dqt_table_cb,
+    img_dqt_table_cr_i <: dqt_table_cr, cfg_valid_i <: dqt_cfg_valid, cfg_data_i <: dqt_cfg_data,
+    cfg_last_i <: dqt_cfg_last, inport_valid_i <: coeff_valid, inport_data_i <: coeff_data,
+    inport_idx_i <: coeff_idx, inport_id_i <: coeff_id, inport_eob_i <: coeff_eob, outport_accept_i <: idct_accept,
+    inport_blk_space_o :> blk_space, outport_valid_o :> dq_valid, outport_data_o :> dq_data,
+    outport_idx_o :> dq_idx, outport_id_o :> dq_id, outport_eob_o :> dq_eob);
+
+  uint1  sample_valid = uninitialized;  int32 sample_data = uninitialized;  uint6 sample_idx = uninitialized;
+  uint32 sample_id = uninitialized;  uint1 output_accept = uninitialized;
+  jpeg_idct idct(
+    img_start_i <: img_start, img_end_i <: img_end, inport_valid_i <: dq_valid, inport_data_i <: dq_data,
+    inport_idx_i <: dq_idx, inport_eob_i <: dq_eob, inport_id_i <: dq_id, outport_accept_i <: output_accept,
+    inport_accept_o :> idct_accept, outport_valid_o :> sample_valid, outport_data_o :> sample_data,
+    outport_idx_o :> sample_idx, outport_id_o :> sample_id);
+
+  jpeg_output pixels(
+    img_start_i <: img_start, img_end_i <: img_end, img_width_i <: img_width, img_height_i <: img_height,
+    img_mode_i <: img_mode, inport_valid_i <: sample_valid, inport_data_i <: sample_data,
+    inport_idx_i <: sample_idx, inport_id_i <: sample_id, inport_accept_o :> output_accept,
+    <:auto:>);  // (The outport_ ports and idle_o: main's.)
+
+  // END-STITCH
+  // END-CORE
+}
+// END-COMPONENT

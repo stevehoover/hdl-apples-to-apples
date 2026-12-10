@@ -1,0 +1,2987 @@
+# Ibex (lowRISC) RTL bug index.
+# Repo: https://github.com/lowRISC/ibex
+# Cloned commit: a99f3d294090e3b975d66d7a1c4c0e9b13c754e8 (master)
+# Collected: 2026-11-30 -- every issue labeled Type:Bug (open or closed), via the GitHub issues API, plus
+#   (label = ...) issues labeled Type:Spec-Compliance and issues labeled Component:RTL with no Type label.
+# rtl_bug: incorrect/undesired hardware behavior or RTL code, confirmed (fixed or acknowledged by maintainers).
+# exclude_reason prefixes: documentation, build/tooling, verification environment, duplicate,
+#   feature request / design change, not a bug, unconfirmed.
+# fixes: PRs/commits in lowRISC/ibex (PRs are rebase-merged: commits are master SHAs); files: rtl/ files changed by
+#   the fixes. Raw data and diffs: build/bugs/ibex/ (issues.json, fixes/<issue>.diff, raw/).
+# found_by: formal, simulation/verification, lint, user, review, or unclear.
+# config: Ibex parameters (ibex_top) needed to expose the bug; absent for the base configuration.
+# encarsia: category Encarsia (USENIX Security 2025) gave the fixing PR, from its natural-bug set (PR-based);
+#   hwe_bench: a fixing PR (or the PR resolving this issue) is in HWE-Bench (henryen/hwe-bench, lowRISC__ibex).
+
+[issue.4]
+title = "If instr[14:12]=3’b111”, rd=M[rs1+rs2]. This instruction code is not defined in the RISC-V spec."
+url = "https://github.com/lowRISC/ibex/issues/4"
+state = "closed"
+opened = 2018-04-13
+closed = 2019-05-16
+rtl_bug = false
+exclude_reason = "duplicate: of #25 (reg-reg loads)"
+duplicate_of = 25
+summary = "The decoder accepted the non-standard reg-reg load encoding (funct3=111), which is not a RISC-V instruction."
+
+[issue.15]
+title = "PCMR bits swapped in documentation"
+url = "https://github.com/lowRISC/ibex/issues/15"
+state = "closed"
+opened = 2019-01-19
+closed = 2019-06-03
+rtl_bug = false
+exclude_reason = "documentation: PCMR enable/saturation bits swapped in the documentation; RTL correct"
+summary = "The performance-counter mode register (PCMR) documentation had the global-enable and saturation bits swapped relative to the RTL."
+
+[issue.16]
+title = "Bit clear operation (`csrrc` and `csrrci` ops) wrong for performance counter registers"
+url = "https://github.com/lowRISC/ibex/issues/16"
+state = "closed"
+opened = 2019-01-19
+closed = 2019-06-03
+rtl_bug = true
+fixes = ["commit 7a5c8ef"]
+files = ["rtl/ibex_cs_registers.sv"]
+found_by = "review"
+summary = "CSRRC/CSRRCI on the performance-counter CSRs (PCMR, PCER, PCCRx) inverted the register value instead of the write mask, so clear operations computed the wrong result."
+encarsia = "Signal Mix-up"
+
+[issue.25]
+title = "Remove reg-reg loads"
+url = "https://github.com/lowRISC/ibex/issues/25"
+state = "closed"
+opened = 2019-05-06
+closed = 2019-07-19
+rtl_bug = true
+fixes = ["commit e438358"]
+files = ["rtl/ibex_decoder.sv"]
+found_by = "review"
+summary = "The decoder still implemented RI5CY's non-standard reg-reg loads (funct3=111) and accepted LWU, so these illegal encodings executed as loads instead of raising illegal-instruction exceptions."
+hwe_bench = true
+
+[issue.44]
+title = "Missing description of input signal from documentation."
+url = "https://github.com/lowRISC/ibex/issues/44"
+state = "closed"
+opened = 2019-05-20
+closed = 2019-05-21
+rtl_bug = false
+exclude_reason = "documentation: data_err_i input not described"
+summary = "The data_err_i input was missing from the documentation."
+hwe_bench = true
+
+[issue.46]
+title = "Decode HINT as NOP"
+url = "https://github.com/lowRISC/ibex/issues/46"
+state = "closed"
+opened = 2019-05-21
+closed = 2019-05-23
+rtl_bug = true
+fixes = ["commit 3de95df0"]
+files = ["rtl/ibex_compressed_decoder.sv"]
+found_by = "simulation/verification"
+summary = "The compressed decoder checked rd before rs2 for C.EBREAK/C.ADD, so the HINT C.ADD x0, rs2 (rs2 != 0) was decoded as an illegal C.EBREAK instead of a no-op."
+notes = "mismatch against Spike in a downstream (OpenTitan) run"
+encarsia = "Broken Conditional"
+hwe_bench = true
+
+[issue.51]
+title = "HINT instruction decoding issue - 0x7065"
+url = "https://github.com/lowRISC/ibex/issues/51"
+state = "closed"
+opened = 2019-05-29
+closed = 2019-05-31
+rtl_bug = true
+fixes = ["commit 5319734"]
+files = ["rtl/ibex_compressed_decoder.sv"]
+found_by = "simulation/verification"
+summary = "The compressed decoder flagged C.LUI with rd=x0 (and the related C.LI/C.SRLI/C.SRAI/C.SLLI HINT encodings) as illegal instead of decoding them as HINTs."
+encarsia = "Broken Conditional"
+hwe_bench = true
+
+[issue.70]
+title = "Implement trap handling according to latest RISC-V spec"
+url = "https://github.com/lowRISC/ibex/issues/70"
+state = "closed"
+opened = 2019-06-07
+closed = 2019-07-03
+label = "Type:Spec-Compliance"
+rtl_bug = false
+exclude_reason = "feature request / design change: trap handling migrated to the Privileged Spec v1.10+ (mtvec-based)"
+fixes = ["PR #104"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_cs_registers.sv", "rtl/ibex_decoder.sv", "rtl/ibex_defines.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_if_stage.sv", "rtl/ibex_load_store_unit.sv"]
+summary = "Exceptions were vectored per cause (inherited zero-riscy behavior) rather than jumping to mtvec as the then-current privileged spec requires; reworked as part of spec-compliant trap handling."
+hwe_bench = true
+
+[issue.75]
+title = "Unaligned instruction fetch and data addresses"
+url = "https://github.com/lowRISC/ibex/issues/75"
+state = "closed"
+opened = 2019-06-11
+closed = 2019-06-25
+rtl_bug = true
+fixes = ["commit 182e1004", "commit b7919a7b"]
+files = ["rtl/ibex_load_store_unit.sv", "rtl/ibex_prefetch_buffer.sv"]
+found_by = "user"
+summary = "The prefetch buffer and LSU put unaligned instruction and data addresses on the bus for misaligned (e.g. halfword-aligned 32-bit) fetches and accesses, so word-aligned memories returned the wrong data and the core decoded garbage as illegal instructions."
+notes = "fixed by PR #82; the second problem in the thread (latch-based register file with an incompatible testbench clock gate) is tracked as #93"
+
+[issue.93]
+title = "Clock gate for latch-based register file"
+url = "https://github.com/lowRISC/ibex/issues/93"
+state = "closed"
+opened = 2019-06-25
+closed = 2019-06-26
+rtl_bug = false
+exclude_reason = "verification environment: testbench clock gate incompatible with the latch-based register file (fixed in dv/, requirements documented)"
+config = "RegFile=RegFileLatch"
+summary = "The dummy clock-gating cell in dv/uvm/tb/prim_clock_gating.sv had no enable latch, so the latch-based register file misbehaved in event-driven simulation."
+notes = "fixed by PR #95 (testbench clock gate, register-file renaming and documentation)"
+
+[issue.97]
+title = "Implement the mscratch CSR"
+url = "https://github.com/lowRISC/ibex/issues/97"
+state = "closed"
+opened = 2019-06-26
+closed = 2019-06-28
+label = "Component:RTL (no Type label)"
+rtl_bug = false
+exclude_reason = "feature request / design change: implement mscratch"
+fixes = ["commit 9749120f"]
+files = ["rtl/ibex_cs_registers.sv", "rtl/ibex_defines.sv"]
+summary = "The mscratch CSR was not implemented."
+notes = "implemented in PR #104"
+hwe_bench = true
+
+[issue.117]
+title = "Support for Intel/Altera Quartus Lite/Standard (not Pro)"
+url = "https://github.com/lowRISC/ibex/issues/117"
+state = "closed"
+opened = 2019-07-02
+closed = 2020-02-12
+label = "Component:RTL (no Type label)"
+rtl_bug = false
+exclude_reason = "build/tooling: Quartus Lite/Standard does not support loop generate constructs without generate regions"
+summary = "Intel Quartus Lite/Standard could not compile Ibex's (legal) loop generate constructs; maintainers declined workarounds."
+
+[issue.121]
+title = "Addr && be not stable during read req"
+url = "https://github.com/lowRISC/ibex/issues/121"
+state = "closed"
+opened = 2019-07-04
+closed = 2019-07-09
+rtl_bug = true
+fixes = ["commit 8613e88", "commit 9ef3c13"]
+files = ["rtl/ibex_core.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_load_store_unit.sv", "rtl/ibex_tracer.sv", "rtl/ibex_controller.sv"]
+found_by = "formal"
+summary = "The LSU changed data_addr_o and data_be_o while data_req_o was high and before data_gnt_i, violating the memory protocol (the controller also aborted multicycle instructions on interrupts/debug requests)."
+notes = "LSU fix from PR #122; controller fix from PR #132 (commit message says it resolves #108 and #121)"
+encarsia = "Broken Conditional, Signal Mix-up"
+hwe_bench = true
+
+[issue.130]
+title = "Problem when the value of opcode FSM is OPCODE_JALR"
+url = "https://github.com/lowRISC/ibex/issues/130"
+state = "closed"
+opened = 2019-07-10
+closed = 2019-07-11
+rtl_bug = true
+fixes = ["commit 8b4e337"]
+files = ["rtl/ibex_decoder.sv"]
+found_by = "user"
+summary = "The decoder did not set jump_set_o for JALR, so pc_mux stayed at PC_BOOT and the jump target was not taken correctly (regression from a decoder rework)."
+encarsia = "Broken Conditional"
+
+[issue.136]
+title = "Illegal JALR instruction is executed unexpectedly"
+url = "https://github.com/lowRISC/ibex/issues/136"
+state = "closed"
+opened = 2019-07-11
+closed = 2019-07-16
+rtl_bug = true
+fixes = ["PR #132"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_cs_registers.sv", "rtl/ibex_decoder.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_if_stage.sv"]
+found_by = "simulation/verification"
+summary = "An illegal JALR (funct3 != 0) was flagged illegal but still executed as a jump, because the controller did not give the illegal-instruction exception priority over the multicycle jump."
+notes = "fixed by the 13-commit controller cleanup PR #132; the specific commit is not identified, so the diff is not specific to this issue"
+encarsia = "Broken Conditional"
+
+[issue.142]
+title = "Problem with LBU instruction"
+url = "https://github.com/lowRISC/ibex/issues/142"
+state = "closed"
+opened = 2019-07-11
+closed = 2019-07-16
+rtl_bug = false
+exclude_reason = "unconfirmed: maintainers could not reproduce with the current version"
+summary = "An LBU was reported to load from the wrong address/alignment after an LSU rework."
+
+[issue.143]
+title = "Avoid spurious wakeups in wfi sleep"
+url = "https://github.com/lowRISC/ibex/issues/143"
+state = "closed"
+opened = 2019-07-11
+closed = 2019-07-24
+rtl_bug = true
+fixes = ["commit 71a33e1c"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.f", "rtl/ibex_core.sv", "rtl/ibex_cs_registers.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_pkg.sv"]
+found_by = "review"
+summary = "The controller woke from WFI sleep on any raw irq_i rather than only on interrupts enabled in mie, causing spurious wakeups."
+notes = "fixed within the interrupt-framework rework (PR #149)"
+
+[issue.151]
+title = "Rework RVFI to align with decoder"
+url = "https://github.com/lowRISC/ibex/issues/151"
+state = "closed"
+opened = 2019-07-12
+closed = 2019-07-16
+rtl_bug = false
+exclude_reason = "verification environment: RVFI (tracer valid signal)"
+fixes = ["commit d059979"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_if_stage.sv"]
+summary = "rvfi_valid was derived from PC changes rather than instruction retirement, so the RVFI-based tracer output was wrong."
+encarsia = "Not Bug"
+hwe_bench = true
+
+[issue.153]
+title = "dpc is not updated properly if debug_req_i is a one cycle pulse"
+url = "https://github.com/lowRISC/ibex/issues/153"
+state = "closed"
+opened = 2019-07-14
+closed = 2019-07-15
+rtl_bug = true
+fixes = ["commit a775abd"]
+files = ["rtl/ibex_controller.sv"]
+found_by = "simulation/verification"
+summary = "If debug_req_i was deasserted before the controller actually entered debug mode, the core still jumped to the debug ROM but did not update dpc."
+encarsia = "Broken Conditional"
+hwe_bench = true
+
+[issue.162]
+title = "Load instructions that cause an error still write to registers"
+url = "https://github.com/lowRISC/ibex/issues/162"
+state = "closed"
+opened = 2019-07-16
+closed = 2019-07-18
+rtl_bug = true
+fixes = ["commit 63702b3"]
+files = ["rtl/ibex_id_stage.sv"]
+found_by = "user"
+summary = "Loads that received a bus error (data_err_i) still wrote the (erroneous) read data to the destination register."
+encarsia = "Signal Mix-up"
+
+[issue.163]
+title = "7d10b363 is not decoded as illegal instruction"
+url = "https://github.com/lowRISC/ibex/issues/163"
+state = "closed"
+opened = 2019-07-16
+closed = 2019-07-17
+rtl_bug = true
+fixes = ["commit 5925449"]
+files = ["rtl/ibex_decoder.sv"]
+found_by = "simulation/verification"
+summary = "The decoder drove illegal_insn only in the first cycle of a two-cycle branch and ignored instr[28] for register-register ALU ops, so some illegal encodings executed without an exception."
+encarsia = "Broken Conditional"
+hwe_bench = true
+
+[issue.164]
+title = "Debug request causes the same instruction to be executed twice"
+url = "https://github.com/lowRISC/ibex/issues/164"
+state = "closed"
+opened = 2019-07-16
+closed = 2019-07-17
+rtl_bug = true
+fixes = ["commit 010985a"]
+files = ["rtl/ibex_controller.sv"]
+found_by = "simulation/verification"
+summary = "On a debug halt request the controller saved the current instead of the next PC to dpc, so the instruction was executed twice after DRET."
+hwe_bench = true
+
+[issue.168]
+title = "Check behavior of exceptions and special instructions related to debug mode"
+url = "https://github.com/lowRISC/ibex/issues/168"
+state = "closed"
+opened = 2019-07-17
+closed = 2019-11-19
+rtl_bug = true
+fixes = ["commit d117b24a"]
+files = ["rtl/ibex_cs_registers.sv"]
+found_by = "review"
+summary = "Exceptions taken in debug mode updated mcause, mepc, mtval, dpc and mstatus, which the debug spec forbids."
+notes = "the DRET-outside-debug-mode part was split off as #270; fixed in PR #475"
+hwe_bench = true
+
+[issue.170]
+title = "MEPC is not updated with correct value for illegal JALR instruction"
+url = "https://github.com/lowRISC/ibex/issues/170"
+state = "closed"
+opened = 2019-07-18
+closed = 2019-07-18
+rtl_bug = true
+fixes = ["commit 04f4cd4"]
+files = ["rtl/ibex_decoder.sv"]
+found_by = "simulation/verification"
+summary = "For an illegal JALR the decoder still asserted jump_set_o, so the PC was redirected to the jump target and that wrong address was saved to mepc."
+
+[issue.175]
+title = "Illegal load instruction causes data written to GPR"
+url = "https://github.com/lowRISC/ibex/issues/175"
+state = "closed"
+opened = 2019-07-18
+closed = 2019-07-19
+label = "Type:Spec-Compliance"
+rtl_bug = false
+exclude_reason = "duplicate: of #25 (reg-reg loads)"
+duplicate_of = 25
+summary = "An illegal load encoding (funct3=111) was decoded as a reg-reg load and wrote data to the register file."
+
+[issue.187]
+title = "Tracer compile issue: irq_ack_o"
+url = "https://github.com/lowRISC/ibex/issues/187"
+state = "closed"
+opened = 2019-07-24
+closed = 2019-07-24
+rtl_bug = false
+exclude_reason = "verification environment: tracer (simulation-only)"
+fixes = ["PR #188"]
+files = ["rtl/ibex_core.sv", "rtl/ibex_core_tracing.sv"]
+summary = "After irq_ack_o was removed, ibex_core.sv still connected it to the tracer/RVFI, breaking tracing builds."
+
+[issue.199]
+title = "interrupt detection"
+url = "https://github.com/lowRISC/ibex/issues/199"
+state = "closed"
+opened = 2019-07-30
+closed = 2019-10-31
+label = "Type:Spec-Compliance"
+rtl_bug = false
+exclude_reason = "not a bug: interrupts are level-sensitive; one-cycle pulses are unsupported"
+summary = "A one-cycle NMI pulse woke the core from sleep without taking the interrupt."
+
+[issue.216]
+title = "instr_multicycle_done is not asserted, continuous register writes"
+url = "https://github.com/lowRISC/ibex/issues/216"
+state = "closed"
+opened = 2019-08-06
+closed = 2019-08-06
+rtl_bug = true
+fixes = ["commit ea0296d7"]
+files = ["rtl/ibex_id_stage.sv"]
+found_by = "simulation/verification"
+summary = "instr_multicycle_done_q kept instr_executing asserted for single-cycle instructions stalled by the IF stage, so the register-file write enable stayed high and the register was written repeatedly with changing data."
+encarsia = "Broken Conditional, Signal Mix-up"
+hwe_bench = true
+
+[issue.258]
+title = "Signal “core idle” to users outside of the core"
+url = "https://github.com/lowRISC/ibex/issues/258"
+state = "closed"
+opened = 2019-08-22
+closed = 2019-09-06
+label = "Component:RTL (no Type label)"
+rtl_bug = false
+exclude_reason = "feature request / design change: add core_sleep_o output"
+fixes = ["commit bec84ca"]
+files = ["rtl/ibex_core.sv", "rtl/ibex_core_tracing.sv"]
+summary = "Request for a top-level signal indicating the core is idle in WFI."
+encarsia = "Not Bug"
+
+[issue.270]
+title = "DRET treated as normal instruction in M-mode"
+url = "https://github.com/lowRISC/ibex/issues/270"
+state = "closed"
+opened = 2019-08-29
+closed = 2019-08-29
+rtl_bug = true
+fixes = ["commit d79722ba"]
+files = ["rtl/ibex_controller.sv"]
+found_by = "simulation/verification"
+summary = "DRET executed outside debug mode jumped to dpc instead of raising an illegal-instruction exception."
+encarsia = "Broken Conditional, Signal Mix-up"
+
+[issue.275]
+title = "Accessing debug CSRs while not in debug mode"
+url = "https://github.com/lowRISC/ibex/issues/275"
+state = "closed"
+opened = 2019-08-30
+closed = 2019-09-03
+label = "Type:Spec-Compliance"
+rtl_bug = true
+fixes = ["commit 9b51b11"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_cs_registers.sv", "rtl/ibex_id_stage.sv"]
+found_by = "review"
+summary = "The debug CSRs (dcsr, dpc, dscratch0/1) were accessible outside debug mode, which the debug spec forbids."
+encarsia = "Broken Conditional"
+
+[issue.285]
+title = "Dcsr.xdebugver reset value"
+url = "https://github.com/lowRISC/ibex/issues/285"
+state = "closed"
+opened = 2019-09-05
+closed = 2019-09-06
+rtl_bug = true
+fixes = ["commit 1162b995"]
+files = ["rtl/ibex_cs_registers.sv"]
+found_by = "review"
+summary = "dcsr.xdebugver reset to XDEBUGVER_NO and only became XDEBUGVER_STD after the first dcsr write, so the read-only field read wrong after reset."
+encarsia = "Signal Mix-up"
+
+[issue.288]
+title = "Ibex tracing example needs update following the changes in prefetch buffer"
+url = "https://github.com/lowRISC/ibex/issues/288"
+state = "closed"
+opened = 2019-09-06
+closed = 2019-09-12
+rtl_bug = true
+fixes = ["commit f025236"]
+files = ["rtl/ibex_fetch_fifo.sv", "rtl/ibex_if_stage.sv", "rtl/ibex_prefetch_buffer.sv"]
+found_by = "simulation/verification"
+summary = "After the I-side timing-loop rework, the prefetch buffer could drop instr_req_o before the grant, so the tracing example's memory model stalled the core."
+notes = "bug introduced by the I-side timing-loop fix (PR #282)"
+encarsia = "Signal Mix-up"
+hwe_bench = true
+
+[issue.290]
+title = "Incorrect irq_fast ID assignment"
+url = "https://github.com/lowRISC/ibex/issues/290"
+state = "closed"
+opened = 2019-09-07
+closed = 2019-09-09
+rtl_bug = true
+fixes = ["commit 8d3d87ae"]
+files = ["rtl/ibex_controller.sv"]
+found_by = "review"
+summary = "The controller encoded fast-interrupt IDs as 0-14 instead of 16-30, so mcause reported the wrong cause for irq_fast_i."
+encarsia = "Signal Mix-up"
+
+[issue.297]
+title = "riscv-compliance test system: Fix arbitration error in bus"
+url = "https://github.com/lowRISC/ibex/issues/297"
+state = "closed"
+opened = 2019-09-10
+closed = 2019-09-16
+rtl_bug = false
+exclude_reason = "verification environment: example system (not the core): riscv-compliance test system bus"
+summary = "The riscv-compliance test system's bus arbiter inferred a latch and granted two hosts at once in Verilator."
+
+[issue.300]
+title = "Non-maskable interrupt handling"
+url = "https://github.com/lowRISC/ibex/issues/300"
+state = "closed"
+opened = 2019-09-10
+closed = 2019-09-11
+rtl_bug = true
+fixes = ["commit 85ae06d0"]
+files = ["rtl/ibex_controller.sv"]
+found_by = "simulation/verification"
+summary = "A wrong default assignment of nmi_mode_d cleared NMI mode every cycle, so a level NMI was retaken endlessly (looping between DECODE and IRQ_TAKEN)."
+encarsia = "Signal Mix-up"
+
+[issue.301]
+title = "Core_sleep_o issue"
+url = "https://github.com/lowRISC/ibex/issues/301"
+state = "closed"
+opened = 2019-09-10
+closed = 2019-09-19
+rtl_bug = false
+exclude_reason = "verification environment: testbench left inputs undriven (X) after reset"
+summary = "core_sleep_o and clock_en went X after WFI; caused by undriven testbench inputs."
+
+[issue.306]
+title = "Documentation: PMP documentation table rendering is broken"
+url = "https://github.com/lowRISC/ibex/issues/306"
+state = "closed"
+opened = 2019-09-11
+closed = 2019-10-03
+rtl_bug = false
+exclude_reason = "documentation: PMP table rendering"
+summary = "A PMP documentation table rendered incorrectly."
+
+[issue.320]
+title = "Incorrect `mepc` value after irq is taken"
+url = "https://github.com/lowRISC/ibex/issues/320"
+state = "closed"
+opened = 2019-09-16
+closed = 2019-10-01
+rtl_bug = true
+fixes = ["commit f2fccaa"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_fetch_fifo.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_prefetch_buffer.sv"]
+found_by = "simulation/verification"
+summary = "After the prefetch-buffer rework, an interrupt taken at a particular fetch state saved a misaligned exception PC to mepc, so MRET returned to a misaligned address."
+notes = "fix shared with #340 (PR #332, various prefetch buffer fixes); bug introduced by the prefetch buffer rework"
+encarsia = "Signal Mix-up"
+hwe_bench = true
+
+[issue.340]
+title = "Instruction fetch error execution"
+url = "https://github.com/lowRISC/ibex/issues/340"
+state = "closed"
+opened = 2019-09-19
+closed = 2019-10-01
+rtl_bug = true
+fixes = ["commit f2fccaa"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_fetch_fifo.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_prefetch_buffer.sv"]
+found_by = "simulation/verification"
+summary = "When an instruction fetch error arrived for an outstanding request, the prefetch buffer still delivered and the core executed stale/incorrect instruction data instead of raising the fetch error."
+notes = "fix shared with #320 (PR #332)"
+encarsia = "Signal Mix-up"
+hwe_bench = true
+
+[issue.370]
+title = "ebreak handling still assumes an M-mode only core"
+url = "https://github.com/lowRISC/ibex/issues/370"
+state = "closed"
+opened = 2019-10-03
+closed = 2019-10-16
+rtl_bug = true
+fixes = ["commit b949614"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_cs_registers.sv", "rtl/ibex_id_stage.sv"]
+found_by = "review"
+summary = "EBREAK handling always checked dcsr.ebreakm, ignoring dcsr.ebreaku when executing in U-mode."
+notes = "bug introduced by U-mode support (PR #343)"
+
+[issue.374]
+title = "DMEM fault during misaligned memory access"
+url = "https://github.com/lowRISC/ibex/issues/374"
+state = "closed"
+opened = 2019-10-04
+closed = 2019-10-09
+rtl_bug = true
+fixes = ["commit c33525a"]
+files = ["rtl/ibex_load_store_unit.sv"]
+found_by = "simulation/verification"
+summary = "When the first half of a misaligned store faulted, the core took the exception immediately while the LSU continued the second transaction in the background, corrupting subsequent behavior."
+notes = "introduced by the LSU timing-loop removal (PR #276)"
+hwe_bench = true
+
+[issue.393]
+title = "ebreak instruction broken"
+url = "https://github.com/lowRISC/ibex/issues/393"
+state = "closed"
+opened = 2019-10-11
+closed = 2019-10-16
+rtl_bug = true
+fixes = ["commit 7aa8715"]
+files = ["rtl/ibex_controller.sv"]
+found_by = "user"
+summary = "EBREAK in debug mode or with dcsr.ebreakm set flushed the ID stage on the transition into DBG_TAKEN_ID, breaking the debug module (OpenOCD debugging no longer worked)."
+
+[issue.414]
+title = "[tracer] C.JALR does not display write to x1"
+url = "https://github.com/lowRISC/ibex/issues/414"
+state = "closed"
+opened = 2019-10-21
+closed = 2019-10-23
+rtl_bug = false
+exclude_reason = "verification environment: tracer (simulation-only)"
+fixes = ["commit 023b7b68"]
+files = ["rtl/ibex_tracer.sv"]
+summary = "The tracer did not show the x1 write of C.JALR."
+
+[issue.428]
+title = "RISC-V compliance mtvec alignment"
+url = "https://github.com/lowRISC/ibex/issues/428"
+state = "closed"
+opened = 2019-10-25
+closed = 2021-01-27
+label = "Type:Spec-Compliance"
+rtl_bug = false
+exclude_reason = "not a bug: Ibex's 256-byte mtvec alignment is allowed by the spec; compliance-suite issue"
+summary = "A riscv-compliance test placed the trap handler at a non-256-byte-aligned address, which Ibex's mtvec cannot hold."
+
+[issue.463]
+title = "Debug-mode privilege level"
+url = "https://github.com/lowRISC/ibex/issues/463"
+state = "closed"
+opened = 2019-11-13
+closed = 2019-11-14
+rtl_bug = true
+fixes = ["commit 0243e08"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_cs_registers.sv", "rtl/ibex_id_stage.sv"]
+found_by = "simulation/verification"
+summary = "Entering debug mode from U-mode did not switch the current privilege level to M-mode, so debug-ROM accesses to debug CSRs raised illegal-instruction exceptions."
+hwe_bench = true
+
+[issue.496]
+title = "Verilator ELF loading: zero BSS segment"
+url = "https://github.com/lowRISC/ibex/issues/496"
+state = "closed"
+opened = 2019-11-27
+closed = 2019-12-05
+rtl_bug = false
+exclude_reason = "build/tooling: Verilator simulation ELF loader (BSS zeroing documented as software's job)"
+summary = "The Verilator simulation ELF loader did not zero the BSS segment."
+
+[issue.497]
+title = "Cadence simulator plusargs command line argument parsing error"
+url = "https://github.com/lowRISC/ibex/issues/497"
+state = "closed"
+opened = 2019-11-27
+closed = 2019-12-04
+rtl_bug = false
+exclude_reason = "verification environment: DV plusarg parsing with Cadence simulator"
+summary = "The DV environment's hex plusarg parsing failed on the Cadence simulator."
+
+[issue.557]
+title = "Nested NMI interrupts"
+url = "https://github.com/lowRISC/ibex/issues/557"
+state = "closed"
+opened = 2020-01-16
+closed = 2020-02-11
+rtl_bug = true
+fixes = ["commit b22fca7b"]
+files = ["rtl/ibex_controller.sv"]
+found_by = "simulation/verification"
+summary = "While handling an NMI with mstatus.MIE re-enabled, a second NMI plus other interrupts was taken as a fast interrupt (wrong mcause), since NMI mode only ignored the NMI line; fixed by masking all interrupts in NMI mode."
+
+[issue.567]
+title = "Reads of `mip` CSR should not depend on corresponding fields in `mie`"
+url = "https://github.com/lowRISC/ibex/issues/567"
+state = "closed"
+opened = 2020-01-24
+closed = 2020-02-04
+label = "Type:Spec-Compliance"
+rtl_bug = true
+fixes = ["commit 2a42c23e"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_cs_registers.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_pkg.sv"]
+found_by = "review"
+summary = "Reads of mip returned the pending bits ANDed with mie, contrary to the privileged spec."
+notes = "same issue reported for RI5CY/CV32E40P (cv32e40p #227)"
+
+[issue.605]
+title = "Track RISC-V Compliance Framework"
+url = "https://github.com/lowRISC/ibex/issues/605"
+state = "closed"
+opened = 2020-02-13
+closed = 2021-01-11
+label = "Type:Spec-Compliance"
+rtl_bug = false
+exclude_reason = "feature request / design change: track the RISCOF compliance framework"
+summary = "Tracking issue for the new RISC-V compliance framework (RISCOF)."
+
+[issue.612]
+title = "CSR misa \"I\" bit value for \"E\" extension"
+url = "https://github.com/lowRISC/ibex/issues/612"
+state = "closed"
+opened = 2020-02-20
+closed = 2020-02-20
+rtl_bug = true
+fixes = ["commit 7c9c7599"]
+files = ["rtl/ibex_cs_registers.sv"]
+found_by = "review"
+config = "RV32E"
+summary = "misa always set the I bit, even when configured for RV32E (which must set E and clear I)."
+
+[issue.619]
+title = "Tracer: Fix sensitivity warnings"
+url = "https://github.com/lowRISC/ibex/issues/619"
+state = "open"
+opened = 2020-02-21
+rtl_bug = false
+exclude_reason = "verification environment: tracer (simulation-only)"
+summary = "The tracer produced simulator warnings about dynamic types in always_comb sensitivity lists."
+
+[issue.650]
+title = "unexpected semicolon in ibex_id_stage.sv"
+url = "https://github.com/lowRISC/ibex/issues/650"
+state = "closed"
+opened = 2020-03-04
+closed = 2020-03-05
+rtl_bug = true
+fixes = ["commit f870acc"]
+files = ["rtl/ibex_id_stage.sv"]
+found_by = "lint"
+summary = "A stray semicolon after an `endif in ibex_id_stage.sv triggered a compiler warning (no functional failure)."
+
+[issue.709]
+title = "Wrong mtval recorded for instruction access fault"
+url = "https://github.com/lowRISC/ibex/issues/709"
+state = "closed"
+opened = 2020-03-16
+closed = 2020-03-18
+label = "Component:RTL (no Type label)"
+rtl_bug = true
+fixes = ["commit 42aa761"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_fetch_fifo.sv", "rtl/ibex_icache.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_if_stage.sv", "rtl/ibex_prefetch_buffer.sv"]
+found_by = "review"
+summary = "For an instruction access fault in the second half of a misaligned 32-bit instruction, mtval pointed to the start of the instruction instead of the faulting portion (PC+2)."
+
+[issue.843]
+title = "it's confused about the user_extension.svh, there should be a better way"
+url = "https://github.com/lowRISC/ibex/issues/843"
+state = "closed"
+opened = 2020-05-06
+closed = 2021-04-05
+rtl_bug = false
+exclude_reason = "verification environment: riscv-dv user extension include"
+summary = "Confusing duplicate user_extension.svh between the Ibex DV and riscv-dv."
+
+[issue.895]
+title = "Update documentation to run cache TB"
+url = "https://github.com/lowRISC/ibex/issues/895"
+state = "closed"
+opened = 2020-05-25
+closed = 2020-10-23
+rtl_bug = false
+exclude_reason = "documentation: icache testbench instructions"
+summary = "Documentation for running the icache testbench listed obsolete dvsim options."
+
+[issue.904]
+title = "Failing UVM sanity with commit \"[rtl] Add speculative branch signal\""
+url = "https://github.com/lowRISC/ibex/issues/904"
+state = "closed"
+opened = 2020-05-27
+closed = 2020-05-27
+rtl_bug = false
+exclude_reason = "verification environment: icache testbench missing a new signal"
+summary = "The icache UVM sanity tests broke after a new RTL signal was not connected in the testbench."
+
+[issue.930]
+title = "Missing dependency on python3-bitstring"
+url = "https://github.com/lowRISC/ibex/issues/930"
+state = "closed"
+opened = 2020-06-06
+closed = 2020-06-08
+rtl_bug = false
+exclude_reason = "build/tooling: missing Python dependency"
+summary = "python3-bitstring, used by riscv-dv, was missing from python-requirements."
+
+[issue.956]
+title = "Replace SRAM_INIT_FILE with MemInitFile"
+url = "https://github.com/lowRISC/ibex/issues/956"
+state = "closed"
+opened = 2020-06-15
+closed = 2020-07-03
+rtl_bug = false
+exclude_reason = "verification environment: example system (not the core): SRAM_INIT_FILE parameter"
+summary = "Examples still used SRAM_INIT_FILE instead of the renamed MemInitFile parameter."
+
+[issue.985]
+title = "[DV] Remove all copies of OpenTitan files except when vendored in"
+url = "https://github.com/lowRISC/ibex/issues/985"
+state = "open"
+opened = 2020-06-23
+rtl_bug = false
+exclude_reason = "verification environment: duplicated OpenTitan DV files"
+summary = "Ibex DV contained copies of OpenTitan files that should be vendored instead."
+
+[issue.1018]
+title = "Illegal Instruction Exception not Raised - Shift Instructions"
+url = "https://github.com/lowRISC/ibex/issues/1018"
+state = "closed"
+opened = 2020-07-07
+closed = 2020-07-17
+rtl_bug = true
+fixes = ["commit 7f9e704f"]
+files = ["rtl/ibex_decoder.sv"]
+found_by = "formal"
+summary = "The decoder did not check instr bits 26:25 for SLLI/SRLI/SRAI, so shifts with an out-of-range shamt (e.g. 32) executed instead of raising an illegal-instruction exception."
+notes = "found with OneSpin 360 DV RISC-V verification app"
+
+[issue.1053]
+title = "Does NMI need to be precise?"
+url = "https://github.com/lowRISC/ibex/issues/1053"
+state = "open"
+opened = 2020-07-28
+label = "Type:Spec-Compliance"
+rtl_bug = false
+exclude_reason = "feature request / design change: open design question (whether NMIs should be precise)"
+summary = "Discussion of whether NMI must wait for outstanding memory requests (precise) or may be taken immediately."
+
+[issue.1080]
+title = "[RTL] Illegal Instructions occur when dummy instructions are enabled and RV32M = 0"
+url = "https://github.com/lowRISC/ibex/issues/1080"
+state = "closed"
+opened = 2020-08-20
+closed = 2020-10-14
+rtl_bug = true
+fixes = ["commit 8953d82"]
+files = ["rtl/ibex_core.sv", "rtl/ibex_fetch_fifo.sv", "rtl/ibex_if_stage.sv"]
+found_by = "simulation/verification"
+config = "RV32M=RV32MNone, SecureIbex (dummy instructions)"
+summary = "With RV32M disabled, inserted dummy instructions could be MUL/DIV, which decoded as illegal and raised illegal-instruction exceptions."
+notes = "fix shared with #1094 and #1095 (PR #1135, various security feature bugfixes)"
+hwe_bench = true
+
+[issue.1094]
+title = "[rtl] PC mismatch alarm caused by an instruction bus error"
+url = "https://github.com/lowRISC/ibex/issues/1094"
+state = "closed"
+opened = 2020-08-24
+closed = 2020-10-14
+rtl_bug = true
+fixes = ["commit 8953d82"]
+files = ["rtl/ibex_core.sv", "rtl/ibex_fetch_fifo.sv", "rtl/ibex_if_stage.sv"]
+found_by = "simulation/verification"
+config = "SecureIbex (PC mismatch check)"
+summary = "The PC-mismatch alarm fired falsely on an instruction bus error (instr_err_i)."
+notes = "fix shared with #1080 and #1095 (PR #1135)"
+hwe_bench = true
+
+[issue.1095]
+title = "[rtl] PC mismatch alarm caused by dummy instruction insertion"
+url = "https://github.com/lowRISC/ibex/issues/1095"
+state = "closed"
+opened = 2020-08-24
+closed = 2020-10-14
+rtl_bug = true
+fixes = ["commit 8953d82"]
+files = ["rtl/ibex_core.sv", "rtl/ibex_fetch_fifo.sv", "rtl/ibex_if_stage.sv"]
+found_by = "simulation/verification"
+config = "SecureIbex (dummy instructions)"
+summary = "The PC-mismatch alarm fired falsely when a dummy instruction was inserted, because the check did not exclude dummy instructions."
+notes = "fix shared with #1080 and #1094 (PR #1135)"
+hwe_bench = true
+
+[issue.1129]
+title = "Illegal Instruction Exception not Raised"
+url = "https://github.com/lowRISC/ibex/issues/1129"
+state = "closed"
+opened = 2020-10-13
+closed = 2020-10-14
+rtl_bug = true
+fixes = ["commit adc574b"]
+files = ["rtl/ibex_decoder.sv"]
+found_by = "formal"
+summary = "A missing else branch in the decoder's OP-IMM shift decoding let unsupported encodings (e.g. 0x2820d013, a gorci without the B extension) execute as valid instructions instead of raising an illegal-instruction exception."
+notes = "found with OneSpin 360 DV processor verification app"
+
+[issue.1132]
+title = "Illegal Instruction Retires"
+url = "https://github.com/lowRISC/ibex/issues/1132"
+state = "open"
+opened = 2020-10-14
+rtl_bug = true
+fixes = ["commit 62405f9"]
+files = ["rtl/ibex_core.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_wb_stage.sv"]
+found_by = "formal"
+summary = "minstret (and instruction performance counters) counted instructions that did not retire: illegal instructions, ecall/ebreak and load/store access faults."
+notes = "still open: the fix (PR #1141) covered most cases, but DRET outside debug mode and MRET in U-mode were still counted (acknowledged, unfixed); found with OneSpin 360 DV"
+hwe_bench = true
+
+[issue.1134]
+title = "Access rights - Illegal Write to Read Only Field - DCSR's cause"
+url = "https://github.com/lowRISC/ibex/issues/1134"
+state = "closed"
+opened = 2020-10-14
+closed = 2020-10-14
+rtl_bug = true
+fixes = ["commit dbd92c5"]
+files = ["rtl/ibex_cs_registers.sv"]
+found_by = "formal"
+summary = "A CSR write to dcsr in debug mode overwrote the read-only cause field."
+notes = "found with OneSpin 360 DV"
+
+[issue.1154]
+title = "[dv] Regression failure for riscv_multiple_interrupt_test with config experimental-branch-predictor"
+url = "https://github.com/lowRISC/ibex/issues/1154"
+state = "closed"
+opened = 2020-10-27
+closed = 2020-10-29
+rtl_bug = false
+exclude_reason = "verification environment: regression timeout (simulation took longer than the timeout)"
+config = "BranchPredictor"
+summary = "riscv_multiple_interrupt_test timed out in CI with the branch-predictor config; the simulation was just slow and the timeout was raised."
+
+[issue.1165]
+title = "riscv_mmu_stress_test test fail"
+url = "https://github.com/lowRISC/ibex/issues/1165"
+state = "open"
+opened = 2020-11-02
+rtl_bug = false
+exclude_reason = "verification environment: riscv-dv random accesses hit addresses the ISS faults on"
+summary = "riscv_mmu_stress_test mismatched between RTL and OVPsim because random memory streams accessed out-of-bounds addresses the ISS treated differently."
+
+[issue.1174]
+title = "[DV] SV disable fork label - Xcelium simulator differences"
+url = "https://github.com/lowRISC/ibex/issues/1174"
+state = "closed"
+opened = 2020-11-03
+closed = 2020-11-10
+rtl_bug = false
+exclude_reason = "verification environment: testbench 'disable fork label' constructs behave differently in Xcelium"
+summary = "DV testbench code disabled forks by label, which Xcelium simulates differently from VCS."
+
+[issue.1196]
+title = "Fix Xcelium warnings and errors with simple system"
+url = "https://github.com/lowRISC/ibex/issues/1196"
+state = "open"
+opened = 2020-11-18
+rtl_bug = false
+exclude_reason = "verification environment: example system (not the core): Xcelium warnings/errors in simple system and simulator_ctrl"
+summary = "Xcelium reported port-width warnings in ibex_simple_system and multiple drivers in the shared simulator_ctrl module."
+
+[issue.1204]
+title = "\"no_wfi\" is usually being set to 1, even for tests with \"+no_wfi=0\""
+url = "https://github.com/lowRISC/ibex/issues/1204"
+state = "closed"
+opened = 2020-11-30
+closed = 2021-12-10
+rtl_bug = false
+exclude_reason = "verification environment: riscv-dv generator option (not reproduced)"
+summary = "riscv-dv set no_wfi=1 for most iterations of tests requesting +no_wfi=0."
+
+[issue.1206]
+title = "Single Step does not work, if BRANCHPREDICTOR=1."
+url = "https://github.com/lowRISC/ibex/issues/1206"
+state = "closed"
+opened = 2020-12-01
+closed = 2021-05-21
+rtl_bug = false
+exclude_reason = "unconfirmed: not reproduced; closed for lack of information"
+config = "BranchPredictor"
+summary = "Reported that single stepping failed (depc not updated) with BranchPredictor=1."
+
+[issue.1213]
+title = "'Assert' line 836 of file ibex_controller.sv not understood by some version of Xcelium"
+url = "https://github.com/lowRISC/ibex/issues/1213"
+state = "closed"
+opened = 2020-12-15
+closed = 2020-12-17
+rtl_bug = false
+exclude_reason = "build/tooling: Xcelium 19.03 did not accept '->' in an assertion (rewritten with '|->')"
+fixes = ["commit 0199bba"]
+files = ["rtl/ibex_controller.sv"]
+config = "BranchPredictor"
+summary = "An assertion in ibex_controller.sv using the logical implication operator failed to compile in an old Xcelium version."
+
+[issue.1219]
+title = "build simple system error"
+url = "https://github.com/lowRISC/ibex/issues/1219"
+state = "closed"
+opened = 2021-01-07
+closed = 2021-01-11
+rtl_bug = false
+exclude_reason = "verification environment: Verilator warnings in the tracer and example-system bus (not the core)"
+fixes = ["PR #1229"]
+files = ["rtl/ibex_tracer.sv", "rtl/ibex_tracer_pkg.sv"]
+summary = "Building the simple system with Verilator 4.107+ (-Wall) failed on new warnings (latch inference in the example bus and test util, unused tracer parameters)."
+hwe_bench = true
+
+[issue.1223]
+title = "Spike timeouts in riscv_pmp_full_random_test with experimental-maxperf-pmp-bmfull-icache config"
+url = "https://github.com/lowRISC/ibex/issues/1223"
+state = "open"
+opened = 2021-01-07
+rtl_bug = false
+exclude_reason = "verification environment: Spike timeouts in riscv-dv PMP test"
+config = "PMPEnable"
+summary = "Spike looped until timeout in riscv_pmp_full_random_test due to the generated test; the test was removed from the regression."
+
+[issue.1236]
+title = "riscv_arithmetic_basic_test fails for all the iterations"
+url = "https://github.com/lowRISC/ibex/issues/1236"
+state = "closed"
+opened = 2021-01-12
+closed = 2021-02-02
+rtl_bug = false
+exclude_reason = "verification environment: user's Spike/VCS setup"
+summary = "riscv_arithmetic_basic_test failed in the reporter's environment due to tool setup (Verdi library, Spike version)."
+
+[issue.1248]
+title = "Issue in ibex docs regarding OVPsim and spec version setting"
+url = "https://github.com/lowRISC/ibex/issues/1248"
+state = "closed"
+opened = 2021-01-24
+closed = 2021-01-25
+rtl_bug = false
+exclude_reason = "documentation"
+summary = "Verification documentation misdescribed OVPsim's support for selecting ISA-extension spec versions."
+
+[issue.1274]
+title = "Synthesis with Cadence"
+url = "https://github.com/lowRISC/ibex/issues/1274"
+state = "closed"
+opened = 2021-02-15
+closed = 2021-04-05
+rtl_bug = false
+exclude_reason = "build/tooling: Cadence synthesis does not accept enum-typed parameters"
+summary = "Cadence synthesis failed to parse Ibex's enum-typed parameters; sv2v also failed on the tracer."
+
+[issue.1277]
+title = "PMP behavior when PMP is off and in U-mode"
+url = "https://github.com/lowRISC/ibex/issues/1277"
+state = "closed"
+opened = 2021-02-18
+closed = 2021-02-22
+rtl_bug = false
+exclude_reason = "not a bug: U-mode access with no matching PMP entry must fail; Spike differed by platform reset values"
+config = "PMPEnable"
+summary = "Reporter expected U-mode fetches to succeed after MRET with no PMP entries configured, as in Spike; Ibex's PMP correctly denied them."
+
+[issue.1278]
+title = "Add support for mcounteren CSR"
+url = "https://github.com/lowRISC/ibex/issues/1278"
+state = "closed"
+opened = 2021-02-22
+closed = 2021-03-04
+rtl_bug = true
+fixes = ["commit 5363499"]
+files = ["rtl/ibex_cs_registers.sv", "rtl/ibex_pkg.sv"]
+found_by = "user"
+summary = "The mcounteren CSR, required when U-mode is implemented, was missing, so accesses to it raised illegal-instruction exceptions."
+notes = "reported via OpenTitan issue #5322"
+
+[issue.1280]
+title = "[Component:DV] Add timescale to questasim"
+url = "https://github.com/lowRISC/ibex/issues/1280"
+state = "closed"
+opened = 2021-02-23
+closed = 2021-10-25
+rtl_bug = false
+exclude_reason = "verification environment: Questa timescale in DV testbench"
+summary = "DV simulation under Questa looped at time 0 in clk_rst_if due to a missing timescale."
+
+[issue.1297]
+title = "[epmp] question about handling mseccfg high bits"
+url = "https://github.com/lowRISC/ibex/issues/1297"
+state = "closed"
+opened = 2021-03-04
+closed = 2021-03-19
+rtl_bug = true
+fixes = ["commit 357b408"]
+files = ["rtl/ibex_cs_registers.sv", "rtl/ibex_pkg.sv"]
+found_by = "review"
+config = "PMPEnable"
+summary = "The ePMP mseccfgh CSR (high half of mseccfg on RV32, read-only zero) was not implemented, so accessing it raised an illegal-instruction exception."
+
+[issue.1315]
+title = "[doc] No minimum version given for EDA tools"
+url = "https://github.com/lowRISC/ibex/issues/1315"
+state = "closed"
+opened = 2021-03-23
+closed = 2021-04-05
+rtl_bug = false
+exclude_reason = "duplicate: of #91 (not labeled Type:Bug); documentation"
+duplicate_of = 91
+summary = "Documentation gave no minimum EDA tool versions."
+
+[issue.1339]
+title = "Report a bug in Ibex: an interrupt arrives at the same time as a load/store instruction is in ID stage, There are  two request for the same load instruction"
+url = "https://github.com/lowRISC/ibex/issues/1339"
+state = "closed"
+opened = 2021-04-14
+closed = 2021-05-21
+rtl_bug = true
+fixes = ["commit 50be975", "commit 5ecaa11"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_load_store_unit.sv", "rtl/ibex_wb_stage.sv"]
+found_by = "user"
+summary = "When an interrupt arrived while a load was stalled in ID, instr_valid_clear was not asserted on load completion, so the load re-executed (with its updated base register) before the handler, issuing extra, misaligned data accesses."
+notes = "maintainer confirmed from the reporter's VCD (2020 Ibex) and said master was already fixed; the fixing commit was not pinned down (50be975 id_wb_pending stall; possibly 5ecaa11)"
+
+[issue.1352]
+title = "Ibex simple system fails to simulate with verilator (segmentation fault)"
+url = "https://github.com/lowRISC/ibex/issues/1352"
+state = "closed"
+opened = 2021-05-03
+closed = 2021-05-25
+rtl_bug = false
+exclude_reason = "verification environment: DPI memory utility (simple system) crash; fixed in OpenTitan and re-vendored"
+summary = "The Verilator simple system segfaulted in DpiMemUtil::RegisterMemoryArea after an API change."
+
+[issue.1367]
+title = "[dv] [ASSERT FAILED] IbexImmBMuxSelValid in test riscv_csr_test"
+url = "https://github.com/lowRISC/ibex/issues/1367"
+state = "closed"
+opened = 2021-05-27
+closed = 2021-06-18
+label = "Component:RTL (no Type label)"
+rtl_bug = true
+fixes = ["commit a8e1757"]
+files = ["rtl/ibex_decoder.sv"]
+found_by = "simulation/verification"
+config = "SecureIbex (data-independent timing), BranchTargetALU"
+summary = "With data-independent timing and the branch-target ALU, the stall cycle of a branch decoded an invalid operand-B mux select value, firing an assertion."
+notes = "the fix commit states there was no functional impact"
+hwe_bench = true
+
+[issue.1368]
+title = "[dv] [ASSERT FAILED] NoMemResponseWithoutPendingAccess in test riscv_reset_test"
+url = "https://github.com/lowRISC/ibex/issues/1368"
+state = "closed"
+opened = 2021-05-27
+closed = 2021-06-18
+label = "Component:RTL (no Type label)"
+rtl_bug = true
+fixes = ["commit f3b163a"]
+files = ["rtl/ibex_lockstep.sv"]
+found_by = "simulation/verification"
+config = "SecureIbex (lockstep)"
+summary = "The lockstep shadow core's delayed input registers had no reset, so spurious values were held through a reset (the clock is gated) and caused assertion failures after resuming."
+hwe_bench = true
+
+[issue.1375]
+title = "[dv] riscv_pmp_out_of_bounds_test fails with sim mismatch"
+url = "https://github.com/lowRISC/ibex/issues/1375"
+state = "open"
+opened = 2021-06-03
+rtl_bug = false
+exclude_reason = "verification environment: riscv-dv random accesses hit addresses the ISS faults on (same root cause as #1165)"
+config = "PMPEnable"
+summary = "riscv_pmp_out_of_bounds_test mismatched against Spike because random load/store addresses hit regions causing access faults in the ISS."
+
+[issue.1379]
+title = "DbgTriggerEn impacts mcounteren"
+url = "https://github.com/lowRISC/ibex/issues/1379"
+state = "closed"
+opened = 2021-06-09
+closed = 2021-06-09
+rtl_bug = true
+fixes = ["commit 7071b04"]
+files = ["rtl/ibex_cs_registers.sv"]
+found_by = "review"
+summary = "mcounteren was made illegal to access when DbgTriggerEn=0 (a typo tied its legality to the debug-trigger parameter), so default configurations trapped on mcounteren accesses."
+
+[issue.1390]
+title = "[dv] Azure CI runs missing log output"
+url = "https://github.com/lowRISC/ibex/issues/1390"
+state = "closed"
+opened = 2021-06-29
+closed = 2021-06-29
+rtl_bug = false
+exclude_reason = "verification environment: CI simulation log written twice"
+summary = "sim.log lost characters in CI because VCS logged to the file and stdout was redirected to the same file."
+
+[issue.1394]
+title = "Makefile for RISC-V Formal does not work"
+url = "https://github.com/lowRISC/ibex/issues/1394"
+state = "closed"
+opened = 2021-07-08
+closed = 2021-07-14
+rtl_bug = false
+exclude_reason = "verification environment: riscv-formal flow bit-rotted"
+summary = "The riscv-formal Makefile referenced stale RTL paths and no longer worked."
+
+[issue.1414]
+title = "Violation of the Data Independent Timing property for misaligned Load and Store Instructions"
+url = "https://github.com/lowRISC/ibex/issues/1414"
+state = "open"
+opened = 2021-07-29
+rtl_bug = false
+exclude_reason = "documentation: data-independent timing documented as not covering misaligned load/store; RTL change deferred"
+config = "SecureIbex (data-independent timing)"
+summary = "Misaligned loads/stores split into two accesses, so their timing depends on the address even with data-independent timing enabled."
+notes = "maintainers judged it a specification issue and updated the documentation (commit cfeef7e); issue left open to track a possible RTL change"
+
+[issue.1425]
+title = "Vivado 2018.3 doesn't recognize SIM_DEVICE param on BUFGCE"
+url = "https://github.com/lowRISC/ibex/issues/1425"
+state = "closed"
+opened = 2021-08-25
+closed = 2021-08-31
+rtl_bug = false
+exclude_reason = "build/tooling: Vivado 2018.3 lacks BUFGCE SIM_DEVICE (minimum Vivado version raised)"
+summary = "Vivado 2018.3 rejected the SIM_DEVICE parameter on BUFGCE in the vendored Xilinx clock gate."
+
+[issue.1437]
+title = "Getting Zeros in memory regions !!"
+url = "https://github.com/lowRISC/ibex/issues/1437"
+state = "closed"
+opened = 2021-09-19
+closed = 2021-10-02
+rtl_bug = false
+exclude_reason = "verification environment: riscv-dv test generation in a modified checkout"
+summary = "Generated riscv_mmu_stress_test assembly had zero-filled memory regions."
+
+[issue.1440]
+title = "Error when running ./syn_yosys.sh"
+url = "https://github.com/lowRISC/ibex/issues/1440"
+state = "closed"
+opened = 2021-09-22
+closed = 2021-10-06
+rtl_bug = false
+exclude_reason = "build/tooling: Yosys/sv2v synthesis flow version sensitivity"
+summary = "syn_yosys.sh failed with newer sv2v/Yosys versions (RVFI define error)."
+
+[issue.1445]
+title = "Showing warnings related to core file while running simulation"
+url = "https://github.com/lowRISC/ibex/issues/1445"
+state = "closed"
+opened = 2021-09-25
+closed = 2021-11-16
+rtl_bug = false
+exclude_reason = "build/tooling: FuseSoC core-file warnings from vendored OpenTitan IP"
+summary = "FuseSoC warned about a vendored formal core file during simulation builds."
+
+[issue.1452]
+title = "[dv] No ecall in trace output leading to multiple regression failures"
+url = "https://github.com/lowRISC/ibex/issues/1452"
+state = "closed"
+opened = 2021-10-08
+closed = 2021-10-22
+rtl_bug = false
+exclude_reason = "verification environment: trace comparison missing ecall"
+summary = "Post-simulation trace comparison failed because trapping ecall instructions no longer appeared in the RVFI trace; fixed by the move to co-simulation."
+
+[issue.1457]
+title = "Use of blocking assignment within `always_ff` block."
+url = "https://github.com/lowRISC/ibex/issues/1457"
+state = "closed"
+opened = 2021-10-15
+closed = 2021-10-16
+rtl_bug = false
+exclude_reason = "verification environment: icache formal testbench used a blocking assignment in always_ff"
+summary = "formal/icache/formal_tb.sv used blocking assignments inside always_ff (lint, no effect)."
+notes = "fixed by commit a345da3 (formal testbench only)"
+
+[issue.1461]
+title = "Missing include in ibex_top"
+url = "https://github.com/lowRISC/ibex/issues/1461"
+state = "closed"
+opened = 2021-10-20
+closed = 2021-10-20
+rtl_bug = false
+exclude_reason = "not a bug: reporter's file-list ordering (package not compiled first)"
+summary = "Verilator in LiteX failed on prim_ram_1p_pkg in ibex_top because the package was not in the file list before its users."
+
+[issue.1462]
+title = "[Bug] Branch prediction on predicted branches causes bad behaviour"
+url = "https://github.com/lowRISC/ibex/issues/1462"
+state = "closed"
+opened = 2021-10-20
+closed = 2021-12-10
+rtl_bug = true
+fixes = ["commit ab4041c"]
+files = ["rtl/ibex_core.sv", "rtl/ibex_fetch_fifo.sv", "rtl/ibex_icache.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_if_stage.sv", "rtl/ibex_prefetch_buffer.sv"]
+found_by = "user"
+config = "BranchPredictor"
+summary = "With the branch predictor, a second predicted-taken branch fetched while a mispredicted one was stalled overwrote branch_mispredict_addr_q, and the skid buffer was not cleared, so the wrong instruction stream executed after a misprediction."
+notes = "also found by formal in #1465; fixed by PR #1469 (not-taken address computed in ID)"
+hwe_bench = true
+
+[issue.1465]
+title = "Instruction for next program counter after mret executed first before instruction at mret target"
+url = "https://github.com/lowRISC/ibex/issues/1465"
+state = "open"
+opened = 2021-10-28
+rtl_bug = true
+fixes = []
+files = []
+found_by = "formal"
+config = "BranchPredictor"
+summary = "With the branch predictor, an instruction after MRET (or after a mispredicted not-taken branch) that was a predicted branch went into the IF skid buffer during the flush and was then issued to ID before the instruction at the correct target."
+notes = "open; maintainer agreed it is a bug; no fix identified (may be related to #1462/PR #1469 and #2165)"
+
+[issue.1470]
+title = "[tracking] Align bitmanip implementation with latest version of the spec"
+url = "https://github.com/lowRISC/ibex/issues/1470"
+state = "closed"
+opened = 2021-11-15
+closed = 2022-02-17
+label = "Type:Spec-Compliance"
+rtl_bug = false
+exclude_reason = "feature request / design change: re-align bitmanip with Bitmanip 1.0.0/0.93"
+fixes = ["PR #1476"]
+files = ["rtl/ibex_alu.sv", "rtl/ibex_decoder.sv", "rtl/ibex_pkg.sv", "rtl/ibex_tracer.sv", "rtl/ibex_tracer_pkg.sv"]
+config = "RV32B"
+summary = "Tracking issue to update the RV32B implementation from draft 0.92 to the ratified Zba/Zbb/Zbc/Zbs 1.0.0 and draft 0.93 sub-extensions."
+
+[issue.1471]
+title = "[bug] PMP checking incorrect with icache"
+url = "https://github.com/lowRISC/ibex/issues/1471"
+state = "closed"
+opened = 2021-11-16
+closed = 2021-12-10
+rtl_bug = true
+fixes = ["commit 72a892d"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_cs_registers.sv", "rtl/ibex_icache.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_if_stage.sv", "rtl/ibex_pkg.sv", "rtl/ibex_prefetch_buffer.sv"]
+found_by = "review"
+config = "ICache, PMPEnable"
+summary = "Instruction PMP checks were done on external fetch requests, so instructions already in the icache (or prefetch buffer) bypassed checks after a PMP CSR write or a privilege change."
+notes = "fixed by moving instruction PMP checks to the IF stage output (with a second PMP channel); the new IF fetch path then exposed the FPGA example's protocol bug in #1506"
+
+[issue.1472]
+title = "[bug, dbg] Don't cache instruction whilst in debug mode"
+url = "https://github.com/lowRISC/ibex/issues/1472"
+state = "closed"
+opened = 2021-11-17
+closed = 2022-09-27
+rtl_bug = true
+fixes = ["commit 7b1be33"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_cs_registers.sv", "rtl/ibex_id_stage.sv"]
+found_by = "unclear"
+config = "ICache"
+summary = "The icache cached instructions fetched in debug mode, but the debug module's program buffer/ROM code changes dynamically, so stale cached debug code was executed."
+notes = "tracked from OpenTitan issue #11447"
+
+[issue.1475]
+title = "Scramble Parameter in Ibex - OpenTitan Build is Disabled by Default"
+url = "https://github.com/lowRISC/ibex/issues/1475"
+state = "closed"
+opened = 2021-11-23
+closed = 2022-08-04
+rtl_bug = false
+exclude_reason = "build/tooling: OpenTitan parameter set in Ibex's configs/core files did not enable icache scrambling"
+summary = "Ibex's 'opentitan' configuration did not enable the icache scrambling parameters used by OpenTitan."
+notes = "fixed by commit 394a0d2 (configuration and testbench files only)"
+
+[issue.1478]
+title = "[icache,dv] Inserting Memory Bit Flips Inside Scrambled Memory Causes ECC Test Failures"
+url = "https://github.com/lowRISC/ibex/issues/1478"
+state = "closed"
+opened = 2021-11-29
+closed = 2022-03-29
+rtl_bug = false
+exclude_reason = "verification environment: icache ECC error injection into scrambled memory"
+config = "ICache, ICacheECC"
+summary = "The DV ECC error injection flipped bits in scrambled RAM, which after descrambling could exceed ECC's detection capability and cause false test failures."
+
+[issue.1479]
+title = "Questions about dummy instruction insertion (instructions from if-stage skid buffer can get lost)"
+url = "https://github.com/lowRISC/ibex/issues/1479"
+state = "open"
+opened = 2021-11-30
+rtl_bug = false
+exclude_reason = "unconfirmed: maintainer judged the first observation intended; the others not confirmed"
+config = "SecureIbex (dummy instructions), BranchPredictor"
+summary = "Formal experiments reported that dummy-instruction insertion could clear a predicted branch from the IF skid buffer and send the wrong PC to ID after a dummy instruction."
+notes = "open; see also #2568 (dummy instruction with BranchPredictor)"
+
+[issue.1485]
+title = "Wrong SV code - compilation error occurs"
+url = "https://github.com/lowRISC/ibex/issues/1485"
+state = "closed"
+opened = 2021-12-06
+closed = 2021-12-09
+rtl_bug = true
+fixes = ["commit fccdd63"]
+files = ["rtl/ibex_register_file_fpga.sv"]
+found_by = "lint"
+config = "RegFile=RegFileFPGA"
+summary = "The FPGA register file wrote mem in both an initial block and an always_ff block, which the SV LRM forbids, so some simulators refused to compile it."
+notes = "bug introduced by commit 169785d (switch to inverted ECC codes, which added the initial block)"
+
+[issue.1499]
+title = "riscv_debug_wfi_test failed"
+url = "https://github.com/lowRISC/ibex/issues/1499"
+state = "open"
+opened = 2021-12-24
+rtl_bug = false
+exclude_reason = "verification environment: riscv_debug_wfi_test timing in the testbench"
+summary = "riscv_debug_wfi_test timed out because the testbench started waiting for WFI after it had already executed."
+
+[issue.1506]
+title = "Instruction fetch can behave incorrectly with delayed grant"
+url = "https://github.com/lowRISC/ibex/issues/1506"
+state = "closed"
+opened = 2022-01-13
+closed = 2022-01-19
+rtl_bug = false
+exclude_reason = "verification environment: example system (not the core): FPGA example memory asserted gnt and rvalid in the same cycle"
+summary = "Instructions were fetched/executed incorrectly with the Arty FPGA example because its memory violated the bus protocol; the core was correct."
+
+[issue.1517]
+title = "user manual - minor error in the rv32b description"
+url = "https://github.com/lowRISC/ibex/issues/1517"
+state = "closed"
+opened = 2022-01-27
+closed = 2022-01-27
+rtl_bug = false
+exclude_reason = "documentation"
+config = "RV32B"
+summary = "The user manual named a nonexistent RV32B enum value (RV32Full instead of RV32BFull)."
+
+[issue.1526]
+title = "Consider adding srecord as an optional pre-requisite in examples/simple_system"
+url = "https://github.com/lowRISC/ibex/issues/1526"
+state = "closed"
+opened = 2022-02-08
+closed = 2022-03-07
+rtl_bug = false
+exclude_reason = "documentation"
+summary = "Simple system README omitted srecord (srec_cat) as a prerequisite."
+
+[issue.1553]
+title = "alert_major_o output port must be removed from ibex_top.sv module in top_artya7.sv"
+url = "https://github.com/lowRISC/ibex/issues/1553"
+state = "closed"
+opened = 2022-03-10
+closed = 2022-03-15
+rtl_bug = false
+exclude_reason = "verification environment: example system (not the core): Arty A7 top connected a nonexistent port"
+summary = "The Arty A7 example top connected alert_major_o, which ibex_top did not have, so Vivado synthesis failed."
+
+[issue.1560]
+title = "Simple system VCS simulation can't find prince_ref.h"
+url = "https://github.com/lowRISC/ibex/issues/1560"
+state = "closed"
+opened = 2022-03-14
+closed = 2022-03-31
+rtl_bug = false
+exclude_reason = "build/tooling: FuseSoC/VCS C++ include paths"
+summary = "Simple system VCS build could not find prince_ref.h."
+
+[issue.1586]
+title = "Unique case isn't unique in ibex_id_stage.sv"
+url = "https://github.com/lowRISC/ibex/issues/1586"
+state = "closed"
+opened = 2022-03-28
+closed = 2022-03-31
+rtl_bug = false
+exclude_reason = "not a bug: spurious VCS unique-case overlap warning"
+summary = "VCS warned that a unique case in ibex_id_stage.sv had overlapping matches; the signals did not actually overlap."
+
+[issue.1652]
+title = "Running \"make\" in verification failed with spike errors."
+url = "https://github.com/lowRISC/ibex/issues/1652"
+state = "closed"
+opened = 2022-05-12
+closed = 2022-05-12
+rtl_bug = false
+exclude_reason = "build/tooling: Spike binary incompatible with the user's libstdc++"
+summary = "DV failed because a prebuilt Spike needed a newer libstdc++."
+
+[issue.1656]
+title = "riscv_mem_error_test failing under IBEX_CONFIG={small,experimental-branch-predictor}"
+url = "https://github.com/lowRISC/ibex/issues/1656"
+state = "closed"
+opened = 2022-05-12
+closed = 2022-09-06
+rtl_bug = false
+exclude_reason = "verification environment: cosim/riscv-dv PMP configuration mismatches"
+fixes = ["PR #1767"]
+files = ["rtl/ibex_cs_registers.sv"]
+config = "PMPEnable"
+summary = "riscv_mem_error_test failed under cosimulation because Spike assumed PMP in non-PMP configs and riscv-dv set up PMP regions that confused the test."
+notes = "resolution included making PMP CSRs illegal when PMPEnable=0 (PR #1767, a design change to match Spike; see #2587) plus DV/riscv-dv fixes (PR #1766, PR #1800)"
+
+[issue.1658]
+title = "Failed in generating csr test"
+url = "https://github.com/lowRISC/ibex/issues/1658"
+state = "closed"
+opened = 2022-05-16
+closed = 2022-05-18
+rtl_bug = false
+exclude_reason = "verification environment: DV scripts/memory model in user setup"
+summary = "riscv_csr_test generation failed in the reporter's environment; DV script bugs found, the test failure tracked as #1663."
+
+[issue.1663]
+title = "riscv_csr_test fails because we don't model MCAUSE properly"
+url = "https://github.com/lowRISC/ibex/issues/1663"
+state = "closed"
+opened = 2022-05-18
+closed = 2022-08-18
+rtl_bug = false
+exclude_reason = "verification environment: riscv-dv CSR description of mcause/mstatus"
+summary = "riscv_csr_test failed because the riscv-dv CSR YAML described mcause (and mstatus) WARL fields incorrectly."
+
+[issue.1676]
+title = "Verification failed in compiling tb using xlm"
+url = "https://github.com/lowRISC/ibex/issues/1676"
+state = "closed"
+opened = 2022-06-07
+closed = 2022-07-19
+rtl_bug = false
+exclude_reason = "build/tooling: Xcelium version"
+summary = "DV testbench failed to compile with Xcelium 21.03."
+
+[issue.1679]
+title = "Simulating Arty A7 35 example in Vivado causes error due to hack in ibex_if_stage.sv"
+url = "https://github.com/lowRISC/ibex/issues/1679"
+state = "open"
+opened = 2022-06-10
+rtl_bug = false
+exclude_reason = "build/tooling: Vivado xsim mangles DPI export names in a generate block"
+summary = "Vivado xsim failed to compile the simulation-only DPI export stubs in ibex_if_stage.sv (an xsim bug in the C identifier)."
+
+[issue.1687]
+title = "[dv, cosim] Add support for exceptions on first instruction of interrupt"
+url = "https://github.com/lowRISC/ibex/issues/1687"
+state = "closed"
+opened = 2022-06-30
+closed = 2022-07-25
+rtl_bug = false
+exclude_reason = "verification environment: cosim missing support for exceptions on the first handler instruction"
+summary = "Co-simulation broke when an interrupt handler's first instruction raised an exception."
+
+[issue.1690]
+title = "[dv, cosim] Spike (ISS) and Ibex under cosimulation use different Debug Mode Exception Addresses"
+url = "https://github.com/lowRISC/ibex/issues/1690"
+state = "closed"
+opened = 2022-06-30
+closed = 2022-08-10
+rtl_bug = false
+exclude_reason = "verification environment: Spike and testbench used different debug exception addresses"
+summary = "Cosim mismatched on exceptions in debug mode because Spike hard-coded a different debug exception address than the Ibex testbench."
+
+[issue.1691]
+title = "[dv] riscv_dret_test fails privilege mode check"
+url = "https://github.com/lowRISC/ibex/issues/1691"
+state = "closed"
+opened = 2022-07-05
+closed = 2022-07-12
+rtl_bug = false
+exclude_reason = "verification environment: testbench privilege check after DRET outside debug mode"
+summary = "riscv_dret_test's privilege-mode check after an illegal DRET was wrong in the testbench."
+
+[issue.1692]
+title = "[dv,cosim] Scoreboard expects 0 for some register writes"
+url = "https://github.com/lowRISC/ibex/issues/1692"
+state = "closed"
+opened = 2022-07-05
+closed = 2022-07-25
+rtl_bug = false
+exclude_reason = "verification environment: cosim did not model mhpmcounters"
+summary = "Cosim expected 0 for reads of hardware performance counters because Spike did not model them."
+
+[issue.1694]
+title = "[dv] Cosim mismatches around some PMP tests"
+url = "https://github.com/lowRISC/ibex/issues/1694"
+state = "closed"
+opened = 2022-07-06
+closed = 2022-07-26
+rtl_bug = false
+exclude_reason = "verification environment: Spike PMP/mret differences"
+config = "PMPEnable"
+summary = "Cosim mismatches in PMP tests came from an off-by-one in the Spike fork and Spike's newer mret/MPRV behavior."
+
+[issue.1712]
+title = "Mismatches for `mret` behaviour between Spike and RTL"
+url = "https://github.com/lowRISC/ibex/issues/1712"
+state = "closed"
+opened = 2022-07-19
+closed = 2022-08-10
+rtl_bug = false
+exclude_reason = "verification environment: Spike implements a newer privileged-spec mret (clears MPRV)"
+summary = "Spike cleared mstatus.MPRV on MRET per priv spec 20211203 while Ibex follows v1.11; Spike was reverted to the old behavior."
+notes = "move to priv spec v1.12 tracked in #1733"
+
+[issue.1719]
+title = "[pmp] TOR locking also locks config of previous entry"
+url = "https://github.com/lowRISC/ibex/issues/1719"
+state = "closed"
+opened = 2022-07-22
+closed = 2022-08-09
+rtl_bug = false
+exclude_reason = "verification environment: Spike bug in PMP TOR locking"
+config = "PMPEnable"
+summary = "Cosim diverged on pmpcfg writes because Spike also locked the previous entry's config for a locked TOR region; Ibex was correct."
+
+[issue.1720]
+title = "[dv] Exception divergence using MML PMP mode"
+url = "https://github.com/lowRISC/ibex/issues/1720"
+state = "closed"
+opened = 2022-07-22
+closed = 2022-10-13
+rtl_bug = true
+fixes = ["commit 46404cf"]
+files = ["rtl/ibex_id_stage.sv"]
+found_by = "simulation/verification"
+config = "PMPEnable"
+summary = "A PMP CSR write did not flush the pipeline, so the next instruction (already PMP-checked in IF with the old configuration) executed instead of trapping under ePMP MML."
+notes = "PR #1735 ('Do not register instruction fetch errors') was merged as commit 46404cf ('Flush controller in PMP CSR write ops'); remaining mismatches tracked in #1823; see also #2193"
+hwe_bench = true
+
+[issue.1728]
+title = "[dv,core_ibex] Instantiate Scrambling Key Interface in core_ibex DV"
+url = "https://github.com/lowRISC/ibex/issues/1728"
+state = "closed"
+opened = 2022-07-26
+closed = 2022-08-03
+rtl_bug = false
+exclude_reason = "verification environment: DV did not drive the ICache scrambling-key interface"
+summary = "The core_ibex UVM testbench did not provide a scrambling key, so FENCE.I/WFI left the ICache waiting on invalidation."
+
+[issue.1736]
+title = "[rtl,bug] Ibex allows execution in no-match case while MML=1"
+url = "https://github.com/lowRISC/ibex/issues/1736"
+state = "closed"
+opened = 2022-08-01
+closed = 2022-08-03
+rtl_bug = true
+fixes = ["commit e242ef0"]
+files = ["rtl/ibex_pmp.sv"]
+found_by = "simulation/verification"
+config = "PMPEnable"
+summary = "With Smepmp mseccfg.MML=1, an M-mode instruction fetch matching no PMP region was allowed to execute instead of being denied."
+
+[issue.1740]
+title = "[rtl,epmp] Prevent addition of executable regions as required by the specification"
+url = "https://github.com/lowRISC/ibex/issues/1740"
+state = "closed"
+opened = 2022-08-02
+closed = 2022-08-18
+rtl_bug = true
+fixes = ["commit a646737"]
+files = ["rtl/ibex_cs_registers.sv"]
+found_by = "review"
+config = "PMPEnable"
+summary = "With Smepmp mseccfg.MML=1 (and RLB=0), pmpcfg writes adding M-mode-only executable or locked shared executable regions were not ignored as the specification requires."
+encarsia = "Signal Mix-up"
+hwe_bench = true
+
+[issue.1742]
+title = "[dv,pmp] Generating large NAPOT regions"
+url = "https://github.com/lowRISC/ibex/issues/1742"
+state = "closed"
+opened = 2022-08-02
+closed = 2022-10-25
+rtl_bug = false
+exclude_reason = "verification environment: riscv-dv PMP NAPOT region generation and coverage"
+summary = "riscv-dv rarely generated large PMP NAPOT regions; generation constraints and coverage were added."
+
+[issue.1743]
+title = "Ibex DCSR.cause priority encoding does not match debug-spec 0.13.2 or 1.0.0-STABLE"
+url = "https://github.com/lowRISC/ibex/issues/1743"
+state = "closed"
+opened = 2022-08-04
+closed = 2022-08-05
+rtl_bug = true
+fixes = ["PR #1744"]
+files = ["rtl/ibex_controller.sv"]
+found_by = "simulation/verification"
+summary = "When single-step and debug_req_i coincided on debug entry, dcsr.cause reported step instead of haltreq, inverting the debug specification's cause priority."
+
+[issue.1754]
+title = "[rtl, icache] Invalidation request can lead to incorrect ECC failure"
+url = "https://github.com/lowRISC/ibex/issues/1754"
+state = "closed"
+opened = 2022-08-10
+closed = 2022-08-11
+rtl_bug = true
+fixes = ["PR #1747"]
+files = ["rtl/ibex_core.sv", "rtl/ibex_icache.sv", "rtl/ibex_if_stage.sv", "rtl/ibex_lockstep.sv", "rtl/ibex_top.sv"]
+found_by = "simulation/verification"
+config = "ICache, ICacheScramble"
+summary = "An ICache invalidation request arriving as a previous invalidation finished requested a new scrambling key without starting a new invalidation, so tag RAM reads later appeared corrupt and raised a false ECC error."
+
+[issue.1769]
+title = "Ibex and Spike disagree about setting mtval on exception due to C.EBREAK"
+url = "https://github.com/lowRISC/ibex/issues/1769"
+state = "closed"
+opened = 2022-08-12
+closed = 2022-09-29
+rtl_bug = false
+exclude_reason = "verification environment: Spike set mtval on EBREAK; Spike changed to match Ibex (writing 0 is legal)"
+summary = "Cosimulation mismatch on mtval after C.EBREAK: Ibex writes 0, Spike wrote the PC."
+
+[issue.1770]
+title = "Ibex and Spike divergence in testcase upon executing WFI"
+url = "https://github.com/lowRISC/ibex/issues/1770"
+state = "closed"
+opened = 2022-08-12
+closed = 2022-08-16
+rtl_bug = false
+exclude_reason = "verification environment: cosim/Spike mismatch on WFI; passes with updated Spike"
+summary = "Spike raised an illegal-instruction exception on WFI where Ibex slept; not reproduced with the updated cosim Spike."
+
+[issue.1772]
+title = "Cosim mismatch when reading DCSR.cause"
+url = "https://github.com/lowRISC/ibex/issues/1772"
+state = "closed"
+opened = 2022-08-15
+closed = 2022-10-14
+rtl_bug = true
+fixes = ["commit f2c1d6d"]
+files = ["rtl/ibex_controller.sv"]
+found_by = "simulation/verification"
+summary = "On re-entering debug mode right after DRET with debug_req_i asserted, dcsr.cause was recorded as step rather than haltreq."
+hwe_bench = true
+
+[issue.1773]
+title = "Test failure due to incorrect privilege check"
+url = "https://github.com/lowRISC/ibex/issues/1773"
+state = "closed"
+opened = 2022-08-15
+closed = 2026-04-13
+rtl_bug = false
+exclude_reason = "verification environment: DV privilege-mode check in riscv_dret_test"
+summary = "A UVM test-library privilege-mode check failed riscv_dret_test; the check was wrong (fixed in PR #2338)."
+
+[issue.1774]
+title = "[dv] pmpcfgX WARL behaviour mismatch between Spike and Ibex"
+url = "https://github.com/lowRISC/ibex/issues/1774"
+state = "closed"
+opened = 2022-08-15
+closed = 2022-08-16
+rtl_bug = false
+exclude_reason = "verification environment: Spike pmpcfg WARL behavior; Ibex correct"
+summary = "Cosim mismatch writing an illegal pmpcfg value; Ibex's WARL handling was judged correct and Spike was updated."
+
+[issue.1775]
+title = "Bug in reset behaviour for cosimulation"
+url = "https://github.com/lowRISC/ibex/issues/1775"
+state = "closed"
+opened = 2022-08-15
+closed = 2022-10-31
+rtl_bug = false
+exclude_reason = "verification environment: cosim reset handling"
+summary = "The UVM environment reloaded the binary before re-initializing the Spike cosim model on reset, so Spike saw empty memory."
+
+[issue.1798]
+title = "Simple system simulation not working properly"
+url = "https://github.com/lowRISC/ibex/issues/1798"
+state = "closed"
+opened = 2022-08-29
+closed = 2022-09-06
+rtl_bug = false
+exclude_reason = "not a bug: expected simple-system output"
+summary = "Reporter misread the normal end-of-simulation output of the simple-system hello test as a failure."
+
+[issue.1799]
+title = "[dv] Out of bounds access in dside access tracking logic"
+url = "https://github.com/lowRISC/ibex/issues/1799"
+state = "closed"
+opened = 2022-08-31
+closed = 2022-11-14
+rtl_bug = false
+exclude_reason = "verification environment: assertion (INC_ASSERT outstanding-access tracking logic)"
+fixes = ["commit b399c7c"]
+files = ["rtl/ibex_top.sv"]
+summary = "Outstanding data-side access tracking logic for assertions in ibex_top indexed entry i-1 when i==0 (out-of-bounds)."
+
+[issue.1802]
+title = "[dv,riscvdv] Stack and signature entries breaking MML and MMWP tests"
+url = "https://github.com/lowRISC/ibex/issues/1802"
+state = "closed"
+opened = 2022-09-02
+closed = 2022-10-25
+rtl_bug = false
+exclude_reason = "verification environment: riscv-dv stack/signature sections not executable in MML/MMWP tests"
+summary = "riscv-dv changes left the main code non-executable in ePMP MML/MMWP tests, causing timeouts."
+
+[issue.1803]
+title = "[rtl] Issues with memory and instruction fetch errors with branch prediction enabled"
+url = "https://github.com/lowRISC/ibex/issues/1803"
+state = "open"
+opened = 2022-09-06
+rtl_bug = true
+fixes = []
+files = []
+found_by = "simulation/verification"
+config = "BranchPredictor"
+summary = "With the branch predictor enabled, memory accesses near branches could miss precise exceptions on memory error responses, and instructions whose fetch saw an error could be executed."
+notes = "open; acknowledged by maintainers (branch predictor is experimental, removed from CI); PR #1800 only changed the DV test"
+
+[issue.1814]
+title = "[rtl] Ibex services interrupts when single stepping"
+url = "https://github.com/lowRISC/ibex/issues/1814"
+state = "closed"
+opened = 2022-09-21
+closed = 2022-10-13
+rtl_bug = true
+fixes = ["commit 48789dd"]
+files = ["rtl/ibex_controller.sv"]
+found_by = "user"
+summary = "Although dcsr.stepie is hard-wired to 0, interrupts were still taken while single-stepping, so a step could enter an interrupt handler."
+
+[issue.1820]
+title = "Ibex DV environment does not configure spike to have a matching number of performance counters"
+url = "https://github.com/lowRISC/ibex/issues/1820"
+state = "closed"
+opened = 2022-09-28
+closed = 2022-10-11
+rtl_bug = false
+exclude_reason = "verification environment: Spike configured with more performance counters than Ibex"
+summary = "Cosim mismatch reading mhpmevent registers because Spike was not configured with Ibex's MHPMCounterNum."
+
+[issue.1827]
+title = "`core_busy_o` not protected by lockstep"
+url = "https://github.com/lowRISC/ibex/issues/1827"
+state = "closed"
+opened = 2022-10-03
+closed = 2022-10-25
+rtl_bug = true
+fixes = ["PR #1865"]
+files = ["rtl/ibex_core.sv", "rtl/ibex_lockstep.sv", "rtl/ibex_pkg.sv", "rtl/ibex_top.sv", "rtl/ibex_top_tracing.sv"]
+found_by = "review"
+config = "SecureIbex (lockstep)"
+summary = "core_busy_o, which gates the clock of both the main and lockstep cores, was not covered by the lockstep comparison, so a glitch on it went undetected; hardened with a multi-bit encoding."
+notes = "security hardening gap; no functional failure"
+hwe_bench = true
+
+[issue.1843]
+title = "[dv] Prettify invalid option to column"
+url = "https://github.com/lowRISC/ibex/issues/1843"
+state = "closed"
+opened = 2022-10-07
+closed = 2026-10-07
+rtl_bug = false
+exclude_reason = "build/tooling: prettify script used an unsupported column option"
+summary = "make prettify failed with older BSD column lacking -o."
+
+[issue.1851]
+title = "[dv] Investigate toggle coverage issues"
+url = "https://github.com/lowRISC/ibex/issues/1851"
+state = "closed"
+opened = 2022-10-14
+closed = 2022-11-01
+rtl_bug = false
+exclude_reason = "verification environment: toggle coverage"
+summary = "Xcelium reported missing toggle coverage on some inputs; resolved itself."
+
+[issue.1863]
+title = "insn_trigger_exception coverpoint does not work"
+url = "https://github.com/lowRISC/ibex/issues/1863"
+state = "closed"
+opened = 2022-10-19
+closed = 2022-10-26
+rtl_bug = false
+exclude_reason = "verification environment: coverpoint made no sense"
+summary = "The insn_trigger_exception coverpoint could never be hit; replaced by a different coverpoint."
+
+[issue.1919]
+title = "Mismatch of dcsr.prv when interrupt followed by a debug request"
+url = "https://github.com/lowRISC/ibex/issues/1919"
+state = "closed"
+opened = 2022-11-09
+closed = 2023-04-14
+rtl_bug = false
+exclude_reason = "verification environment: cosim modeling of interrupt followed by debug request"
+summary = "dcsr.prv mismatched Spike when an interrupt was followed by a debug request; maintainers found no RTL issue and fixed the cosim (PR #2014)."
+
+[issue.1953]
+title = "Error Elaborating IF State with Cadence Tools"
+url = "https://github.com/lowRISC/ibex/issues/1953"
+state = "closed"
+opened = 2022-11-18
+closed = 2026-04-13
+rtl_bug = false
+exclude_reason = "build/tooling: older Xcelium rejects DPI export in ibex_if_stage"
+summary = "Xcelium 19.09 failed to elaborate export \"DPI-C\" declarations in ibex_if_stage.sv; newer versions work."
+
+[issue.1955]
+title = "Error when I make in ibex UVM DV"
+url = "https://github.com/lowRISC/ibex/issues/1955"
+state = "open"
+opened = 2022-11-22
+rtl_bug = false
+exclude_reason = "build/tooling: DV compile under VCS (package export)"
+summary = "UVM DV environment failed to compile under VCS; a package re-export workaround was suggested."
+
+[issue.1973]
+title = "[rtl] Implement cycle/instret/time/hmpcountern CSRs"
+url = "https://github.com/lowRISC/ibex/issues/1973"
+state = "closed"
+opened = 2023-01-19
+closed = 2026-06-11
+rtl_bug = false
+exclude_reason = "feature request / design change: unprivileged counters (Zicntr) not required without Zicntr; implemented later"
+fixes = ["commit d031d98", "commit 8a08738"]
+files = ["rtl/ibex_cs_registers.sv", "rtl/ibex_pkg.sv"]
+summary = "cycle/instret/time/hpmcounter CSRs were not implemented; later added with mcounteren (PR #2403)."
+
+[issue.2004]
+title = "Fusesoc fork not programming my zyboz7-10"
+url = "https://github.com/lowRISC/ibex/issues/2004"
+state = "closed"
+opened = 2023-03-23
+closed = 2023-03-23
+rtl_bug = false
+exclude_reason = "build/tooling: FuseSoC fork did not program the FPGA"
+summary = "The FuseSoC fork failed to program a Zybo board; user workaround."
+
+[issue.2006]
+title = "SimpleSystem cannot be simulated using xcelium"
+url = "https://github.com/lowRISC/ibex/issues/2006"
+state = "closed"
+opened = 2023-03-24
+closed = 2026-04-13
+rtl_bug = true
+fixes = ["PR #2007"]
+files = ["rtl/ibex_if_stage.sv"]
+found_by = "lint"
+summary = "ibex_if_stage.sv used the DV_FCOV_SIGNAL_GEN_IF macro without including dv_fcov_macros.svh, so it failed to compile under Xcelium."
+notes = "compile-only defect (DV coverage macro), no hardware effect"
+
+[issue.2022]
+title = "fence instruction throwing unexpected illegal in RV32E congfiguration"
+url = "https://github.com/lowRISC/ibex/issues/2022"
+state = "open"
+opened = 2023-04-21
+rtl_bug = true
+fixes = ["commit 506eb31"]
+files = ["rtl/cheri_decoder.sv", "rtl/cheri_ex.sv", "rtl/cheri_pkg.sv", "rtl/cheri_regfile.sv", "rtl/cheri_stkz.sv", "rtl/cheri_tbre.sv", "rtl/cheri_tbre_wrapper.sv", "rtl/cheri_trvk_stage.sv", "rtl/ibex_compressed_decoder.sv", "rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_cs_registers.sv", "rtl/ibex_decoder.sv", "rtl/ibex_fetch_fifo.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_if_stage.sv", "rtl/ibex_load_store_unit.sv", "rtl/ibex_lockstep.sv", "rtl/ibex_pkg.sv", "rtl/ibex_prefetch_buffer.sv", "rtl/ibex_top.sv", "rtl/ibex_top_tracing.sv", "rtl/ibex_tracer.sv", "rtl/ibex_tracer_pkg.sv", "rtl/ibex_wb_stage.sv"]
+found_by = "formal"
+config = "RV32E"
+summary = "In RV32E, FENCE with rs1[4]=1 raised an illegal-instruction exception because the register check treated FENCE's unused rs1 field as a register read."
+notes = "issue still open; found with the Siemens Processor Verification App; maintainer acknowledged without confirming; the rf_ren-based RV32E register check ported with CHERIoT (commit 506eb31, same change that fixed #2178) no longer flags FENCE; that commit ports a large part of CHERIoT across 25 RTL files, so the diff is not specific to this issue"
+
+[issue.2024]
+title = "riscv_dret_test check fail"
+url = "https://github.com/lowRISC/ibex/issues/2024"
+state = "closed"
+opened = 2023-05-04
+closed = 2026-04-13
+rtl_bug = false
+exclude_reason = "duplicate: of #1773 (DV privilege-mode check in riscv_dret_test)"
+duplicate_of = 1773
+summary = "riscv_dret_test privilege-mode check failure; DV check bug fixed in PR #2338."
+
+[issue.2030]
+title = "Index overflow in FF register file in RV32E configuration"
+url = "https://github.com/lowRISC/ibex/issues/2030"
+state = "closed"
+opened = 2023-05-11
+closed = 2026-08-26
+rtl_bug = true
+fixes = ["commit 7015eb6"]
+files = ["rtl/ibex_lockstep.sv", "rtl/ibex_register_file_ff.sv", "rtl/ibex_register_file_fpga.sv", "rtl/ibex_register_file_latch.sv", "rtl/ibex_top.sv"]
+found_by = "user"
+config = "RV32E"
+summary = "With RV32E the flip-flop register file indexed its 16-entry array with the full 5-bit read address, so instructions whose rs2 field had bit 4 set (e.g. load immediates) read out of range and propagated X."
+notes = "no architectural effect reported (X in simulation); fixed as a lint fix within the CHERIoT register-file commit 7015eb6; the diff is not specific to this issue"
+
+[issue.2031]
+title = "Non-reset registers in Latch-based RF cause X values propagating during LW instructions."
+url = "https://github.com/lowRISC/ibex/issues/2031"
+state = "closed"
+opened = 2023-05-11
+closed = 2023-05-22
+rtl_bug = false
+exclude_reason = "not a bug: latch register file is not reset by design; software initializes registers"
+config = "RegFile=RegFileLatch"
+summary = "Uninitialized latch register file values propagated X at start of simulation; maintainers explained registers must be initialized by boot code."
+
+[issue.2039]
+title = "Report a bug in Ibex"
+url = "https://github.com/lowRISC/ibex/issues/2039"
+state = "closed"
+opened = 2023-05-22
+closed = 2023-05-22
+rtl_bug = false
+exclude_reason = "build/tooling: Verilator 5 incompatibility"
+summary = "Simple-system simulator failed to build with a Verilator 5.x development version."
+
+[issue.2049]
+title = "make[1]: *** [scripts/ibex_sim.mk:42: out/metadata/tb.compile.stamp] Error 255"
+url = "https://github.com/lowRISC/ibex/issues/2049"
+state = "closed"
+opened = 2023-06-16
+closed = 2023-06-19
+rtl_bug = false
+exclude_reason = "build/tooling: DV Makefile under VCS (user environment)"
+summary = "DV make flow failed in the reporter's environment."
+
+[issue.2054]
+title = "Unexpected PoR value of mstatus"
+url = "https://github.com/lowRISC/ibex/issues/2054"
+state = "closed"
+opened = 2023-06-22
+closed = 2023-07-04
+rtl_bug = false
+exclude_reason = "documentation"
+summary = "The documented mstatus reset value differed from the RTL's (spec-compliant) value; documentation fixed."
+
+[issue.2058]
+title = "[util,ci,dv] Update python to work with pydantic 2.0"
+url = "https://github.com/lowRISC/ibex/issues/2058"
+state = "closed"
+opened = 2023-07-04
+closed = 2023-08-31
+rtl_bug = false
+exclude_reason = "build/tooling: Python scripts incompatible with pydantic 2.0"
+summary = "DV/CI Python scripts broke with pydantic 2.0."
+
+[issue.2073]
+title = "Can't run fusesoc properly anymore"
+url = "https://github.com/lowRISC/ibex/issues/2073"
+state = "closed"
+opened = 2023-08-14
+closed = 2023-08-14
+rtl_bug = false
+exclude_reason = "build/tooling: reporter's Verilator installation"
+summary = "Simple-system Verilator build could not find verilated.mk because of the VERILATOR_ROOT setting."
+
+[issue.2087]
+title = "make COSIM=1"
+url = "https://github.com/lowRISC/ibex/issues/2087"
+state = "closed"
+opened = 2023-09-20
+closed = 2023-09-20
+rtl_bug = false
+exclude_reason = "build/tooling: DV build failure with no details"
+summary = "make COSIM=1 failed; report had no details."
+
+[issue.2094]
+title = "IbexSetExceptionPCOnSpecialReqIfExpected firing when it shouldn't"
+url = "https://github.com/lowRISC/ibex/issues/2094"
+state = "closed"
+opened = 2023-10-11
+closed = 2026-04-13
+rtl_bug = false
+exclude_reason = "verification environment: assertion"
+summary = "IbexSetExceptionPCOnSpecialReqIfExpected fired when an interrupt coincided with a pipeline flush; the flaky assertion was removed (PR #2255)."
+
+[issue.2107]
+title = "RISCV-DV not running on RHEL 8. Python files throwing pydantic package error"
+url = "https://github.com/lowRISC/ibex/issues/2107"
+state = "closed"
+opened = 2023-11-27
+closed = 2023-11-29
+rtl_bug = false
+exclude_reason = "build/tooling: Python version picked old pydantic"
+summary = "riscv-dv scripts failed on RHEL 8 because the Python install used an old pydantic."
+
+[issue.2124]
+title = "Cosim mismatch in some tests with PMP enabled using QuestaSim"
+url = "https://github.com/lowRISC/ibex/issues/2124"
+state = "open"
+opened = 2024-01-10
+rtl_bug = false
+exclude_reason = "verification environment: cosim mismatch under QuestaSim (WFI not traced); unresolved"
+summary = "Several debug/WFI tests failed cosimulation under QuestaSim with PMP enabled; maintainers suspected Questa support."
+
+[issue.2128]
+title = "edn_pkg does not exist"
+url = "https://github.com/lowRISC/ibex/issues/2128"
+state = "closed"
+opened = 2024-01-16
+closed = 2026-08-26
+rtl_bug = false
+exclude_reason = "build/tooling: vendored prim_edn_req references missing edn_pkg"
+summary = "The vendored OpenTitan prim_edn_req.sv referenced edn_pkg, which is not in the repository."
+notes = "fixed upstream in lowRISC/opentitan PR #20849"
+
+[issue.2132]
+title = "docs/readthedocs.org:ibex-core CI step keeps failing"
+url = "https://github.com/lowRISC/ibex/issues/2132"
+state = "closed"
+opened = 2024-01-18
+closed = 2024-01-31
+rtl_bug = false
+exclude_reason = "build/tooling: documentation build (Sphinx version)"
+summary = "The Read the Docs build kept failing; fixed by requiring a newer Sphinx."
+
+[issue.2143]
+title = "Error in Simple system VCS+Verdi simulation,  Failed to find the Verdi database"
+url = "https://github.com/lowRISC/ibex/issues/2143"
+state = "open"
+opened = 2024-02-19
+rtl_bug = false
+exclude_reason = "build/tooling: VCS/Verdi options for simple system"
+summary = "Simple-system VCS build lacked -kdb for Verdi."
+
+[issue.2144]
+title = "Security vulnerability: Ibex leaks data when multiplication is aborted"
+url = "https://github.com/lowRISC/ibex/issues/2144"
+state = "closed"
+opened = 2024-02-29
+closed = 2024-06-04
+rtl_bug = true
+fixes = ["PR #2166"]
+files = ["rtl/ibex_core.sv", "rtl/ibex_ex_block.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_multdiv_fast.sv", "rtl/ibex_multdiv_slow.sv", "rtl/ibex_wb_stage.sv"]
+found_by = "simulation/verification"
+summary = "A multiply (MULH) aborted by an unsolicited memory error response left the multiplier state machine mid-operation, so a following MUL produced a result depending on the aborted operands (data leak)."
+notes = "maintainers view it as a security issue requiring a bus-protocol violation (fault injection); the fix guards against false memory responses only in SecureIbex configurations"
+encarsia = "Signal Mix-up"
+
+[issue.2150]
+title = "File not found"
+url = "https://github.com/lowRISC/ibex/issues/2150"
+state = "closed"
+opened = 2024-03-21
+closed = 2024-03-21
+rtl_bug = false
+exclude_reason = "build/tooling: obsolete pulpissimo tag missing tc_clock_gating"
+summary = "An old pulpissimo-v6.1.1 tag failed to synthesize the Arty A7 example."
+
+[issue.2152]
+title = "File not found"
+url = "https://github.com/lowRISC/ibex/issues/2152"
+state = "closed"
+opened = 2024-03-21
+closed = 2024-03-21
+rtl_bug = false
+exclude_reason = "duplicate: of #2150"
+duplicate_of = 2150
+summary = "Same report as #2150."
+
+[issue.2163]
+title = "x0 is not zero"
+url = "https://github.com/lowRISC/ibex/issues/2163"
+state = "closed"
+opened = 2024-04-28
+closed = 2024-04-28
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+summary = "Reporter saw x0 not zero with ECC disabled; closed by the reporter without details."
+
+[issue.2165]
+title = "Trap Return with activated Branch Prediction results in an unintended instruction retire"
+url = "https://github.com/lowRISC/ibex/issues/2165"
+state = "open"
+opened = 2024-05-07
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+config = "BranchPredictor, WritebackStage"
+summary = "With WritebackStage and BranchPredictor, the instruction after MRET appears to retire before execution continues at mepc."
+
+[issue.2167]
+title = "Report a bug in Ibex"
+url = "https://github.com/lowRISC/ibex/issues/2167"
+state = "open"
+opened = 2024-05-27
+rtl_bug = false
+exclude_reason = "build/tooling: toolchain ISA string in DV Makefile"
+summary = "DV generation failed because the toolchain rejected ISA rv32imcb without zicsr."
+
+[issue.2169]
+title = "Incorrect stalling behaviour for configurations with writeback stage but without branch target ALU results in an incorrect branch target"
+url = "https://github.com/lowRISC/ibex/issues/2169"
+state = "open"
+opened = 2024-05-28
+rtl_bug = true
+fixes = []
+files = []
+found_by = "simulation/verification"
+config = "WritebackStage (without BranchTargetALU)"
+summary = "With the writeback stage but no branch target ALU, a branch stalled by an outstanding load in writeback set the PC from the ALU's branch comparison result instead of the branch target, allowing data-dependent control flow."
+notes = "open; acknowledged by maintainers, but the configuration is unsupported/unverified; reporter used crafted bus stimulus (unsolicited data grants)"
+
+[issue.2178]
+title = "Store instructions do not always raise RV32E exceptions"
+url = "https://github.com/lowRISC/ibex/issues/2178"
+state = "closed"
+opened = 2024-06-26
+closed = 2026-10-07
+rtl_bug = true
+fixes = ["commit 506eb31"]
+files = ["rtl/cheri_decoder.sv", "rtl/cheri_ex.sv", "rtl/cheri_pkg.sv", "rtl/cheri_regfile.sv", "rtl/cheri_stkz.sv", "rtl/cheri_tbre.sv", "rtl/cheri_tbre_wrapper.sv", "rtl/cheri_trvk_stage.sv", "rtl/ibex_compressed_decoder.sv", "rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_cs_registers.sv", "rtl/ibex_decoder.sv", "rtl/ibex_fetch_fifo.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_if_stage.sv", "rtl/ibex_load_store_unit.sv", "rtl/ibex_lockstep.sv", "rtl/ibex_pkg.sv", "rtl/ibex_prefetch_buffer.sv", "rtl/ibex_top.sv", "rtl/ibex_top_tracing.sv", "rtl/ibex_tracer.sv", "rtl/ibex_tracer_pkg.sv", "rtl/ibex_wb_stage.sv"]
+found_by = "review"
+config = "RV32E"
+summary = "In RV32E, stores with rs2 in x16-x31 did not raise an illegal-instruction exception because the register check tested the ALU operand-B mux (immediate) rather than whether rs2 is read."
+notes = "fixed by the rf_ren-based check that came with the CHERIoT port (commit 506eb31; see cheriot-ibex #40); that commit ports a large part of CHERIoT across 25 RTL files, so the diff is not specific to this issue"
+
+[issue.2180]
+title = "`ecall` are counted as faults for `double_fault_seen_o`"
+url = "https://github.com/lowRISC/ibex/issues/2180"
+state = "closed"
+opened = 2024-06-27
+closed = 2024-07-08
+rtl_bug = false
+exclude_reason = "not a bug: ecall counts as a synchronous fault by design; software workaround"
+summary = "ecall followed by another synchronous exception signalled double_fault_seen_o; working as intended."
+
+[issue.2186]
+title = "[rtl] Behaviour of debug single stepping with dummy instruction insertion may be surprising"
+url = "https://github.com/lowRISC/ibex/issues/2186"
+state = "closed"
+opened = 2024-07-04
+closed = 2026-10-16
+rtl_bug = true
+fixes = ["commit 87278fa"]
+files = ["rtl/ibex_controller.sv", "rtl/ibex_core.sv", "rtl/ibex_id_stage.sv"]
+found_by = "simulation/verification"
+config = "SecureIbex (dummy instructions)"
+summary = "When a dummy instruction was inserted as the core returned from debug mode to single-step, the dummy instruction was stepped instead of the intended instruction."
+notes = "maintainers initially accepted the behavior for Earl Grey; changed later in PR #2500"
+
+[issue.2188]
+title = "A bit-flip in the ECC-protected register file can go unnoticed when writeback forwarding is enabled"
+url = "https://github.com/lowRISC/ibex/issues/2188"
+state = "closed"
+opened = 2024-07-08
+closed = 2024-07-15
+rtl_bug = true
+fixes = ["commit 9e4a950"]
+files = ["rtl/ibex_core.sv"]
+found_by = "simulation/verification"
+config = "SecureIbex (register-file ECC), WritebackStage"
+summary = "The register-file ECC error was masked whenever the read address matched the writeback-stage destination, even when a stall meant the register-file value was actually used, so an injected bit flip went undetected."
+notes = "found by fault-injection simulation"
+
+[issue.2189]
+title = "ebreak mtval"
+url = "https://github.com/lowRISC/ibex/issues/2189"
+state = "closed"
+opened = 2024-07-15
+closed = 2024-07-16
+rtl_bug = false
+exclude_reason = "not a bug: writing 0 to mtval on EBREAK is allowed by the privileged spec"
+summary = "Reporter expected mtval to hold the PC on EBREAK."
+
+[issue.2192]
+title = "Illegal_reg_rv32e not updated on two consecutive multicycle invalid instructions"
+url = "https://github.com/lowRISC/ibex/issues/2192"
+state = "open"
+opened = 2024-07-18
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+config = "RV32E"
+summary = "Two consecutive JALR instructions using x16 in RV32E: the second is not flagged illegal and writes its destination register."
+notes = "cross-referenced by #2547"
+
+[issue.2193]
+title = "Pipeline not being flushed on PMP register clears"
+url = "https://github.com/lowRISC/ibex/issues/2193"
+state = "closed"
+opened = 2024-07-18
+closed = 2025-02-17
+rtl_bug = true
+fixes = ["PR #2214"]
+files = ["rtl/ibex_core.sv", "rtl/ibex_decoder.sv", "rtl/ibex_id_stage.sv"]
+found_by = "formal"
+config = "PMPEnable"
+summary = "The pipeline was flushed after PMP CSR writes and sets but not after clears (CSR_OP_CLEAR), so an instruction already fetched could pass PMP checks under the old configuration."
+notes = "bug introduced by commit 46404cf (flush on PMP CSR writes); found by the Sail formal equivalence flow"
+
+[issue.2196]
+title = "ibex build break on older verilator version"
+url = "https://github.com/lowRISC/ibex/issues/2196"
+state = "closed"
+opened = 2024-07-25
+closed = 2024-07-26
+rtl_bug = false
+exclude_reason = "build/tooling: old Verilator version"
+summary = "Build failed with Verilator 4.038."
+
+[issue.2199]
+title = "Ibex simple system cannot simulate with timing flag in Verilator"
+url = "https://github.com/lowRISC/ibex/issues/2199"
+state = "open"
+opened = 2024-08-06
+rtl_bug = false
+exclude_reason = "build/tooling: gate-level simulation with Verilator --timing"
+summary = "A Yosys-synthesized netlist failed to simulate with Verilator --timing (active region did not converge)."
+
+[issue.2203]
+title = "Problem with ibex_alu.sv when synthesis with genus cadence"
+url = "https://github.com/lowRISC/ibex/issues/2203"
+state = "closed"
+opened = 2024-08-10
+closed = 2024-08-11
+rtl_bug = false
+exclude_reason = "build/tooling: Genus package read order"
+summary = "Cadence Genus failed to parse ibex_alu.sv because ibex_pkg was not read first."
+
+[issue.2205]
+title = "Compile_tb.py generate options not recogised by xrun"
+url = "https://github.com/lowRISC/ibex/issues/2205"
+state = "closed"
+opened = 2024-08-16
+closed = 2024-10-01
+rtl_bug = false
+exclude_reason = "build/tooling: DV compile script linker arguments for Xcelium"
+summary = "compile_tb.py produced -rpath options xrun did not accept; fixed in PR #2209."
+
+[issue.2210]
+title = "error gen wrong path and failed to create spike-cosim_trace_core.log file by xrun"
+url = "https://github.com/lowRISC/ibex/issues/2210"
+state = "open"
+opened = 2024-08-27
+rtl_bug = false
+exclude_reason = "build/tooling: DV simulation segfault under Xcelium; unresolved"
+summary = "The DV flow under Xcelium crashed and failed to create the cosim trace log."
+
+[issue.2213]
+title = "Missing `ifdef guard from assertion in ibex_core.sv"
+url = "https://github.com/lowRISC/ibex/issues/2213"
+state = "open"
+opened = 2024-09-05
+rtl_bug = false
+exclude_reason = "verification environment: assertion (hierarchical reference without INC_ASSERT guard)"
+summary = "An assertion in ibex_core.sv referenced ex_block_i.sva_multdiv_fsm_idle, which exists only with INC_ASSERT, breaking elaboration in some flows."
+notes = "open; assertion introduced by commit 5977d4e (PR #2166) and later commented out (commit f1cea01)"
+
+[issue.2215]
+title = "regfile_latch: oh_raddr_a_err signal generated based on raddr_b_int"
+url = "https://github.com/lowRISC/ibex/issues/2215"
+state = "closed"
+opened = 2024-09-17
+closed = 2024-11-18
+rtl_bug = true
+fixes = ["commit 2617c43"]
+files = ["rtl/ibex_register_file_latch.sv"]
+found_by = "review"
+config = "RegFile=RegFileLatch, SecureIbex (register-file read-address check)"
+summary = "In the latch-based register file, the one-hot read-address error check for port A was computed from port B's address, so port A address faults were not detected."
+notes = "typo introduced by commit 35bbdb7 (register-file fault-injection hardening)"
+
+[issue.2230]
+title = "[regfile_fpga] oh_raddr_*_err signals unassigned if RdataMuxCheck=0"
+url = "https://github.com/lowRISC/ibex/issues/2230"
+state = "closed"
+opened = 2024-12-06
+closed = 2025-01-23
+rtl_bug = true
+fixes = ["PR #2241"]
+files = ["rtl/ibex_register_file_fpga.sv"]
+found_by = "simulation/verification"
+config = "RegFile=RegFileFPGA"
+summary = "In the FPGA register file with RdataMuxCheck=0 (non-secure), oh_raddr_*_err were left undriven, making err_o X and firing assertions."
+notes = "fixed by PR #2241 (#2239 reports the same undriven signal); PR #2250 only removed comments"
+
+[issue.2231]
+title = "[rvfi] rvfi_pc_wdata doesn't consider mret/dret"
+url = "https://github.com/lowRISC/ibex/issues/2231"
+state = "open"
+opened = 2024-12-11
+rtl_bug = false
+exclude_reason = "verification environment: RVFI"
+summary = "rvfi_pc_wdata did not account for the PC change of MRET/DRET, failing riscv-formal's pc_fwd check."
+
+[issue.2236]
+title = "simulator report error"
+url = "https://github.com/lowRISC/ibex/issues/2236"
+state = "closed"
+opened = 2024-12-24
+closed = 2025-03-26
+rtl_bug = false
+exclude_reason = "not a bug: RTL correct; simulation-only illegal-instruction message showed the decoder's don't-care output"
+fixes = ["PR #2261"]
+files = ["rtl/ibex_controller.sv"]
+summary = "The simulation $display for illegal instructions printed the compressed decoder's (don't-care) expanded instruction rather than the fetched encoding."
+notes = "PR #2261 changed only the simulation message in rtl/ibex_controller.sv"
+
+[issue.2237]
+title = "Writing `mseccfg`=0x1 will jump to `_vectors_start`"
+url = "https://github.com/lowRISC/ibex/issues/2237"
+state = "open"
+opened = 2025-01-02
+rtl_bug = false
+exclude_reason = "unconfirmed: maintainer suggested the PMP setup did not cover executable code; no confirmation"
+config = "PMPEnable"
+summary = "Writing mseccfg.MML=1 caused a trap to the vector base; reporter believed mseccfg was not writable."
+
+[issue.2239]
+title = "Undriven signal in ibex_register_file_fpga.sv"
+url = "https://github.com/lowRISC/ibex/issues/2239"
+state = "closed"
+opened = 2025-01-03
+closed = 2025-01-07
+rtl_bug = false
+exclude_reason = "duplicate: of #2230"
+duplicate_of = 2230
+fixes = ["PR #2241"]
+files = ["rtl/ibex_register_file_fpga.sv"]
+config = "RegFile=RegFileFPGA"
+summary = "oh_raddr_a_err/oh_raddr_b_err/oh_we_err were undriven in ibex_register_file_fpga.sv when RdataMuxCheck=0 (Verilator UNDRIVEN)."
+notes = "PR #2241 fixed both #2230 and #2239; PR #2250 (linked from #2230) only dropped comments"
+
+[issue.2242]
+title = "[dv] tb_cs_registers golden-model error in ePMP extension"
+url = "https://github.com/lowRISC/ibex/issues/2242"
+state = "closed"
+opened = 2025-01-07
+closed = 2026-11-24
+rtl_bug = false
+exclude_reason = "verification environment: tb_cs_registers golden model (Smepmp MML pmpcfg write suppression)"
+summary = "The CSR testbench's golden model did not model MML suppression of executable pmpcfg writes, so it mispredicted pmpcfg reads; the RTL was correct."
+
+[issue.2246]
+title = "mtvec.BASE aligned to 256 bytes bug"
+url = "https://github.com/lowRISC/ibex/issues/2246"
+state = "closed"
+opened = 2025-01-15
+closed = 2025-01-15
+rtl_bug = false
+exclude_reason = "not a bug: mtvec is WARL; 256-byte alignment is legal"
+summary = "Reporter considered mtvec.BASE's fixed 256-byte alignment non-compliant."
+
+[issue.2248]
+title = "pip3 install -U -r python-requirements.txt fails on pyboolector"
+url = "https://github.com/lowRISC/ibex/issues/2248"
+state = "closed"
+opened = 2025-01-20
+closed = 2025-01-21
+rtl_bug = false
+exclude_reason = "build/tooling: Python dependency (pyboolector)"
+summary = "pip install of python-requirements.txt failed on pyboolector with newer Python."
+
+[issue.2249]
+title = "Ibex core assertion NoExecWhenFetchEnableNotOn not gated correctly."
+url = "https://github.com/lowRISC/ibex/issues/2249"
+state = "closed"
+opened = 2025-01-23
+closed = 2025-01-24
+rtl_bug = false
+exclude_reason = "verification environment: assertion"
+fixes = ["commit 7873956"]
+files = ["rtl/ibex_core.sv"]
+summary = "The NoExecWhenFetchEnableNotOn assertion in ibex_core.sv compared the full multi-bit fetch_enable_i even when SecureIbex=0 (which only uses bit 0), so it fired spuriously."
+
+[issue.2252]
+title = "minstret reads wrong value after a pipeline flush with WritebackStage=1"
+url = "https://github.com/lowRISC/ibex/issues/2252"
+state = "closed"
+opened = 2025-02-10
+closed = 2026-08-26
+rtl_bug = true
+fixes = ["PR #2446"]
+files = ["rtl/ibex_id_stage.sv", "rtl/ibex_wb_stage.sv"]
+found_by = "formal"
+config = "WritebackStage"
+summary = "With the writeback stage, minstret was incremented speculatively (and for the instruction writing it), so a read right after a pipeline flush returned a value one too high and consecutive reads could stall."
+
+[issue.2268]
+title = "[bug][ibex_decoder] Report a bug in Ibex"
+url = "https://github.com/lowRISC/ibex/issues/2268"
+state = "closed"
+opened = 2025-04-23
+closed = 2025-04-25
+rtl_bug = true
+fixes = ["PR #2269"]
+files = ["rtl/ibex_decoder.sv"]
+found_by = "lint"
+summary = "ibex_decoder.sv contained an unreachable assignment (dead code) in a shift-instruction decode branch already excluded by an outer !instr[26] condition."
+notes = "found by a static-analysis tool; no functional effect"
+
+[issue.2278]
+title = "Store instructions fetched from non-executable memory update data_we_o, data_addr_o, and data_wdata_o"
+url = "https://github.com/lowRISC/ibex/issues/2278"
+state = "open"
+opened = 2025-05-19
+rtl_bug = false
+exclude_reason = "not a bug: data_we_o/addr/wdata are don't-care while data_req_o is low (bus protocol)"
+config = "PMPEnable"
+summary = "A store fetched from non-executable memory still updated data_we_o, data_addr_o and data_wdata_o, though data_req_o stayed low."
+
+[issue.2288]
+title = "make run-simple-system failure"
+url = "https://github.com/lowRISC/ibex/issues/2288"
+state = "open"
+opened = 2025-06-23
+rtl_bug = false
+exclude_reason = "build/tooling: GCC 12 march string needs _zicsr"
+summary = "Simple-system software failed to build with newer GCC because the march string lacked zicsr."
+
+[issue.2302]
+title = "Verilator flags indentation warning that looks like a testbench bug"
+url = "https://github.com/lowRISC/ibex/issues/2302"
+state = "closed"
+opened = 2025-07-25
+closed = 2025-08-18
+rtl_bug = false
+exclude_reason = "verification environment: DV memory agent driver (misleading if/indentation)"
+summary = "In the DV memory request driver, the read-integrity assignment was unintentionally outside an unbraced if, flagged by Verilator MISINDENT."
+notes = "fixed by commit 587e9fe (DV only)"
+
+[issue.2311]
+title = "[rtl] IbexSimpleSystem missing instruction address check"
+url = "https://github.com/lowRISC/ibex/issues/2311"
+state = "open"
+opened = 2025-08-24
+rtl_bug = false
+exclude_reason = "verification environment: example system (not the core)"
+summary = "The simple system's RAM did not flag instruction fetches outside the RAM range, so cosim saw execution at an invalid address."
+
+[issue.2312]
+title = "[Bug,TestFW] Zicntr in CoSim not compliant with the standard"
+url = "https://github.com/lowRISC/ibex/issues/2312"
+state = "closed"
+opened = 2025-08-25
+closed = 2026-06-11
+rtl_bug = false
+exclude_reason = "verification environment: Spike cosim model enabled Zicntr, which Ibex did not implement in U-mode"
+fixes = ["PR #2403"]
+files = ["rtl/ibex_core.sv", "rtl/ibex_cs_registers.sv", "rtl/ibex_id_stage.sv", "rtl/ibex_lockstep.sv", "rtl/ibex_pkg.sv", "rtl/ibex_top.sv", "rtl/ibex_top_tracing.sv", "rtl/ibex_wb_stage.sv"]
+summary = "Cosim mismatched on U-mode instret reads because the Spike fork always enabled Zicntr while Ibex trapped."
+notes = "resolved by implementing mcounteren and the U-mode counter aliases (PR #2403, the feature tracked in #1973)"
+
+[issue.2314]
+title = "[dv,TestFW] Cosim mismatches due to dside access misidentified as iside"
+url = "https://github.com/lowRISC/ibex/issues/2314"
+state = "open"
+opened = 2025-08-28
+rtl_bug = false
+exclude_reason = "verification environment: Spike cosim misidentified data-side loads near the PC as instruction fetches"
+summary = "spike_cosim.cc treated memory accesses near the PC as instruction-side, leaving DUT data accesses unmatched."
+
+[issue.2316]
+title = "Makefile error: Directory examples/sw/led no longer present"
+url = "https://github.com/lowRISC/ibex/issues/2316"
+state = "closed"
+opened = 2025-08-29
+closed = 2025-09-01
+rtl_bug = false
+exclude_reason = "build/tooling: Makefile"
+summary = "The top-level Makefile still referenced the removed examples/sw/led."
+
+[issue.2319]
+title = "Wrong MEPC saved with branch predictor configuration"
+url = "https://github.com/lowRISC/ibex/issues/2319"
+state = "open"
+opened = 2025-09-09
+rtl_bug = false
+exclude_reason = "unconfirmed: maintainer asked for the proposed fix; no confirmation"
+config = "BranchPredictor"
+summary = "Reported that during long LSU stalls a predicted-taken branch could load the IF skid buffer with a speculative address that an interrupt then saved to mepc."
+
+[issue.2329]
+title = "Icache causing stalls on cache miss due to pmp errors."
+url = "https://github.com/lowRISC/ibex/issues/2329"
+state = "closed"
+opened = 2025-11-18
+closed = 2025-11-20
+rtl_bug = false
+exclude_reason = "not a bug: unsupported configuration (testbench used icache and prefetch buffer together)"
+config = "ICache, PMPEnable"
+summary = "Reported infinite stall on an icache fetch denied by PMP, from a testbench combining the icache and prefetch buffer."
+
+[issue.2330]
+title = "Bad Instruction Execution After PMP Error"
+url = "https://github.com/lowRISC/ibex/issues/2330"
+state = "closed"
+opened = 2025-11-18
+closed = 2025-11-21
+rtl_bug = false
+exclude_reason = "unconfirmed: maintainer asked for an ELF; closed without reproduction"
+config = "ICache, PMPEnable"
+summary = "Reported that instructions after a PMP fetch error were executed instead of the icache being flushed."
+
+[issue.2331]
+title = "Possible issue with Branch Prediction"
+url = "https://github.com/lowRISC/ibex/issues/2331"
+state = "closed"
+opened = 2025-11-18
+closed = 2025-11-21
+rtl_bug = false
+exclude_reason = "unconfirmed: controller-only testbench; maintainer asked for a full-core reproduction; closed"
+config = "BranchPredictor"
+summary = "Reported that a not-taken branch misprediction did not flush immediately when the ID stage was stalled."
+
+[issue.2332]
+title = "Possible Bug with Misaligned Read after PMP permitting  illegal access."
+url = "https://github.com/lowRISC/ibex/issues/2332"
+state = "closed"
+opened = 2025-11-18
+closed = 2025-11-18
+rtl_bug = false
+exclude_reason = "not a bug: maintainer judged parallel PMP checks of a split misaligned access acceptable"
+config = "PMPEnable"
+summary = "For a misaligned load split into two accesses, the second access was issued although the first failed PMP."
+
+[issue.2341]
+title = "MemECC - misaligned memory access masks out ECC bits"
+url = "https://github.com/lowRISC/ibex/issues/2341"
+state = "open"
+opened = 2025-12-05
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+config = "MemECC"
+summary = "Reported that with MemECC, byte/halfword stores write ECC computed over the whole register operand, mismatching the partially written word."
+
+[issue.2342]
+title = "MemECC - possible spurious store-response alerts"
+url = "https://github.com/lowRISC/ibex/issues/2342"
+state = "open"
+opened = 2025-12-05
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+config = "MemECC"
+summary = "Reported that store responses could raise the store-response integrity alert from ECC checks of don't-care read data."
+
+[issue.2344]
+title = "[XProp] Xs souring from uninitialised registers may propagate to primary outputs of ibex_top"
+url = "https://github.com/lowRISC/ibex/issues/2344"
+state = "closed"
+opened = 2025-12-12
+closed = 2025-12-12
+rtl_bug = false
+exclude_reason = "not a bug: X from a non-reset flop (instr_rdata_id) qualified by a valid signal; ResetAll removes it"
+summary = "JasperGold X-propagation showed Xs from uninitialized flops reaching instr_req_o/instr_addr_o without ResetAll."
+
+[issue.2351]
+title = "Report a bug in Ibex"
+url = "https://github.com/lowRISC/ibex/issues/2351"
+state = "closed"
+opened = 2026-01-16
+closed = 2026-01-16
+rtl_bug = false
+exclude_reason = "unconfirmed: empty report"
+summary = "Empty issue."
+
+[issue.2352]
+title = "Don't raise trap when load/store at an invalid address"
+url = "https://github.com/lowRISC/ibex/issues/2352"
+state = "closed"
+opened = 2026-01-16
+closed = 2026-01-22
+rtl_bug = false
+exclude_reason = "not a bug: question; without PMP, access faults come only from the bus error response"
+summary = "Reporter expected a load/store to an unmapped address to fault with PMPEnable=0."
+
+[issue.2353]
+title = "[Security Vulnerability Disclosing] A PMP Bypassing Vulnerability on SecureIbex during the Instruction Fetch Stage Can Disrupt the State of MMIO Devices"
+url = "https://github.com/lowRISC/ibex/issues/2353"
+state = "closed"
+opened = 2026-01-16
+closed = 2026-04-28
+rtl_bug = false
+exclude_reason = "not a bug: by design a PMP-denied fetch can reach the instruction bus; documentation clarified (PR #2350)"
+config = "PMPEnable"
+summary = "A U-mode jump to a PMP-denied MMIO address issued an instruction fetch on the bus (with side effects on read-sensitive devices) before the fault was taken."
+
+[issue.2370]
+title = "Broken build system"
+url = "https://github.com/lowRISC/ibex/issues/2370"
+state = "closed"
+opened = 2026-02-16
+closed = 2026-02-17
+rtl_bug = false
+exclude_reason = "verification environment: testbench cross-module reference failed under VCS"
+summary = "core_ibex_tb_top referenced a removed generate block in an $asserton, breaking the VCS build."
+notes = "fixed by PR #2371 (DV only)"
+
+[issue.2373]
+title = "[dv/formal]: With Yosys and rIC3 fails for python conductor.py prove."
+url = "https://github.com/lowRISC/ibex/issues/2373"
+state = "open"
+opened = 2026-03-10
+rtl_bug = false
+exclude_reason = "build/tooling: formal flow environment (rIC3 not on PATH)"
+summary = "The open-source formal flow (conductor.py prove) crashed in the reporter's environment."
+
+[issue.2396]
+title = "Trouble with using Ibex without FuseSoC"
+url = "https://github.com/lowRISC/ibex/issues/2396"
+state = "closed"
+opened = 2026-04-19
+closed = 2026-05-07
+rtl_bug = false
+exclude_reason = "build/tooling: FuseSoC core dependencies (lint target pulled Xilinx prims)"
+summary = "The FuseSoC lint target for ibex_top gathered Xilinx primitives instead of generic ones."
+notes = "fixed by PR #2397 (core files only)"
+
+[issue.2445]
+title = "Zcmp cosim mismatches in llvm-snippy generated tests"
+url = "https://github.com/lowRISC/ibex/issues/2445"
+state = "closed"
+opened = 2026-06-04
+closed = 2026-06-08
+rtl_bug = false
+exclude_reason = "verification environment: cosim/riscv-dv lacked Zcmp support"
+config = "RV32ZC"
+summary = "llvm-snippy Zcmp tests mismatched in cosim; they passed once the pending DV/cosim Zc* support was applied."
+
+[issue.2447]
+title = "Fix ifdef VERILATOR breaking sv-tests ibex"
+url = "https://github.com/lowRISC/ibex/issues/2447"
+state = "closed"
+opened = 2026-06-07
+closed = 2026-06-09
+rtl_bug = false
+exclude_reason = "verification environment: example system (not the core)"
+summary = "ibex_simple_system.sv initialized and continuously assigned clk_sys, which newer Verilator rejects (CONTASSINIT)."
+notes = "fixed by PR #2449 (examples/simple_system only)"
+
+[issue.2452]
+title = "[BUG] Misaligned cross-page `sw` partially writes memory before store fault completes"
+url = "https://github.com/lowRISC/ibex/issues/2452"
+state = "closed"
+opened = 2026-06-12
+closed = 2026-06-12
+rtl_bug = false
+exclude_reason = "not a bug: the privileged spec allows one part of a split misaligned store to complete"
+config = "PMPEnable"
+summary = "A misaligned store crossing a PMP boundary faulted but still wrote its permitted half."
+
+[issue.2453]
+title = "Trying another example"
+url = "https://github.com/lowRISC/ibex/issues/2453"
+state = "open"
+opened = 2026-06-12
+rtl_bug = false
+exclude_reason = "not a bug: question; maintainer attributes Xs to reading uninitialized RAM"
+summary = "User's modified simple-system program saw X data and an exception."
+
+[issue.2458]
+title = "Co-simulation build hangs during Verilator compilation"
+url = "https://github.com/lowRISC/ibex/issues/2458"
+state = "closed"
+opened = 2026-07-06
+closed = 2026-07-28
+rtl_bug = false
+exclude_reason = "build/tooling: slow Verilator/g++ build"
+summary = "The cosim simple-system build appeared to hang during C++ compilation; not reproduced."
+
+[issue.2473]
+title = "[pmp/debug]: DRET to U-mode does not clear `mstatus.MPRV`"
+url = "https://github.com/lowRISC/ibex/issues/2473"
+state = "open"
+opened = 2026-08-13
+rtl_bug = false
+exclude_reason = "not a bug: clearing MPRV on DRET is a debug-spec 1.0 requirement; Ibex follows 0.13.2"
+config = "PMPEnable"
+summary = "DRET to U-mode did not clear mstatus.MPRV, so later U-mode loads were PMP-checked as M-mode."
+
+[issue.2474]
+title = "[pmp/debug]: Debug Mode data access uses `mstatus.MPRV` when `dcsr.mprven=0`"
+url = "https://github.com/lowRISC/ibex/issues/2474"
+state = "open"
+opened = 2026-08-14
+rtl_bug = true
+fixes = []
+files = []
+found_by = "simulation/verification"
+config = "PMPEnable"
+summary = "Data accesses in debug mode used mstatus.MPRV/MPP for the PMP privilege although dcsr.mprven is hardwired to 0, so debug-mode loads could be rejected as U-mode."
+notes = "open; maintainers agreed it should be fixed; PR #2594 (open, unmerged)"
+
+[issue.2490]
+title = "[pmp]: Custom `PMPRstCfg` values bypass PMP WARL normalization"
+url = "https://github.com/lowRISC/ibex/issues/2490"
+state = "open"
+opened = 2026-09-03
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+config = "PMPEnable"
+summary = "Reported that PMPRstCfg reset values bypass the WARL legalization applied to pmpcfg writes (e.g. NA4 at G=1, R=0/W=1)."
+
+[issue.2491]
+title = "[pmp]: MML incorrectly suppresses `pmpcfg` writes for OFF and invalid TOR entries"
+url = "https://github.com/lowRISC/ibex/issues/2491"
+state = "open"
+opened = 2026-09-03
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+config = "PMPEnable"
+summary = "Reported that with MML=1 and RLB=0, pmpcfg writes with L=1,X=1 are suppressed even for OFF or empty-range TOR entries."
+notes = "community PR #2495 open"
+
+[issue.2508]
+title = "SecureIbex can be configured without ICache ECC"
+url = "https://github.com/lowRISC/ibex/issues/2508"
+state = "open"
+opened = 2026-09-19
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+config = "SecureIbex, ICache"
+summary = "Reported that SecureIbex=1 can be elaborated with ICacheECC=0, silently omitting icache ECC."
+
+[issue.2509]
+title = "SecureIbex can issue a spurious data-dependent instruction fetch for a stalled branch"
+url = "https://github.com/lowRISC/ibex/issues/2509"
+state = "open"
+opened = 2026-09-22
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+config = "SecureIbex (data-independent timing), WritebackStage"
+summary = "Reported that with data-independent timing, a branch stalled behind a writeback load issues a spurious data-dependent fetch to its target before resolving."
+
+[issue.2520]
+title = "[Security Bugs] U-mode to M-mode privilege escalation via a branch predictor"
+url = "https://github.com/lowRISC/ibex/issues/2520"
+state = "open"
+opened = 2026-09-30
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+config = "BranchPredictor"
+summary = "Reported that an exception while a predicted-taken branch sits in the IF skid buffer resumes at the stale branch in M-mode (privilege escalation)."
+notes = "reporter's PR #2521 open"
+
+[issue.2524]
+title = "mip documentation error"
+url = "https://github.com/lowRISC/ibex/issues/2524"
+state = "open"
+opened = 2026-10-06
+rtl_bug = false
+exclude_reason = "documentation"
+summary = "Documentation said mip bits are gated by mie; RTL (correctly) is not."
+
+[issue.2528]
+title = "ibex_top.core: lint target's filesets override drops the RTL (should be filesets_append)"
+url = "https://github.com/lowRISC/ibex/issues/2528"
+state = "open"
+opened = 2026-10-12
+rtl_bug = false
+exclude_reason = "build/tooling: FuseSoC lint target filesets"
+fixes = ["PR #2529"]
+files = ["rtl/ibex_cheriot_ex.sv", "rtl/ibex_core.sv", "rtl/ibex_top_tracing.sv"]
+summary = "ibex_top.core's lint target overrode filesets and dropped the RTL."
+notes = "PR #2529 also touched RTL files to clear lint warnings"
+
+[issue.2537]
+title = "RV32E + Zcmp: register update before illegal-instruction trap on reserved move encodings"
+url = "https://github.com/lowRISC/ibex/issues/2537"
+state = "open"
+opened = 2026-10-19
+rtl_bug = false
+exclude_reason = "unconfirmed: assigned by maintainers but not confirmed"
+config = "RV32E, RV32ZC"
+summary = "Reported that Zcmp move instructions naming reserved RV32E registers update registers before the illegal-instruction trap."
+
+[issue.2539]
+title = "Shadow ECC register file can become invalid on FPGA due to resets"
+url = "https://github.com/lowRISC/ibex/issues/2539"
+state = "open"
+opened = 2026-10-21
+rtl_bug = true
+fixes = []
+files = []
+found_by = "user"
+config = "SecureIbex (lockstep), RegFile=RegFileFPGA"
+summary = "With lockstep and the non-reset LUTRAM (FPGA) register file, the shadow core's ECC register file is written LockstepOffset cycles later than the main data, so a reset between them leaves data and ECC inconsistent and raises spurious alerts."
+notes = "bug introduced by PR #2364 (split data and ECC of the register file); found investigating OpenTitan FPGA CI failures (lowRISC/opentitan#29555), which switched to the FF register file (lowRISC/opentitan#31914); maintainers plan to document that lockstep requires the FF register file"
+
+[issue.2547]
+title = "RV32E + WritebackStage=0: illegal instruction using x16-x31 in rd/rs1 still writes CSRs"
+url = "https://github.com/lowRISC/ibex/issues/2547"
+state = "open"
+opened = 2026-10-26
+rtl_bug = false
+exclude_reason = "unconfirmed: maintainers triaged as low priority (RV32E with WritebackStage=0 unsupported) without confirming"
+config = "RV32E"
+summary = "Reported that with RV32E and no writeback stage, an instruction naming x16-x31 traps as illegal but still performs its CSR write."
+notes = "decoder suppresses side effects only for illegal_insn, not the RV32E register check (illegal_reg_16)"
+
+[issue.2551]
+title = "[BUG] M-mode writes to a valid `tselect` index are silently ignored"
+url = "https://github.com/lowRISC/ibex/issues/2551"
+state = "closed"
+opened = 2026-10-29
+closed = 2026-11-06
+rtl_bug = true
+fixes = ["PR #2571"]
+files = ["rtl/ibex_cs_registers.sv"]
+found_by = "simulation/verification"
+config = "DbgTriggerEn"
+summary = "With more than one hardware trigger, M-mode writes to tselect were ignored (only debug mode could write it), so software could not select triggers other than 0."
+
+[issue.2553]
+title = "[BUG][RV32E] Reserved x16-x31 encodings produce LSU side effects while taking an illegal-instruction trap"
+url = "https://github.com/lowRISC/ibex/issues/2553"
+state = "open"
+opened = 2026-10-30
+rtl_bug = false
+exclude_reason = "unconfirmed: maintainers triaged as low priority (RV32E with WritebackStage=0 unsupported); related to #2547"
+config = "RV32E"
+summary = "Reported that with RV32E, instructions naming x16-x31 still perform LSU accesses (a store modifies memory) while trapping as illegal."
+
+[issue.2554]
+title = "[BUG] RV32E illegal CSRRW modifies mscratch before taking the illegal-instruction exception"
+url = "https://github.com/lowRISC/ibex/issues/2554"
+state = "closed"
+opened = 2026-10-30
+closed = 2026-11-06
+rtl_bug = false
+exclude_reason = "duplicate: of #2547 (closed as duplicate by maintainers)"
+duplicate_of = 2547
+config = "RV32E"
+summary = "RV32E CSRRW with rd=x16 modified mscratch while raising an illegal-instruction exception."
+
+[issue.2556]
+title = "[Bug Report]  rvfi_intr is not set on the first instruction of an exception handler"
+url = "https://github.com/lowRISC/ibex/issues/2556"
+state = "open"
+opened = 2026-11-01
+rtl_bug = false
+exclude_reason = "verification environment: RVFI"
+summary = "rvfi_intr was not set on the first instruction of synchronous exception handlers."
+notes = "maintainer PR #2572 open"
+
+[issue.2568]
+title = "With SecureIbex + BranchPredictor, a dummy instruction destroys a predicted-taken conditional branch"
+url = "https://github.com/lowRISC/ibex/issues/2568"
+state = "open"
+opened = 2026-11-05
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+config = "SecureIbex (dummy instructions), BranchPredictor"
+summary = "Reported that inserting a dummy instruction drops a predicted-taken conditional branch at the fetch FIFO head."
+
+[issue.2569]
+title = "CHERIoT ASR-faulting CSR read counted as retired on WritebackStage=0"
+url = "https://github.com/lowRISC/ibex/issues/2569"
+state = "open"
+opened = 2026-11-05
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+config = "CHERIoT"
+summary = "Reported that in CHERIoT mode without the writeback stage, a CSR read faulting on Permit_Access_System_Registers is counted in minstret."
+
+[issue.2573]
+title = "Bug Report: With WritebackStage=1, a write of minstreth/minstret drops the minstret update of the older instruction retiring in WB"
+url = "https://github.com/lowRISC/ibex/issues/2573"
+state = "open"
+opened = 2026-11-07
+rtl_bug = false
+exclude_reason = "unconfirmed: maintainers triaged as low priority (RV32E unsupported) without confirming"
+config = "WritebackStage"
+summary = "Reported that with the writeback stage, a minstret/minstreth write drops the increment of the older instruction retiring in WB in the same cycle."
+
+[issue.2574]
+title = "Bug Report: With WritebackStage=1, FENCE.I refetches while an older store is still outstanding, so the next instructions can be stale"
+url = "https://github.com/lowRISC/ibex/issues/2574"
+state = "open"
+opened = 2026-11-07
+rtl_bug = false
+exclude_reason = "unconfirmed: maintainers triaged as low priority (RV32E unsupported) without confirming"
+config = "WritebackStage"
+summary = "Reported that with the writeback stage, FENCE.I refetches before an older outstanding store completes, so stale instructions can execute."
+notes = "PR #2581 (third party) closed unmerged"
+
+[issue.2575]
+title = "Instruction access fault reports mtval = pc+2 when the first half of an unaligned instruction fails its bus access and the second half fails PMP"
+url = "https://github.com/lowRISC/ibex/issues/2575"
+state = "open"
+opened = 2026-11-07
+rtl_bug = false
+exclude_reason = "unconfirmed: maintainer asked whether a supported configuration is affected; no answer"
+config = "PMPEnable"
+summary = "Reported that when the first half of an unaligned instruction gets a bus error and the second half fails PMP, mtval is pc+2 instead of pc."
+
+[issue.2586]
+title = "mstatus.MPP: unsupported value is converted to U-mode, documentation says M-mode"
+url = "https://github.com/lowRISC/ibex/issues/2586"
+state = "open"
+opened = 2026-11-20
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response (RTL vs documentation mismatch)"
+summary = "Writing an unsupported mstatus.MPP value stores U-mode while the documentation says M-mode."
+
+[issue.2587]
+title = "PMP CSRs raise illegal instruction when PMPEnable = 0, documentation says they read as zero"
+url = "https://github.com/lowRISC/ibex/issues/2587"
+state = "open"
+opened = 2026-11-20
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response (RTL vs documentation mismatch)"
+summary = "With PMPEnable=0, PMP CSR accesses raise illegal instruction while the documentation says they read as zero."
+
+[issue.2588]
+title = "mshwm/mshwmb can be read without a trap in an RV32I build when cheriot_enable_i = On"
+url = "https://github.com/lowRISC/ibex/issues/2588"
+state = "open"
+opened = 2026-11-20
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+config = "CHERIoT"
+summary = "Reported that mshwm/mshwmb are readable without a trap in an RV32I build when cheriot_enable_i is on, while writes are dropped."
+
+[issue.2589]
+title = "dcsr.ebreaks (bit 13) is writable although Ibex has no S-mode"
+url = "https://github.com/lowRISC/ibex/issues/2589"
+state = "open"
+opened = 2026-11-20
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+summary = "Reported that dcsr.ebreaks (bit 13) is writable although Ibex has no S-mode."
+
+[issue.2590]
+title = "[doc] mtval on instruction access faults: documentation says 0, RTL reports the fetch address"
+url = "https://github.com/lowRISC/ibex/issues/2590"
+state = "open"
+opened = 2026-11-20
+rtl_bug = false
+exclude_reason = "documentation"
+summary = "Documentation says mtval is 0 on instruction access faults; RTL reports the faulting fetch address."
+
+[issue.2591]
+title = "[doc] fetch_enable_i: integration guide says non-IbexMuBiOn values pause fetching, non-secure Ibex only uses bit 0"
+url = "https://github.com/lowRISC/ibex/issues/2591"
+state = "open"
+opened = 2026-11-20
+rtl_bug = false
+exclude_reason = "documentation"
+summary = "Integration guide says non-IbexMuBiOn fetch_enable_i pauses fetching; without SecureIbex only bit 0 is used."
+
+[issue.2592]
+title = "[doc] mcause: CSR table says WLRL but the bit table marks bit 31 and bits 4:0 read-only"
+url = "https://github.com/lowRISC/ibex/issues/2592"
+state = "open"
+opened = 2026-11-20
+rtl_bug = false
+exclude_reason = "documentation"
+summary = "mcause documentation is self-contradictory (WLRL vs read-only fields)."
+
+[issue.2593]
+title = "[doc] scontext section gives CSR address 0x7AA, CSR table and RTL use 0x5A8"
+url = "https://github.com/lowRISC/ibex/issues/2593"
+state = "open"
+opened = 2026-11-20
+rtl_bug = false
+exclude_reason = "documentation"
+summary = "scontext section gives address 0x7AA; the CSR table and RTL use 0x5A8."

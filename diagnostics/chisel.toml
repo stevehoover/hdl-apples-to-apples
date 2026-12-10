@@ -1,0 +1,81 @@
+[undefined]
+mutation = "Ring.scala line 31: `valid && !exit` -> `vaild && !exit`"
+bug_line = 31
+stage = "compiler"
+cites = "source"
+reported_line = 31
+level = 3
+message = """
+/tmp/diag/chisel/undefined/src/Ring.scala:31: error: not found: value vaild
+    ringValid(i) := vaild && !exit
+                    ^
+1 error
+Compilation failed
+"""
+note = "scalac's error: exact line and column, naming the misspelled value (no did-you-mean suggestion in Scala 2.13). ~2 s (scala-cli, warm caches)."
+
+[width]
+mutation = "Ring.scala line 32: `ringPkt(i) := pkt` -> `ringPkt(i).dest := pkt.data; ringPkt(i).data := pkt.data` (dest forwarded from the 16-bit data)"
+bug_line = 32
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "Legal by Chisel's semantics: `:=` from a wider UInt truncates silently. firtool emits an explicit slice (`ringPkt_0_dest <= pkt_data[1:0];  // .../Ring.scala:24:20, :27:18, :32:21`), so Verilator -Wall reports only the adapter's DECLFILENAME, as for the unmutated design. The generated code's locator comments do cite line 32, but nothing flags it."
+
+[syntax]
+mutation = "Ring.scala line 37: the `}` closing the for loop removed"
+bug_line = 37
+stage = "compiler"
+cites = "source"
+reported_line = 39
+level = 3
+message = """
+/tmp/diag/chisel/syntax/src/Ring.scala:39: error: Missing closing brace `}` assumed here
+}
+^
+1 error
+Compilation failed
+"""
+note = "scalac uses indentation to guess where the brace is missing: at the class's closing brace, 2 lines below the removed one (not at the end of the file). One error, no cascade. ~1 s."
+
+[paren]
+mutation = "Ring.scala line 29: `valid && pkt.dest === i.U` -> `valid && (pkt.dest === i.U` (harmless parentheses added, the closing `)` left out)"
+bug_line = 29
+stage = "compiler"
+cites = "source"
+reported_line = 30
+level = 3
+message = """
+/tmp/diag2/chisel/paren/src/Ring.scala:30: error: ')' expected but '.' found.
+    io.in(i).ready := !ringValid(up)
+      ^
+/tmp/diag2/chisel/paren/src/Ring.scala:34: error: ';' expected but '.' found.
+    io.out(i).valid := exit
+      ^
+2 errors
+"""
+note = "scalac reads on into the next line (`io` continues the expression) and reports the missing `)` there, 1 line below, with one follow-on error. ~1 s."
+
+[multiple]
+mutation = "Ring.scala line 31 (inserted): `io.in(i).ready := !valid` after `io.in(i).ready := !ringValid(up)`"
+bug_line = 31
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "Legal by Chisel's semantics (last connect wins): accepted silently, and firtool emits only the second (`assign io_in_0_ready = ~valid;  // .../Ring.scala:17:7, :28:31, :31:23`: the locator comment cites the duplicate line, but nothing flags it). Verilator -Wall reports only the adapter's DECLFILENAME, as for the unmutated design; Yosys `check -assert` passes. ~5 s."
+
+[loop]
+mutation = "Ring.scala line 23: `RegInit(VecInit(...))` -> `WireInit(VecInit(...))` (stops read the upstream stop's current-cycle valid, not its register)"
+bug_line = 23
+stage = "compiler"
+cites = "source"
+reported_line = 17
+level = 2
+message = """
+/tmp/diag2/chisel/loop/src/Ring.scala:17:7: error: detected combinational cycle in a FIRRTL module, sample path: Ring.{_exit_T <- ... <- pkt_dest <- ... <- ringValid_3 <- _ringValid_3_T_1 <- ... <- _ringValid_3_T <- ... <- exit_3 <- ... <- _exit_T_3 <- ... <- pkt_3_dest <- ... <- ringValid_2 <- _ringValid_2_T_1 <- ... <- _ringValid_2_T <- ... <- exit_2 <- ... <- _exit_T_2 <- ... <- pkt_2_dest <- ... <- ringValid_1 <- _ringValid_1_T_1 <- ... <- _ringValid_1_T <- ... <- exit_1 <- ... <- _exit_T_1 <- ... <- pkt_1_dest <- ... <- ringValid_0 <- _ringValid_0_T_1 <- ... <- _ringValid_0_T <- ... <- exit <- ... <- _exit_T}
+class Ring(n: Int = 4, w: Int = 16) extends Module {
+      ^
+"""
+note = "firtool (run by ChiselStage) detects the cycle and names it in source terms (the path through `ringValid_3`, `exit_3`, `pkt_3_dest`, ... around all four stops), but locates it at the module's declaration (line 17), not the wires' (line 23). The error is then repeated inside a Java exception (`FirtoolNonZeroExitCode`). ~5 s."

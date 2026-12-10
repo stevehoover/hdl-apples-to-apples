@@ -1,0 +1,7 @@
+# codegen_main options (read by toolchains/xls/build.sh). The compiler schedules each proc for a target clock (that of
+# the SystemVerilog baseline's critical path), I/O flopped (the defaults); internal channels are materialized FIFOs.
+--delay_model=sky130
+--clock_period_ps=4500
+--reset=reset
+--fifo_module=
+--materialize_internal_fifos

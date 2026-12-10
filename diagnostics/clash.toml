@@ -1,0 +1,96 @@
+[undefined]
+mutation = "Ring.hs line 22: `isNothing fromRing` -> `isNothing fromRign`"
+bug_line = 22
+stage = "compiler"
+cites = "source"
+reported_line = 22
+level = 3
+message = """
+/tmp/diag/clash/undefined/src/Ring.hs:22:27: error: [GHC-88464]
+    Variable not in scope: fromRign :: Maybe a0
+    Suggested fix: Perhaps use ‘fromRing’ (line 19)
+   |
+22 |   where ready = isNothing fromRign
+   |                           ^^^^^^^^
+"""
+note = "GHC's error: exact line and column, a caret under the name, and the right suggestion (with its definition's line). ~9 s."
+
+[width]
+mutation = "Ring.hs line 21: `pkt -> (pkt, Nothing, ready)` -> `pkt -> ((\\p -> p {dest = payload p}) <$> pkt, Nothing, ready)` (dest forwarded from the 16-bit payload)"
+bug_line = 21
+stage = "compiler"
+cites = "source"
+reported_line = 21
+level = 3
+message = """
+/tmp/diag/clash/width/src/Ring.hs:21:28: error: [GHC-83865]
+    • Couldn't match expected type: Index N
+                  with actual type: BitVector W
+    • In the expression: payload p
+      In a record update at field ‘dest’,
+      with type constructor ‘Packet’
+"""
+note = "A type error (Index N vs BitVector W), not a width error as such: the types carry the widths. Caret under `payload p`. No implicit truncation in Clash. ~10 s."
+
+[syntax]
+mutation = "Ring.hs line 31: the final `)` of the `unbundle (...)` expression removed"
+bug_line = 31
+stage = "compiler"
+cites = "source"
+reported_line = 34
+level = 2
+message = """
+/tmp/diag/clash/syntax/src/Ring.hs:34:1: error: [GHC-58481]
+    parse error (possibly incorrect indentation or mismatched brackets)
+   |
+34 | topEntity :: Clock Dom -> Reset Dom ->
+   | ^
+"""
+note = "Located at the next top-level declaration (3 lines past the bug, after a comment and a blank line), where the layout rule closes the open bracket; the hint (\"mismatched brackets\") is right but generic. ~8 s."
+
+[paren]
+mutation = "Ring.hs line 20: the `)` closing `Just (payload p)` removed"
+bug_line = 20
+stage = "compiler"
+cites = "source"
+reported_line = 21
+level = 2
+message = """
+/tmp/diag2/clash/paren/src/Ring.hs:21:3: error: [GHC-58481]
+    parse error (possibly incorrect indentation or mismatched brackets)
+   |
+21 |   pkt -> (pkt, Nothing, ready)
+   |   ^
+"""
+note = "Located at the start of the next case alternative (1 line below), where the layout rule closes the open bracket; the hint (\"mismatched brackets\") is right but generic, and doesn't say which bracket. The unclosed `(` swallows `, ready)` into a tuple without complaint. ~7 s."
+
+[multiple]
+mutation = "Ring.hs line 23 (inserted): `ready = isNothing fromNode` after `where ready = isNothing fromRing` (a second binding)"
+bug_line = 23
+stage = "compiler"
+cites = "source"
+reported_line = 22
+level = 3
+message = """
+/tmp/diag2/clash/multiple/src/Ring.hs:22:9: error: [GHC-10498]
+    Conflicting definitions for ‘ready’
+    Bound at: /tmp/diag2/clash/multiple/src/Ring.hs:22:9-13
+              /tmp/diag2/clash/multiple/src/Ring.hs:23:9-13
+   |
+22 |   where ready = isNothing fromRing
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^...
+"""
+note = "A pure language has no assignments, so the nearest mistake is a second binding of the same name in the same `where`, which GHC rejects, naming both lines (the caret is on the first). ~8 s."
+
+[loop]
+mutation = "Ring.hs line 31: `((`rotateRight` 1) <$> regs)` -> `((`rotateRight` 1) <$> toRings)` (the stops' next-state values, not the register)"
+bug_line = 31
+stage = "lint"
+cites = "generated"
+level = 1
+message = """
+%Warning-UNOPTFLAT: /tmp/diag2/clash/loop/out/gen/ring.v:19:16: Signal unoptimizable: Circular combinational logic: 'ring_dut.ring.result_0[73:37]'
+   19 |   wire [147:0] result_0;
+      |                ^~~~~~~~
+"""
+note = "Haskell's laziness makes the recursive binding legal, and Clash compiles it without a word (the now-unused `regs` isn't flagged either), dropping the register: Verilator also warns that `clk` and `reset` are unused. UNOPTFLAT cites only Clash's generated names (`result_0`, with no source-mapping comments); Yosys `check -assert` fails with `found logic loop in module ring_dut`, listing ~20 generated wires (`ring.c$toRings_outs_readies_app_arg`, ...) by ring.v line. ~10 s."

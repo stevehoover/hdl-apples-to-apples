@@ -1,0 +1,231 @@
+name = "Clash"
+# Clash compiles (a subset of) Haskell itself, via GHC's frontend, rather than being a library that builds a netlist
+# when run.
+kind = "host-subset"
+host = "Haskell"
+paradigms = ["functional"]
+replication = ["higher-order"]
+links = { home = "https://clash-lang.org", repo = "https://github.com/clash-lang/clash-compiler" }
+
+[features.payload-generic]
+level = 2
+how = "stop addr fromRing fromNode = case fromRing <|> fromNode of ...  -- no type signatures"
+note = """With no signatures, GHC infers `ring :: (HiddenClockResetEnable dom, KnownNat n, NFDataX a) => Signal dom \
+(Vec n (Maybe (Index n, a))) -> ...` (shown by -Wmissing-signatures), so nothing declares the payload type. Idiomatic \
+Haskell would add that signature, where `a` is still implicitly quantified. Same netlist as the base."""
+evidence = "designs/ring/clash@generic/Ring.hs"
+
+[features.timing-abstraction]
+level = 1
+how = "DSignal dom n a; delayI d0 x; delayN d3 d0 x"
+note = """Delay-indexed signals (DSignal, in the Prelude) put a value's cycle in its type, so misaligned operands are \
+type errors, and delayI infers how many registers align them. Registers are still placed by hand (no stage \
+construct), and the ring-style register idiom uses plain Signal."""
+evidence = "https://hackage.haskell.org/package/clash-prelude/docs/Clash-Signal-Delayed.html"
+
+[features.flow-control]
+level = 1
+how = "Signal dom (Vec N (Maybe Packet))"
+note = """Maybe is the standard valid/data pair; ready is an ordinary Bool. Stream protocols with handshakes (Df, \
+Axi4) are in the separate clash-protocols library, not the standard one."""
+evidence = "designs/ring/clash/Ring.hs"
+
+[features.declarations]
+level = 2
+how = "where regs = register (repeat Nothing) toRings; (toRings, outs, readies) = unbundle ..."
+note = """Signals are Haskell bindings at their definition, with types and widths inferred (including the recursive \
+register binding). Top-level signatures are conventional and topEntity needs one."""
+evidence = "designs/ring/clash@generic/Ring.hs"
+
+[features.metaprogramming]
+level = 2
+how = "createDomain vSystem{...} (Template Haskell); type-level Nats; listToVecTH, memBlobTH"
+note = """Elaboration is GHC evaluation of Haskell: higher-order functions, type-level computation, and Template \
+Haskell (used idiomatically, e.g. createDomain) with full I/O at compile time."""
+evidence = "designs/ring/clash/Ring.hs"
+
+[features.type-safety]
+level = 2
+how = "resize, truncateB, zeroExtend"
+note = "Widths are in the types (BitVector n, Index n); mismatches are GHC type errors and conversions are explicit."
+evidence = "https://hackage.haskell.org/package/clash-prelude/docs/Clash-Class-Resize.html"
+
+[features.implicit-clock]
+level = 1
+how = "HiddenClockResetEnable dom =>; exposeClockResetEnable"
+note = "Clock, reset and enable are implicit (hidden constraints) unless exposed; the reset kind comes from the domain."
+evidence = "https://hackage.haskell.org/package/clash-prelude/docs/Clash-Signal.html"
+
+[features.clock-gating]
+level = 2
+how = "autoReg (a Maybe's payload register is enabled by isJust); Enable dom, andEnable, regEn"
+note = """Level 2 (features.toml counts derived enables): No gated clocks (Clash 1.0 removed them; they were enable lines anyway), but enables belong to the domain (a \
+hidden Enable that andEnable narrows for a component), and autoReg derives a payload enable from a Maybe's \
+constructor, which synthesis can turn into clock gates. Validity-derived, but enables, not gates, opted into per \
+register: between 1 and 2, so 1."""
+evidence = "designs/ring/clash@low-power/Ring.hs"
+
+[features.native-sim]
+level = 2
+how = "sampleN 10 (ring inputs), simulate, clashi"
+note = "Designs are Haskell functions, simulated by running them (GHC or the clashi REPL)."
+evidence = "https://hackage.haskell.org/package/clash-prelude/docs/Clash-Prelude.html"
+
+[learning]
+base = "Haskell"
+base_relation = "subset"
+vocabulary = { base = 92, new = 75 }
+grammar = { base = 28, new = 2 }
+grammar_items = [
+  "Type-level naturals and arithmetic in types (DataKinds, TypeOperators, enabled by the clash executable): Vec 4 Bit, BitVector (n + 1), Index N",
+  "Template Haskell splices: top-level createDomain vSystem{...}, and $(listToVecTH [...])",
+]
+concepts.base = [
+  "Pure functions, currying and partial application",
+  "Higher-order functions over lists and vectors (map, zipWith, folds)",
+  "Algebraic data types, records and pattern matching",
+  "Type signatures, type inference and parametric polymorphism",
+  "Type classes and constraints, with deriving (Eq, Ord, Num, Generic)",
+  "Functor and Applicative (fmap, <$>, <*>, pure), with Maybe as Applicative and Alternative",
+  "Laziness and recursive bindings",
+  "Modules and imports",
+]
+concepts.new = [
+  "Signal dom a: a stream of per-cycle values in a clock domain, whose configuration (period, reset kind and polarity, init behavior) is a type-level domain (createDomain)",
+  "Hidden clock, reset and enable: HiddenClockResetEnable constraints, exposed at the top (exposeClockResetEnable, withClockResetEnable)",
+  "register as a function from Signal to Signal, with feedback through recursive (lazy) bindings",
+  "Lifting logic over signals with Functor/Applicative (<$>, <*>), and bundle/unbundle between signals of tuples/vectors and tuples/vectors of signals",
+  "Vec and type-level naturals: sized vectors, Index n, BitVector n, KnownNat and SNat, type-level arithmetic solved by typechecker plugins",
+  "NFDataX and BitPack constraints: X (undefined) handling and the bit representation of user types, derived via Generic",
+  "topEntity and Synthesize annotations: the top's signature and port naming",
+  "The synthesizable subset: recursion and higher-order functions must be resolved at compile time; no unbounded recursion or run-time data structures",
+]
+days_scratch = 20
+days_base = 5
+note = """From Haskell, about 5 days: Clash is mostly a library with a clear model (Signal, register, Vec), a \
+short official tutorial and good Haddocks; practice goes to type-level-Nat errors, X/NFDataX subtleties, hidden \
+clock/reset/enable constraints and bundle/unbundle. From scratch, about 20: Haskell dominates (type classes, \
+Functor/Applicative, laziness, the type-level features Clash leans on), and GHC's errors are verbose."""
+counting = """Method: toolchains/chisel/features.toml (a language subset); Clash compiles a Haskell subset (with \
+the GHC extensions the clash executable enables), so its own vocabulary is Clash.Prelude's names, and its own \
+grammar is the two GHC features it leans on beyond Haskell 2010. Excluded throughout: simulation and testbench \
+functions, multi-clock, clash-protocols, delimiters ( ) [ ] { } , ; (part of the rules that use them), and record \
+fields of library types (vName, t_name, ...), learned with the type. vocabulary.base (92): 15 of Haskell 2010's 22 \
+reserved identifiers (module where import data type newtype deriving case of let in if then else _; not class, \
+instance, do, default, infix, infixl, infixr, foreign) plus hiding and forall; the reserved symbols = :: -> <- => \
+| \\ ` .. and the {-# #-} pragma markers with LANGUAGE and ANN; 16 operators (+ - * == /= < <= > >= && || . $ <$> \
+<*> <|>); Data.Bits's .&. .|. xor complement shiftL shiftR testBit; 24 Prelude/base names (Bool True False Maybe \
+Just Nothing maybe fromMaybe isJust isNothing fst snd not otherwise fromIntegral fromEnum fmap pure undefined Int \
+Eq Ord Num Generic); and 16 Vec functions with their list meaning (map zipWith zipWith3 zip unzip unzip3 foldl \
+foldr head last tail init reverse repeat !! concat). vocabulary.new (75; Clash adds no reserved words), from \
+Clash.Prelude 1.10.4: topEntity Synthesize PortName PortProduct Clock Reset Enable HiddenClockResetEnable \
+exposeClockResetEnable enableGen createDomain vSystem System Synchronous Asynchronous; Signal Bit BitVector \
+Unsigned Signed Index Vec :> Nil KnownNat SNat d0..d1024 NFDataX BitPack pack unpack; register regEn regMaybe \
+delay autoReg mealy moore blockRam asyncRam bundle unbundle; mux .==. ./=. .&&. .||.; ++# ! slice split msb lsb \
+reduceAnd reduceOr reduceXor resize truncateB zeroExtend signExtend bitCoerce boolToBit bitToBool boolToBV \
+replaceBit; indicesI imap izipWith rotateLeft rotateRight +>> <<+ fold iterateI replace. There's no standard \
+valid/ready type (Maybe is Haskell's; Df and Axi4 streams are in clash-protocols). For context, Clash.Prelude \
+exports 524 names plus the d0..d1024 literals, 398 beyond Haskell's own (GHCi :browse). grammar.base (28): module \
+headers, imports (lists, hiding), type signatures, function definitions by equations over argument patterns, \
+guards (and pattern guards), where bindings, let/in, case/of, if/then/else, lambdas, application by juxtaposition, \
+infix operators (fixity, precedence and associativity, once), backtick infix and operator sections, data \
+declarations (sum and product constructors, newtype), records (declaration, construction, update, NamedFieldPuns \
+and RecordWildCards), deriving clauses, type synonyms, patterns (constructors, tuples, wildcards, literals, \
+nesting), tuples, type application and function types, constraints C => T, explicit forall, expression type \
+annotations (e :: T), numeric literals (with 0b), string literals, list literals, pragmas ({-# LANGUAGE #-}, {-# \
+ANN #-}), and the layout (indentation) rule for scoping. grammar.new (2): grammar_items; Vec's :> and Nil are \
+infix constructor patterns and expressions, Haskell's grammar."""
+sources = [
+  "https://hackage.haskell.org/package/clash-prelude-1.10.4/docs/Clash-Prelude.html",
+  "https://hackage.haskell.org/package/clash-prelude-1.10.4/docs/Clash-Signal.html",
+  "https://hackage.haskell.org/package/clash-prelude-1.10.4/docs/Clash-Sized-Vector.html",
+  "https://docs.clash-lang.org/tutorial/",
+  "https://www.haskell.org/onlinereport/haskell2010/haskellch2.html",
+  "toolchains/clash/README.md",
+]
+
+[ecosystem]
+codegen = [
+  { option = "clash --verilog (vs --systemverilog, --vhdl)", effect = "Verilog-2001 with generate loops per Vec operation; --systemverilog adds a types package file (ring 265 -> 369 raw lines, riscv 811 -> 924)", used = true },
+  { option = "-fclash-hdldir", effect = "Output directory (one <Module>.<topEntity>/ directory per top, with a manifest)", used = true },
+  { option = "{-# ANN topEntity (Synthesize {t_name, t_inputs, t_output}) #-}", effect = "Names the module and ports (otherwise clk, rst, en, eta, result...); NOINLINE plus Synthesize on sub-functions keeps them as separate modules", used = true },
+  { option = "-fclash-force-undefined[=0|1]", effect = "Writes undefined bits as 0/1 instead of x (riscv: 57 lines with x -> 0); sky130 area within 1% here (ring 3285.7 -> 3301.9 um2, riscv 70274 -> 69771)", used = false },
+  { option = "-fclash-aggressive-x-optimization[-blackboxes]", effect = "Removes case branches that produce undefined values; no change to the ring's output here", used = false },
+  { option = "-fclash-compile-ultra", effect = "Normalizes harder: ring 265 -> 225 raw lines with no generate blocks, riscv 811 -> 1299; ring synthesizes the same (371 cells)", used = false },
+  { option = "-fclash-inline-limit, -fclash-spec-limit, -fclash-inline-function-limit, -fclash-inline-workfree-limit", effect = "Inlining and specialization budgets, so how much hierarchy and how many helper signals survive", used = false },
+  { option = "-fclash-no-escaped-identifiers, -fclash-lower-case-basic-identifiers, -fclash-component-prefix", effect = "Identifier style: no escaped identifiers, lower-cased names, a prefix on component names", used = false },
+  { option = "-fclash-timescale-precision", effect = "The `timescale emitted in each file (default 100fs/100fs)", used = false },
+  { option = "Clash.Magic setName / nameHint / suffixName", effect = "Names a signal or component in the HDL (source-level, instead of c$app_arg_N)", used = false },
+]
+codegen_note = """Users producing Verilog normally run clash --verilog (or --systemverilog/--vhdl) with a Synthesize \
+annotation and default flags. -fclash-force-undefined=0 is common when the downstream tool mishandles x, but here \
+it doesn't recover the ring's extra area (see the README's @valid-bit analysis). The repo's flow matches typical \
+use, and no flag is needed for fair metrics. Clash has no option to emit source locations."""
+
+[ecosystem.source-mapping]
+level = 0
+how = "None: no locations in the HDL; only enum-constructor comments (`// St`) and port comments"
+note = """The generated Verilog carries no file/line information in comments, attributes or directives, and there's \
+no flag for it."""
+evidence = "build/riscv/clash/gen/riscv_dut.v; https://docs.clash-lang.org/compiler-user-guide/developing-hardware/flags.html"
+
+[ecosystem.debug]
+level = 1
+how = "Some let-bound names survive (size, addr, useImm, rd1) among c$app_arg_N/result_N; Haskell simulation (sampleN, clashi) and Clash.Signal.Trace VCDs"
+note = """In the Verilog, alone a 0: most nets are compiler-named (names preserved 21% ring, 39% riscv) and helper \
+functions are inlined into one module. But the design simulates natively, printing values as Haskell types \
+(Maybe Packet records), and traceSignal dumps VCDs of chosen signals under chosen names. There's no source-level \
+waveform viewer, so 1."""
+evidence = "designs/ring/results.json; https://hackage.haskell.org/package/clash-prelude/docs/Clash-Signal-Trace.html; https://hackage.haskell.org/package/clash-prelude/docs/Clash-Magic.html"
+
+[ecosystem.verification]
+level = 2
+how = "Haskell simulation (sampleN, simulate, QuickCheck/Hedgehog), Clash.Explicit.Testbench (stimuliGenerator, outputVerifier: HDL testbenches), Clash.Verification (assert/cover as SVA, PSL or Yosys formal)"
+note = """Tests are Haskell functions and properties; testbench functions compile to HDL testbenches too; and \
+Clash.Verification's temporal assertions render to SVA/PSL for formal tools (SymbiYosys). The formal runs \
+themselves use external tools."""
+evidence = "https://hackage.haskell.org/package/clash-prelude/docs/Clash-Explicit-Testbench.html; https://hackage.haskell.org/package/clash-prelude/docs/Clash-Verification.html"
+
+[ecosystem.editor]
+level = 2
+how = "haskell-language-server (VS Code Haskell extension, and any LSP editor), recommended by the Clash starter projects"
+note = """Full GHC-based diagnostics, types on hover and completion, as long as HLS matches the project's GHC (ghcup \
+installs a matching one); Clash's type-checker plugins load in HLS. No Clash-specific editor tooling."""
+evidence = "https://github.com/clash-lang/clash-starters; https://haskell-language-server.readthedocs.io"
+
+[ecosystem.errors]
+level = 1
+how = "GHC type errors (file:line:col, error codes, `Possible fix:`); Clash normalization errors"
+note = """Type errors are excellent (tested: `No instance for KnownNat n ... Possible fix: add (KnownNat n) to the \
+context`, with a documented error code). But Clash's own post-typechecking errors are opaque: a non-synthesizable \
+recursion gave `Clash.Normalize(215): Expr belonging to bndr: F.go[...] remains recursive after normalization` and a \
+dump of Core, with no source location. Between 1 and 2, so the lower."""
+evidence = "https://errors.haskell.org; toolchains/clash/README.md"
+
+[ecosystem.libraries]
+level = 1
+how = "clash-prelude (block RAM/ROM, synchronizers, asyncFIFOSynchronizer, DataFlow, Xilinx/Intel clock primitives); clash-protocols (Df, PacketStream; experimental AXI4, Wishbone, Avalon); clash-cores (UART, SPI, CRC, Ethernet MAC/ARP/UDP, SGMII, Xilinx IP wrappers); clash-vexriscv"
+note = """A good standard library and growing protocol and core libraries (QBayLogic, the bittide project), but small \
+(tens of GitHub stars; clash-cores isn't on Hackage), and the processor is VexRiscv wrapped from SpinalHDL. \
+Between 1 and 2, so the lower."""
+evidence = "https://github.com/clash-lang/clash-protocols; https://github.com/clash-lang/clash-cores; https://github.com/clash-lang/clash-vexriscv"
+
+[ecosystem.docs]
+level = 2
+how = "docs.clash-lang.org (compiler user guide and tutorial); Haddock API docs with Clash.Tutorial and Clash.Examples; clash-starters"
+note = """Current reference (API docs released with each version, and the flags reference), a tutorial and worked \
+examples. The type-level-Nat idioms still rely on general Haskell material."""
+evidence = "https://docs.clash-lang.org; https://hackage.haskell.org/package/clash-prelude/docs/Clash-Tutorial.html"
+
+[ecosystem.maintenance]
+level = 2
+how = "QBayLogic (commercial support) and contributors"
+note = """Clash 1.10.4 (2026-11-17); five 1.10.x releases since April 2026. ~413 commits from 16 authors in the past \
+year (78 contributors overall)."""
+evidence = "gh api repos/clash-lang/clash-compiler (releases, commits since 2025-11-29, contributors)"
+
+[ecosystem.generated-code]
+level = 1
+how = "Verilog-2001 of the normalized Haskell: c$app_arg/c$case_alt temporaries, records and Maybe as x-padded bit vectors, a generate block per map/zipWith, constructors as case-arm comments"
+note = "The functional structure shows (map/zipWith generate blocks; the riscv's ALU as a case with `// Add`, `// Sub` comments per constructor) and some names survive (useImm, size, inWb), but most signals are `c$app_arg_N` or `c$case_Nothing_N`, records are slices (`d[151:120] + d[110:79]`), Maybe values are `{1'b0,32'bxxxx...}`, and the ring computes its indices with 64-bit signed `iterateI_ho1` arithmetic. Size (4.3-6.4x) is middling but readability is worse than that suggests; naming signals in the source (Clash.Magic setName/nameHint) would help, though not by a level."
+evidence = "build/ring/clash/gen/ring.v, build/riscv/clash/gen/riscv_dut.v"

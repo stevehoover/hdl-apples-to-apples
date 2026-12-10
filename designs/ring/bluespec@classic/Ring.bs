@@ -1,0 +1,97 @@
+-- The ring (../SPEC.md) in Bluespec Classic (Bluespec Haskell, BH): ../bluespec/Ring.bsv's design in BH syntax.
+package Ring where
+
+import Clocks
+-- BEGIN-COMPONENT
+import Vector
+import GetPut
+
+-- BEGIN-CORE
+struct Packet n w = { dest :: UInt (TLog n); payload :: Bit w } deriving (Bits)
+-- END-CORE
+
+interface Ring n w =
+    input :: Vector n (Put (Packet n w))      -- Ready (RDY) when the ring leaves a slot free.
+    output :: Vector n (ReadOnly (Bit w))     -- Valid (RDY) when a packet exits.
+
+mkRing :: Module (Ring n w)
+mkRing = module
+    -- BEGIN-CORE
+    ringValid :: Vector n (Reg Bool) <- replicateM (mkReg False)  -- Written by each stop, for the next.
+    ringPkt :: Vector n (Reg (Packet n w)) <- replicateM mkRegU
+    inPkt :: Vector n (RWire (Packet n w)) <- replicateM mkRWire
+    let stops :: Vector n Integer
+        stops = genVector
+        up :: Integer -> Integer
+        up i = (i + valueOf n - 1) `mod` valueOf n
+        valid = readVReg ringValid
+        -- The packet at stop i this cycle, if any: from upstream, else from the input.
+        here :: Integer -> Maybe (Packet n w)
+        here i = if valid !! up i then Valid (readVReg ringPkt !! up i) else (inPkt !! i).wget
+        exits :: Integer -> Bool
+        exits i = case here i of
+                      Valid p -> p.dest == fromInteger i
+                      Invalid -> False
+    rules
+        "advance": when True ==> action
+            writeVReg ringValid (map (\i -> isValid (here i) && not (exits i)) stops)
+            writeVReg ringPkt (map (\i -> validValue (here i)) stops)
+    -- END-CORE
+    interface
+        -- BEGIN-CORE
+        input = map (\i -> interface Put { put p = (inPkt !! i).wset p when not (valid !! up i) }) stops
+        -- END-CORE
+        output = map (\i -> interface ReadOnly { _read = (validValue (here i)).payload when exits i }) stops
+
+-- END-COMPONENT
+
+-- The spec's ports, as always-enabled methods (vectors pack element 0 in the LSBs).
+interface RingDut =
+    put :: Vector 4 Bool -> Vector 4 (UInt 2) -> Vector 4 (Bit 16) -> Action
+        {-# prefixs = "", arg_names = [in_valid, in_dest, in_data] #-}
+    in_ready :: Vector 4 Bool
+    out_valid :: Vector 4 Bool
+    out_data :: Vector 4 (Bit 16)
+
+-- reset is active high, and Bluespec's resets active low (unless the Verilog defines BSV_POSITIVE_RESET): invert it.
+-- (-no-aggressive-conditions: see mkRingDut.)
+{-# properties ring_dut = { verilog, alwaysReady, alwaysEnabled, CLK = clk, RSTN = reset,
+                            options = { "-no-aggressive-conditions" } } #-}
+ring_dut :: Module RingDut
+ring_dut = module
+    reset <- exposeCurrentReset
+    rst <- mkResetInverter reset
+    changeSpecialWires Nothing (Just rst) Nothing mkRingDut
+
+-- The ring's guarded methods as valid/ready signals, from rules that fire when the methods are ready. ("feed" calls
+-- put conditionally, so put's implicit condition guards the whole rule only with -no-aggressive-conditions: bsc's
+-- default, -aggressive-conditions, would fire it whenever not (inValid !! i) too.)
+mkRingDut :: Module RingDut
+mkRingDut = module
+    ring :: Ring 4 16 <- mkRing
+    inValid :: Wire (Vector 4 Bool) <- mkBypassWire
+    inDest :: Wire (Vector 4 (UInt 2)) <- mkBypassWire
+    inData :: Wire (Vector 4 (Bit 16)) <- mkBypassWire
+    ready :: Vector 4 PulseWire <- replicateM mkPulseWire
+    out :: Vector 4 (RWire (Bit 16)) <- replicateM mkRWire
+    let stop :: Integer -> Rules
+        stop i = rules {
+            "feed": when True ==> action {
+                (ready !! i).send;
+                if inValid !! i
+                    then (ring.input !! i).put (Packet { dest = inDest !! i; payload = inData !! i })
+                    else noAction };
+            "drain": when True ==> (out !! i).wset (ring.output !! i)._read }
+        sent :: PulseWire -> Bool
+        sent w = w
+        exited :: RWire (Bit 16) -> Maybe (Bit 16)
+        exited w = w.wget
+    addRules (foldr1 (<+>) (map stop (genVector :: Vector 4 Integer)))
+    interface
+        put v d p = action
+            inValid := v
+            inDest := d
+            inData := p
+        in_ready = map sent ready
+        out_valid = map isValid (map exited out)
+        out_data = map validValue (map exited out)

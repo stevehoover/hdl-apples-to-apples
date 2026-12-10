@@ -1,0 +1,228 @@
+name = "XLS (DSLX)"
+kind = "standalone"
+paradigms = ["hls", "dataflow", "functional"]
+# unroll_for! (compile-time unrolled loops, like generate loops); DSLX also has map() over arrays.
+replication = ["generate"]
+links = { home = "https://google.github.io/xls/", repo = "https://github.com/google/xls" }
+
+[features.payload-generic]
+level = 1
+how = "proc Ring<T: type, N: u32> { ins: chan<Packet<DW, T>>[N] in, ... }"
+note = """Type parameters (`T: type`) need the experimental `#![feature(generics)]`, and struct type arguments work \
+only with the new impl-style procs. Value parametrics (`uN[W]`) alone make the base ring width-generic, not \
+payload-generic."""
+evidence = "designs/ring/xls@generic/ring.x"
+
+[features.timing-abstraction]
+level = 3
+how = "codegen_main --clock_period_ps=... --delay_model=sky130 (or --pipeline_stages=N)"
+note = """Functions and procs are untimed; the scheduler assigns operations to pipeline stages for a target clock \
+period or stage count. For the ring, the state feedback pins everything into one stage (a tighter clock gets \
+'cannot achieve full throughput'), and the cycle-exact behavior comes from codegen options outside the source."""
+evidence = "toolchains/xls/README.md"
+
+[features.flow-control]
+level = 2
+how = "recv_if_non_blocking(tok, ins[i], !up.valid, zero!<Packet>()); send_if(tok, outs[i], exits, data)"
+note = """Channels are the language's communication primitive; codegen derives valid/ready ports and the stall \
+logic. Channels are always ready/valid (no valid-only), so the ring's backpressure-free outputs cost a done-flop \
+each."""
+evidence = "designs/ring/xls/ring.x"
+
+[features.declarations]
+level = 2
+how = "let pkt = if up.valid { up.pkt } else { input };"
+note = """`let` bindings infer their types; function signatures, struct fields, proc members and literals' types \
+(`u32:1`) are written explicitly."""
+evidence = "designs/ring/xls/ring.x"
+
+[features.metaprogramming]
+level = 1
+how = "Parametric procs/functions/structs, const fns, unroll_for!, constexpr new()/spawn()"
+note = """A typed, pure compile-time language: parametric expressions (`DW: u32 = {std::clog2(N)}`), constexpr \
+evaluation of proc configuration and spawning, compile-time-unrolled loops."""
+evidence = "https://google.github.io/xls/dslx_reference/"
+
+[features.type-safety]
+level = 2
+how = "x as uN[DW]"
+note = "Width and sign mismatches are type errors (e.g. 'size mismatch: uN[32] vs. uN[2]'); casts are explicit."
+evidence = "https://google.github.io/xls/dslx_reference/"
+
+[features.implicit-clock]
+level = 1
+how = "codegen_main --reset=reset"
+note = """The language has no clocks or resets at all: procs are untimed, and codegen adds clk and the reset (its \
+name, polarity and synchronicity are codegen options) to every register."""
+evidence = "designs/ring/xls/codegen.flags"
+
+[features.clock-gating]
+level = 2
+how = "codegen: p0_x <= p0_stage_done ? x : p0_x  (pipeline registers); if c { write(self.s, v) } else { () }  (state)"
+note = """Codegen gives every pipeline (and I/O flop) register a load enable from its stage's validity (a valid \
+activation, not stalled), derived from channel valid/ready: automatic, but enables, not gates (XLS emits no clock \
+gates and has no gating construct; gate! is operand isolation). Proc state, like the ring's registers, loads on every \
+activation unless written conditionally (a predicated next_value); an array can't be written per element, so the \
+@low-power ring holds unchanged packets with a mux (enables only)."""
+evidence = "toolchains/xls/README.md"
+
+[features.native-sim]
+level = 2
+how = "interpreter_main runs #[test] functions and procs (also an IR JIT)"
+note = """DSLX has its own interpreter and JIT for tests and quickchecks, but proc simulation is untimed \
+(activations and messages); cycle behavior exists only in the generated Verilog."""
+evidence = "https://google.github.io/xls/dslx_reference/#testing-and-debugging"
+
+[learning]
+base = "Rust"
+base_relation = "imitates"
+vocabulary = { base = 46, new = 55 }
+grammar = { base = 26, new = 12 }
+grammar_items = [
+  "Proc definition: proc P { channel and state members }, with impl P { fn new(...) -> Self { ... } fn next(self) { ... } }",
+  "Channel types: chan<T> in, chan<T> out, and channel arrays chan<T>[N] in",
+  "Postfix array types: T[N]",
+  "Sized types: uN[W], sN[W], bits[W]",
+  "Typed literals: u32:1, also as typed parametric arguments P<u32:4>",
+  "Parametric expressions in braces: DW: u32 = {std::clog2(N)}",
+  "Bit slices: x[lo:hi]",
+  "Width slices: x[start +: uN[W]]",
+  "Fold loops: for (i, acc): (u32, T) in 0..N { ... }(init), and unroll_for!",
+  "Imports: import std;",
+  "Macro-style builtins with explicit type arguments: zero!<T>(), all_ones!<T>()",
+  "Enums with an underlying type: enum E : u7 { A = 1, ... }",
+]
+concepts.base = [
+  "Expression-oriented code: blocks, if and match yield values",
+  "Immutable values, tuples and destructuring",
+  "Structs and enums as data types, with pattern matching",
+  "Generics: type and const parameters (DSLX parametrics)",
+  "Methods on types (impl, self/Self)",
+  "Modules and pub visibility",
+]
+concepts.new = [
+  "Functions are untimed, pure dataflow; procs are communicating sequential processes with state",
+  "Proc structure: configuration (new/config: channels, spawning, constexpr) vs next (one activation, from state to next state)",
+  "Channels: FIFO-semantics streams that become valid/ready ports; blocking, conditional (_if) and non-blocking sends and receives, whose predicates drive ready/valid",
+  "Tokens order side effects (send, recv, trace) within an activation",
+  "Scheduling: the compiler maps activations to pipeline stages from codegen options (stage count or clock period, delay model, I/O flops, reset), so cycle timing lives outside the source, under a default full-throughput constraint",
+  "Immutability: no mut, while or return; loops are folds with explicit accumulators (for, unroll_for!) and arrays are updated functionally (update)",
+  "Parametric expressions: widths and derived parameters computed at compile time ({std::clog2(N)}), with typed parametric arguments",
+  "Bit-precise types with explicit casts and widening",
+]
+days_scratch = 14
+days_base = 9
+note = """From Rust, about 9 days: Rust covers the syntax, generics, impl blocks and match, but DSLX's purely \
+functional proc/channel/scheduling model is new to everyone, and cycle-exact behavior takes codegen know-how \
+(toolchains/xls/README.md). The language is mid-migration, and some mistakes crash the IR converter, though the \
+docs are good. From scratch, about 14: the small Rust-like subset (no ownership, borrowing or traits) adds about a \
+week."""
+counting = """Method: toolchains/systemverilog/features.toml (an HDL imitating another), with base = Rust's tokens \
+and rules used with Rust's meaning, from the pinned release's frontend and this repo's designs. Excluded \
+throughout: test, assertion and trace builtins and attributes (#[test_proc], #[quickcheck], ...), foreign Verilog \
+(#[extern_verilog]), the older config/init proc form, and delimiters ( ) [ ] { } < > , ; : (part of the rules that \
+use them, except : in typed literals). scanner_keywords.inc has 32 keywords (24 and 8 type keywords) plus 128 \
+sized-type keywords u1..u64 and s1..s64. vocabulary.base (46): as const else enum false fn for if impl in let \
+match pub self Self struct true type bool (for iterates a range as in Rust, though as a fold: see concepts); the \
+operators + - * / % == != < <= > >= && || ! & | ^ << >>; = . :: -> => .. _; and the #[...]/#![...] attribute \
+markers. vocabulary.new (55): import proc chan out (with in, counted in base, as channel directions) unroll_for! \
+bits uN sN token; the sized-type families u1..u64 and s1..s64 (Rust has only u8..u64 and i8..i64); the proc \
+methods new and next and spawn; std::clog2; the explicit_state_access feature; the channel attribute; ++ \
+(concatenation), : in typed literals, +: (width slices); and 35 of the 53 builtins of \
+frontend/builtins_metadata.cc: send send_if recv recv_if recv_non_blocking recv_if_non_blocking join read write \
+zero! all_ones! update map zip range widening_cast checked_cast signex decode encode one_hot one_hot_sel \
+priority_sel and_reduce or_reduce xor_reduce bit_slice_update array_slice array_rev array_size element_count \
+bit_count clz ctz rev (not the 13 assert/cover/fail/trace builtins, token(), or the specialized \
+configured_value_or, gate!, umulp and smulp). grammar.base (26): binary infix operators (precedence and \
+associativity; ++ joins the family), unary prefix operators, casts e as T, integer literals (with 0x/0b), function \
+definitions with return types, parametric parameter lists <N: u32> and arguments, struct, enum, const and \
+type-alias items, impl blocks, let bindings, patterns (tuples, _, literals, | alternatives, paths), if/else \
+expressions, match with arms, struct literals (field shorthand, ..s update), tuples, array literals, indexing \
+x[i], field access, :: paths, calls (including method calls such as .spawn()), type annotations x: T, ranges a..b, \
+attributes, and blocks whose last expression is their value as the scoping rule. grammar.new (12): grammar_items."""
+sources = [
+  "https://github.com/google/xls/blob/6081a2aec/xls/dslx/frontend/scanner_keywords.inc",
+  "https://github.com/google/xls/blob/6081a2aec/xls/dslx/frontend/builtins_metadata.cc",
+  "https://github.com/google/xls/blob/6081a2aec/xls/dslx/frontend/parser.cc",
+  "https://google.github.io/xls/dslx_reference/",
+  "https://google.github.io/xls/tutorials/",
+  "toolchains/xls/README.md",
+]
+
+[ecosystem]
+codegen = [
+  { option = "--source_annotation_strategy=directive (or attribute, comment; default none)", effect = "Annotates each declaration and assignment with its DSLX location: `line directives (Verilator then cites riscv.x:166 in lint warnings), (* src *) attributes, or // comments. The ring grows from 287 to 371 measured lines and the riscv from 600 to 994 with directives (attributes similarly); comments leave the measured code unchanged", used = true },
+  { option = "--output_verilog_line_map_path=<file>", effect = "Writes a Verilog-line to DSLX-line map (a textproto) alongside, without changing the Verilog", used = false },
+  { option = "--use_system_verilog=false", effect = "Emits Verilog-2001 instead of SystemVerilog (ring 287 to 314 measured lines) and drops the SV next_value assertions", used = false },
+  { option = "--separate_lines / --max_inline_depth=N", effect = "Put every subexpression on its own line (riscv 600 to 1,368 measured lines), or set how deep expressions nest before getting their own wire (default 5)", used = false },
+  { option = "--gate_recvs=false", effect = "Stops gating received data to zero when no message arrives (ring 287 to 275 measured lines; changes logic, not just text)", used = false },
+  { option = "--module_name, --reset, --pipeline_stages, --flop_inputs/--flop_outputs (codegen.flags)", effect = "Name the top and fix its reset, stages and I/O registers: the design's timing, which XLS keeps out of the source", used = true },
+]
+codegen_note = """A user feeding simulators and linters would add --source_annotation_strategy=directive (or attribute, \
+for Yosys-based flows), and perhaps the line map. For fair metrics, use comment: the flow strips comments, so the \
+measured lines, characters and tokens are unchanged, while the source-mapping column records the locators (directive \
+would add 29-66% lines, measured as code); keep the other defaults."""
+
+[ecosystem.source-mapping]
+level = 2
+how = "codegen_main --source_annotation_strategy=directive (`line), attribute (src) or comment; --output_verilog_line_map_path; off by default"
+note = """Opt-in, but tool-consumed: with directives, Verilator's -Wall warnings on the riscv cite riscv.x lines. This \
+repo's build uses the default (none), so the measured output has no mapping."""
+evidence = "https://google.github.io/xls/codegen_options/; toolchains/xls/README.md"
+
+[ecosystem.debug]
+level = 0
+how = "Simulate the generated Verilog; DSLX tests print values in source terms with trace_fmt! in the (untimed) interpreter"
+note = """Between 0 and 1: channel ports and state elements keep their names (_ins__0_vld, ____pc), and let bindings \
+survive where optimization keeps them (pkt_dest, valid__2), but much becomes IR-node names (and_799, one_hot_3850): \
+53% and 39% of the core's names survive (ring, riscv), so 0. The IR visualizer (a separate web tool, not in the \
+release tarball) shows the optimized IR and schedule, not waveforms."""
+evidence = "build/ring/xls/gen/ring.sv; build/riscv/xls/gen/riscv.sv; https://google.github.io/xls/ir_visualization/"
+
+[ecosystem.verification]
+level = 2
+how = "DSLX #[test] functions and procs, #[quickcheck] (random, or proved with prove_quickcheck_main and Z3), #[fuzz_test], assert!/assert_eq/fail!; check_ir_equivalence_main; interpreter_main and an IR JIT"
+note = """Tests run untimed (activations and messages), so cycle behavior is checked only on the generated Verilog; \
+codegen also emits SV assertions for IR invariants."""
+evidence = "https://google.github.io/xls/dslx_reference/; https://google.github.io/xls/solvers/"
+
+[ecosystem.editor]
+level = 2
+how = "dslx_ls (in the release): diagnostics, definition, rename, symbols, formatting, inlay hints; VS Code clients kamyar.dslx and xlsynth's dslx-vscode; dslx_fmt"
+note = """Probed: dslx_ls reports type and name errors as diagnostics. The VS Code extensions are personal projects \
+(kamyar.dslx ~2,900 installs, last updated 2023; xlsynth's 2025), not Google-published."""
+evidence = "https://github.com/google/xls/tree/6081a2aec/xls/dslx/lsp; https://marketplace.visualstudio.com/items?itemName=kamyar.dslx; https://github.com/xlsynth/dslx-vscode"
+
+[ecosystem.errors]
+level = 1
+how = "file:line:col spans with a source excerpt and caret, then a protobuf status payload and a C++ source-location trace"
+note = """Between 1 and 2: located and often specific, sometimes with a fix ("Try `--worst_case_throughput=3`", "can be \
+simplified to `expr;`"), but some failures are internal (an XLS_RET_CHECK failure for channel operations in a \
+plain for loop) and every message carries C++ noise, so 1."""
+evidence = "toolchains/xls/README.md"
+
+[ecosystem.libraries]
+level = 1
+how = "The DSLX stdlib (std, apfloat with float32/float64/bfloat16/hfloat16, fixed_point, rounding, random); xls/modules (a ZSTD decoder with AXI and RAM interfaces, AES, RLE); examples (RAM models, sha256, FIR, a simple RISC-V)"
+note = """Between 1 and 2: strong arithmetic and floating-point libraries and a few large IP blocks, with FIFOs and \
+RAMs as channel and codegen features, but no general component or bus ecosystem, so 1."""
+evidence = "https://github.com/google/xls/tree/6081a2aec/xls/dslx/stdlib; https://github.com/google/xls/tree/6081a2aec/xls/modules"
+
+[ecosystem.docs]
+level = 2
+how = "google.github.io/xls: the DSLX reference, tutorials and codelabs, tool and codegen-option references, the stdlib and floating-point docs, design docs"
+note = """Thorough and built from main. Caveats: the language is mid-migration (impl-style procs in the reference, \
+older config/next procs in many tutorials; both still compile), and a few warnings predate current behavior."""
+evidence = "https://google.github.io/xls/dslx_reference/; https://google.github.io/xls/tutorials/"
+
+[ecosystem.maintenance]
+level = 2
+how = "GitHub google/xls: ~2,135 commits in the year to Nov 2026 from Google engineers and bots; nightly release tags (v0.0.0-<n>-g<hash>), several a week"
+note = "A Google project with a sizable team; explicitly experimental, with no versioned releases or stability promises."
+evidence = "https://github.com/google/xls/releases; https://github.com/google/xls/commits/main"
+
+[ecosystem.generated-code]
+level = 0
+how = "SV per proc plus a wrapper: tuples and structs as ____name_N fields, a wire per IR node (and_977, eq_3673, one_hot_3850), channel valid/ready and already_done logic, SV next-value assertions, `line directives"
+note = "The ring is readable with effort (pkt__3_data, valid__3 and exits survive, as in `_next__4_tuple_idx_0[0] = valid & ~exits`), but the riscv is optimized IR: matches become one-hot predicate vectors, pipeline-register fields are `____ex_7`, and assertion plumbing (`____ex_7__at_most_one_next_value`) is interleaved, so I took 0 over 1. Size (6-9x) and names preserved (39-56%) agree. --use_system_verilog=false drops the assertions and --max_inline_depth changes nesting, but nothing restores the source's structure."
+evidence = "build/ring/xls/gen/ring.sv, build/riscv/xls/gen/riscv.sv"

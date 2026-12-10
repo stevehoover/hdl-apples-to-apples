@@ -1,0 +1,224 @@
+// core_jpeg's 2-D IDCT, jpeg_idct (../../../jpeg-idct2d/SPEC.md), in Filament: the jpeg-idct2d design's
+// (../../../jpeg-idct2d/filament/), copied as a team reuses its own modules, here a sub-block of ../jpeg_core.fil.
+// Changes: JpegIdct2d is no longer the #[toplevel] (nor wrapped by an adapter); the 1-D IDCT (jpeg_idct.fil) is
+// beside it rather than in lib/; its helpers DataReg, CtlReg, Count, Decode and Ram are common.fil's (Filament's
+// component names are global); and the code-tier markers: its interface and its outputs' wiring are stitching.
+//
+//   coefficients -> BlockBuffer (4 blocks)  -> JpegIdct (rows)    -> BlockBuffer (2 blocks, read by column)
+//                -> JpegIdct (columns)      -> results, with the block's id from a FIFO of eight
+//
+// As the SystemVerilog design: one parameterized BlockBuffer for the input and transpose buffers, and the 1-D IDCT
+// from the jpeg-idct design for rows and columns. Filament has no memories (language or library), so a memory is a
+// bundle of registers (common.fil's Ram), the same netlist as an array mapped to flip-flops; it serves the buffers'
+// banks and the id FIFO.
+//
+// Timing (../../../../toolchains/filament/README.md "Why the ring's timing isn't in its types"): state is in ContPrev
+// registers typed with no latency, so each sub-block works in one interval of an invocation that recurs every cycle.
+// But JpegIdct types its outputs and the image start that resets its output sequencing at 'G+2, its inputs' 'G, so the
+// transpose buffer and column IDCT are at 'G+2 and the id FIFO, beside the results, at 'G+4. The image start and the
+// end of block are each one wire used at several of those times, and a value at 'G+2 of one invocation is the same wire
+// as at 'G of the invocation two cycles later, but a port has one interval and Filament has no cast between
+// invocations. So JpegIdct2d has a port per time (img_start_i, img_start_rows and img_start_cols; inport_eob_i and
+// inport_eob_ids), which ../jpeg_core.fil connects to the one wire (its header says how).
+//
+// Reset (ContPrev[W, 1]) and an image start clear control state (CtlReg: states, pointers, valids, written bits);
+// memories and read registers (DataReg) aren't reset, as SV's, except that Filament's registers all have a reset:
+// ContPrev[W, 0] resets to 'x, which synthesis drops but RTL simulation sees (a reset clobbers memory contents).
+// BEGIN-COMPONENT
+import "primitives/core.fil";
+import "common.fil";
+import "jpeg_idct.fil";
+
+// BEGIN-CORE
+// Blocks of 64 values, written one at a time by row-major position and read four per cycle, a row (or with
+// TRANSPOSE, a column) every eight cycles, in the order JpegIdct takes them (out_idx 0-7): even-numbered values of
+// the row at indexes 0, 2, 5 and 7, odd-numbered at 1, 3, 4 and 6. 2^B blocks are written and read in turn: a block
+// is complete at in_last, and its read-out (two cycles after it's complete and out_ready, then 64 cycles) frees it.
+// With SPARSE, values not written since the block was last read out read as 0.
+// BEGIN-STITCH
+comp BlockBuffer[W, B, TRANSPOSE, SPARSE]<'G: 1>(
+   flush: ['G, 'G+1] 1,
+   in_valid: ['G, 'G+1] 1,     // A value, written only if in_accept.
+   in_data: ['G, 'G+1] W,
+   in_idx: ['G, 'G+1] 6,
+   in_last: ['G, 'G+1] 1,      // Completes the block being written, if in_accept.
+   out_ready: ['G, 'G+1] 1,
+) -> (
+   in_accept: ['G, 'G+1] 1,    // The block being written isn't complete.
+   out_valid: ['G, 'G+1] 1,
+   out_data[4]: ['G, 'G+1] W,
+   out_idx: ['G, 'G+1] 3,
+) where W > 0, B > 0, TRANSPOSE < 2, SPARSE < 2 {
+   // END-STITCH
+   let N = pow2(B);
+   assume N == pow2(B);
+
+   // Blocks complete and not yet read out, the blocks being written and read, and the read-out (state 0: idle, 1:
+   // setup, 2: active, through positions rd_pos).
+   wr_blk := new Count[B]<'G>(flush, last.out);
+   rd_blk := new Count[B]<'G>(flush, rd_done.out);
+   sets := new Decode[B]<'G>(last.out, wr_blk.out);
+   frees := new Decode[B]<'G>(rd_done.out, rd_blk.out);
+   bundle complete[N]: ['G, 'G+1] 1;
+   for b in 0..N {
+      change := new Or[1]<'G>(sets.out{b}, frees.out{b});
+      not_freed := new Not[1]<'G>(frees.out{b});
+      c := new CtlReg[1]<'G>(flush, change.out, not_freed.out);
+      complete{b} = c.out;
+   }
+   wr_full := new Pick[1, B]<'G>(wr_blk.out, complete{0..N});
+   accept := new Not[1]<'G>(wr_full.out);
+   wr := new And[1]<'G>(in_valid, accept.out);
+   last := new And[1]<'G>(in_last, accept.out);
+   state := new CtlReg[2]<'G>(flush, step.out, next.out);
+   idle := new Is[2, 0]<'G>(state.out);
+   setup := new Is[2, 1]<'G>(state.out);
+   active := new Is[2, 2]<'G>(state.out);
+   rd_pos := new Count[6]<'G>(flush, active.out);
+   end_pos := new Is[6, 63]<'G>(rd_pos.out);
+   rd_done := new And[1]<'G>(active.out, end_pos.out);
+   rd_ready := new Pick[1, B]<'G>(rd_blk.out, complete{0..N});
+   idle_ready := new And[1]<'G>(idle.out, rd_ready.out);
+   start := new And[1]<'G>(idle_ready.out, out_ready);
+   next := new Concat[1, 1]<'G>(setup.out, start.out);  // Setup after a start, active after setup, else idle.
+   setup_start := new Or[1]<'G>(setup.out, start.out);
+   step := new Or[1]<'G>(setup_start.out, rd_done.out);
+
+   // Bank k holds values 2k and 2k+1 of each row (TRANSPOSE: of each column), so that a cycle reads one from each.
+   // A value's address in its bank: its block, then its row (column) and which of the pair it is. The read is a
+   // cycle ahead (in setup, the first position; then each next), of position rd_next's row and its even or odd
+   // values.
+   active6 := new ZeroExtend[1, 6]<'G>(active.out);
+   rd_next := new Add[6]<'G>(rd_pos.out, active6.out);
+   pos0 := new Select[6, 0]<'G>(rd_next.out);
+   pos2 := new Select[6, 2]<'G>(rd_next.out);
+   odd := new Xor[1]<'G>(pos0.out, pos2.out);
+   line := new Slice[6, 5, 3]<'G>(rd_next.out);
+   bundle bank: ['G, 'G+1] 2;
+   bundle wr_off: ['G, 'G+1] 4;
+   bundle rd_off: ['G, 'G+1] 4;
+   if TRANSPOSE == 1 {
+      b := new Slice[6, 5, 4]<'G>(in_idx);
+      w := new Slice[6, 3, 0]<'G>(in_idx);
+      r := new Concat[1, 3]<'G>(odd.out, line.out);
+      bank = b.out;
+      wr_off = w.out;
+      rd_off = r.out;
+   } else {
+      b := new Slice[6, 2, 1]<'G>(in_idx);
+      in_line := new Slice[6, 5, 3]<'G>(in_idx);
+      in_pair := new Select[6, 0]<'G>(in_idx);
+      w := new Concat[3, 1]<'G>(in_line.out, in_pair.out);
+      r := new Concat[3, 1]<'G>(line.out, odd.out);
+      bank = b.out;
+      wr_off = w.out;
+      rd_off = r.out;
+   }
+   wr_addr := new Concat[B, 4]<'G>(wr_blk.out, wr_off);
+   rd_addr := new Concat[B, 4]<'G>(rd_blk.out, rd_off);
+   reading := new Not[1]<'G>(idle.out);
+   bank_wr := new Decode[2]<'G>(wr.out, bank);
+   zero := new Const[W, 0]<'G>();
+   for k in 0..4 {
+      // BEGIN-STITCH
+      ram := new Ram[W, B+4]<'G>(bank_wr.out{k}, wr_addr.out, in_data, rd_addr.out);
+      // END-STITCH
+      rd_data := new DataReg[W]<'G>(reading.out, ram.out);
+      if SPARSE == 1 {
+         // Which values each block has had written since its last read-out, read alongside the bank.
+         let M = pow2(B+4);
+         assume M == pow2(B+4);
+         assume M == 16*N;
+         set := new Decode[B+4]<'G>(bank_wr.out{k}, wr_addr.out);
+         bundle written[M]: ['G, 'G+1] 1;
+         for b in 0..N {
+            for j in 0..16 {
+               update := new Or[1]<'G>(set.out{b*16+j}, frees.out{b});
+               flag := new CtlReg[1]<'G>(flush, update.out, set.out{b*16+j});
+               written{b*16+j} = flag.out;
+            }
+         }
+         rd_written := new Pick[1, B+4]<'G>(rd_addr.out, written{0..M});
+         was_written := new DataReg[1]<'G>(reading.out, rd_written.out);
+         data := new Mux[W]<'G>(was_written.out, rd_data.out, zero.out);
+         out_data{k} = data.out;
+      } else {
+         out_data{k} = rd_data.out;
+      }
+   }
+   idx := new Slice[6, 2, 0]<'G>(rd_pos.out);
+   // BEGIN-STITCH
+   in_accept = accept.out;
+   out_valid = active.out;
+   out_idx = idx.out;
+   // END-STITCH
+}
+
+// BEGIN-STITCH
+comp JpegIdct2d<'G: 1>(
+   img_start_i: ['G, 'G+1] 1,     // (For the input buffer.)
+   img_start_rows: ['G+2, 'G+3] 1,  // (img_start_i, for the row IDCT's output and the transpose buffer.)
+   img_start_cols: ['G+4, 'G+5] 1,  // (img_start_i, for the column IDCT's output and the id FIFO.)
+   inport_valid_i: ['G, 'G+1] 1,
+   inport_data_i: ['G, 'G+1] 16,
+   inport_idx_i: ['G, 'G+1] 6,
+   inport_eob_i: ['G, 'G+1] 1,
+   inport_eob_ids: ['G+4, 'G+5] 1,  // (inport_eob_i, for the id FIFO.)
+   inport_id_i: ['G+4, 'G+5] 32,
+   outport_accept_i: ['G, 'G+1] 1,
+) -> (
+   inport_accept_o: ['G, 'G+1] 1,
+   outport_valid_o: ['G+4, 'G+5] 1,
+   outport_data_o: ['G+4, 'G+5] 32,
+   outport_idx_o: ['G+4, 'G+5] 6,
+   outport_id_o: ['G+4, 'G+5] 32,
+) {
+   // The pipeline: coefficients to rows to columns.
+   blocks := new BlockBuffer[16, 2, 0, 1]<'G>(
+      img_start_i, inport_valid_i, inport_data_i, inport_idx_i, inport_eob_i, outport_accept_i);
+   rows := new JpegIdct[16, 11, 0]<'G>(img_start_rows, blocks.out_valid, blocks.out_data{0}, blocks.out_data{1},
+      blocks.out_data{2}, blocks.out_data{3}, blocks.out_idx);
+   // END-STITCH
+   row_end := new Is[6, 63]<'G+2>(rows.outport_idx_o);
+   row_last := new And[1]<'G+2>(rows.outport_valid_o, row_end.out);
+   ready := new Const[1, 1]<'G+2>();
+   // BEGIN-STITCH
+   transpose := new BlockBuffer[32, 1, 1, 0]<'G+2>(  // (Never full: it drains as fast as it fills.)
+      img_start_rows, rows.outport_valid_o, rows.outport_data_o, rows.outport_idx_o, row_last.out, ready.out);
+   cols := new JpegIdct[32, 15, 1]<'G+2>(img_start_cols, transpose.out_valid, transpose.out_data{0},
+      transpose.out_data{1}, transpose.out_data{2}, transpose.out_data{3}, transpose.out_idx);
+   // END-STITCH
+
+   // Block ids, from each block's end of input to its last result: a FIFO of eight (pointers with a wrap bit). Ends
+   // of blocks the input buffer doesn't accept are pushed too, as in the original; when it's empty, its output is
+   // whatever its read pointer addresses. Its storage is a Ram, written except during an image start, as SV's
+   // (also not during reset, which Filament's code can't see, but a reset clobbers the Ram anyway).
+   // BEGIN-LIBRARY
+   id_wr := new Count[4]<'G+4>(img_start_cols, push.out);
+   id_rd := new Count[4]<'G+4>(img_start_cols, pop.out);
+   wrap := new Const[4, 8]<'G+4>();
+   rd_wrapped := new Xor[4]<'G+4>(id_rd.out, wrap.out);
+   full := new Eq[4]<'G+4>(id_wr.out, rd_wrapped.out);
+   empty := new Eq[4]<'G+4>(id_wr.out, id_rd.out);
+   not_full := new Not[1]<'G+4>(full.out);
+   not_empty := new Not[1]<'G+4>(empty.out);
+   push := new And[1]<'G+4>(inport_eob_ids, not_full.out);
+   col_end := new Is[6, 63]<'G+4>(cols.outport_idx_o);
+   col_last := new And[1]<'G+4>(cols.outport_valid_o, col_end.out);
+   pop := new And[1]<'G+4>(col_last.out, not_empty.out);
+   wr_slot := new Slice[4, 2, 0]<'G+4>(id_wr.out);
+   rd_slot := new Slice[4, 2, 0]<'G+4>(id_rd.out);
+   not_flush := new Not[1]<'G+4>(img_start_cols);
+   write := new And[1]<'G+4>(push.out, not_flush.out);
+   // END-LIBRARY
+   // BEGIN-STITCH
+   ids := new Ram[32, 3]<'G+4>(write.out, wr_slot.out, inport_id_i, rd_slot.out);
+   inport_accept_o = blocks.in_accept;
+   outport_valid_o = cols.outport_valid_o;
+   outport_data_o = cols.outport_data_o;
+   outport_idx_o = cols.outport_idx_o;
+   outport_id_o = ids.out;
+   // END-STITCH
+}
+// END-CORE
+// END-COMPONENT

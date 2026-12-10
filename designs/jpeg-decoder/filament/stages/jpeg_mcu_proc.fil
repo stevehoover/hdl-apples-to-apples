@@ -1,0 +1,300 @@
+// core_jpeg's jpeg_mcu_proc and jpeg_mcu_id, as the SystemVerilog design's (../../systemverilog/jpeg_mcu_proc.sv and
+// jpeg_mcu_id.sv, whose headers describe them): Huffman decoding of the scan, block by block, from the bit buffer,
+// with each block's kind and position.
+// BEGIN-COMPONENT
+import "primitives/core.fil";
+import "common.fil";
+
+// BEGIN-CORE
+// BEGIN-STITCH
+comp JpegMcuProc<'G: 1>(
+   img_start_i: ['G, 'G+1] 1,
+   img_end_i: ['G, 'G+1] 1,
+   img_width_i: ['G, 'G+1] 16,
+   img_mode_i: ['G, 'G+1] 2,
+   inport_valid_i: ['G, 'G+1] 1,       // The bit buffer's next 32 bits.
+   inport_data_i: ['G, 'G+1] 32,
+   lookup_valid_i: ['G, 'G+1] 1,
+   lookup_width_i: ['G, 'G+1] 5,
+   lookup_value_i: ['G, 'G+1] 8,
+   outport_blk_space_i: ['G, 'G+1] 1,
+) -> (
+   inport_pop_o: ['G, 'G+1] 6,         // Bits consumed.
+   lookup_req_o: ['G, 'G+1] 1,
+   lookup_table_o: ['G, 'G+1] 2,       // {chrominance, AC}.
+   lookup_input_o: ['G, 'G+1] 16,
+   outport_valid_o: ['G, 'G+1] 1,      // A coefficient,
+   outport_data_o: ['G, 'G+1] 16,
+   outport_idx_o: ['G, 'G+1] 6,        // at its position in zig-zag order,
+   outport_id_o: ['G, 'G+1] 32,        // of this block.
+   outport_eob_o: ['G, 'G+1] 1,        // The block ends.
+) {
+   // END-STITCH
+   zero1 := new Const[1, 0]<'G>();
+   one1 := new Const[1, 1]<'G>();
+
+   // BEGIN-STITCH
+   id := new JpegMcuId<'G>(img_start_i, img_end_i, img_width_i, img_mode_i, start.out, end_block.out);
+   // END-STITCH
+   kind := new Slice[32, 31, 30]<'G>(id.block_id_o);  // Y, Cb, Cr or end of image.
+
+   // The state: 0 idle, 1 fetch, 2 lookup, 3 output, 4 end of block, 5 end of image. Each state's step (go) and next
+   // state (to): a block's codes, or after the image's last block, end-of-image blocks (until the image ends).
+   state := new CtlReg[3]<'G>(img_start_i, step.out, next.out);
+   idle := new Is[3, 0]<'G>(state.out);
+   fetch := new Is[3, 1]<'G>(state.out);
+   lookup := new Is[3, 2]<'G>(state.out);
+   output := new Is[3, 3]<'G>(state.out);
+   end_block := new Is[3, 4]<'G>(state.out);
+   end_image := new Is[3, 5]<'G>(state.out);
+   ready := new Or[1]<'G>(id.end_of_image_o, inport_valid_i);
+   idle_space := new And[1]<'G>(idle.out, outport_blk_space_i);
+   start := new And[1]<'G>(idle_space.out, ready.out);
+   c63 := new Const[7, 63]<'G>();
+   last := new Gte[7]<'G>(coeff_idx.out, c63.out);
+   fetched := new Or[1]<'G>(last.out, inport_valid_i);
+   not_end := new Not[1]<'G>(img_end_i);
+   idle3 := new Const[3, 0]<'G>();
+   fetch3 := new Const[3, 1]<'G>();
+   lookup3 := new Const[3, 2]<'G>();
+   output3 := new Const[3, 3]<'G>();
+   end_block3 := new Const[3, 4]<'G>();
+   end_image3 := new Const[3, 5]<'G>();
+   started := new Mux[3]<'G>(id.end_of_image_o, end_image3.out, fetch3.out);
+   fetched_to := new Mux[3]<'G>(last.out, end_block3.out, lookup3.out);
+   bundle go[8]: ['G, 'G+1] 1;
+   bundle to[8]: ['G, 'G+1] 3;
+   go{0} = start.out;
+   to{0} = started.out;
+   go{1} = fetched.out;
+   to{1} = fetched_to.out;
+   go{2} = lookup_valid_i;
+   to{2} = output3.out;
+   go{3} = one1.out;
+   to{3} = fetch3.out;
+   go{4} = one1.out;
+   to{4} = idle3.out;
+   go{5} = not_end.out;
+   to{5} = idle3.out;
+   go{6} = zero1.out;  // (Unused states.)
+   to{6} = idle3.out;
+   go{7} = zero1.out;
+   to{7} = idle3.out;
+   step := new Pick[1, 3]<'G>(state.out, go{0..8});
+   next := new Pick[3, 3]<'G>(state.out, to{0..8});
+   // Past the block's first code (the DC's): SV's first, complemented (no register resets to 1).
+   later := new CtlReg[1]<'G>(idle.out, output.out, one1.out);
+
+   // The lookup: the code's length and symbol (run of zeros [7:4], coefficient size in bits [3:0]), and the 16 bits
+   // after the code.
+   looked := new And[1]<'G>(lookup.out, lookup_valid_i);
+   width := new DataReg[5]<'G>(looked.out, lookup_width_i);
+   symbol := new DataReg[8]<'G>(looked.out, lookup_value_i);
+   sixteen := new Const[5, 16]<'G>();
+   after := new Sub[5]<'G>(sixteen.out, lookup_width_i);
+   shifted := new ShiftRight[32, 5]<'G>(inport_data_i, after.out);
+   rest_next := new Slice[32, 15, 0]<'G>(shifted.out);
+   rest := new DataReg[16]<'G>(looked.out, rest_next.out);
+   size := new Slice[8, 3, 0]<'G>(symbol.out);
+   run := new Slice[8, 7, 4]<'G>(symbol.out);
+   req := new And[1]<'G>(fetch.out, inport_valid_i);
+   is_y := new Is[2, 0]<'G>(kind.out);
+   chroma := new Not[1]<'G>(is_y.out);
+   table := new Concat[1, 1]<'G>(chroma.out, later.out);
+   head := new Slice[32, 31, 16]<'G>(inport_data_i);
+   width6 := new ZeroExtend[5, 6]<'G>(width.out);
+   size6 := new ZeroExtend[4, 6]<'G>(size.out);
+   used := new Add[6]<'G>(width6.out, size6.out);
+   zero6 := new Const[6, 0]<'G>();
+   pop := new Mux[6]<'G>(output.out, used.out, zero6.out);
+
+   // The coefficient: its size's bits, sign-extended as T.81 F.2.2.1's EXTEND does (a leading 0 is negative); a DC
+   // coefficient's added to its component's previous DC (cleared, not reset, at each image's start).
+   size5 := new ZeroExtend[4, 5]<'G>(size.out);
+   unused := new Sub[5]<'G>(sixteen.out, size5.out);
+   v := new ShiftRight[16, 5]<'G>(rest.out, unused.out);
+   one4 := new Const[4, 1]<'G>();
+   top_bit := new Sub[4]<'G>(size.out, one4.out);
+   v_top := new ShiftRight[16, 4]<'G>(v.out, top_bit.out);
+   lead := new Select[16, 0]<'G>(v_top.out);
+   no_size := new Is[4, 0]<'G>(size.out);
+   positive := new Or[1]<'G>(no_size.out, lead.out);
+   negative := new Not[1]<'G>(positive.out);
+   one16 := new Const[16, 1]<'G>();
+   range := new ShiftLeft[16, 4]<'G>(one16.out, size.out);
+   v_less := new Sub[16]<'G>(v.out, range.out);
+   v_neg := new Add[16]<'G>(v_less.out, one16.out);
+   extended := new Mux[16]<'G>(negative.out, v_neg.out, v.out);
+   is_dc := new Is[7, 0]<'G>(coeff_idx.out);
+   zero16 := new Const[16, 0]<'G>();
+   bundle dc_pred[4]: ['G, 'G+1] 16;  // (End-of-image blocks have no codes: entry 3 is unused.)
+   for c in 0..3 {
+      this := new Is[2, c]<'G>(kind.out);
+      save := new And[1]<'G>(end_block.out, this.out);
+      load := new Mux[16]<'G>(save.out, dc.out, r.prev);
+      d := new Mux[16]<'G>(img_start_i, zero16.out, load.out);
+      r := new ContPrev[16, 0]<'G>(d.out);
+      dc_pred{c} = r.prev;
+   }
+   dc_pred{3} = dc_pred{2};
+   pred := new Pick[16, 2]<'G>(kind.out, dc_pred{0..4});
+   base := new Mux[16]<'G>(is_dc.out, pred.out, zero16.out);
+   value := new Add[16]<'G>(extended.out, base.out);
+   coeff := new DataReg[16]<'G>(output.out, value.out);
+   dc_out := new And[1]<'G>(output.out, is_dc.out);
+   dc := new DataReg[16]<'G>(dc_out.out, value.out);
+
+   // The coefficient index (64 at the block's end; at most 79): a step per code after the DC's, plus an AC code's run
+   // of zeros (ZRL, F0: 15 and its own step), or to 64 at an end of block (EOB, 00).
+   one7 := new Const[7, 1]<'G>();
+   inc := new Add[7]<'G>(coeff_idx.out, one7.out);
+   run7 := new ZeroExtend[4, 7]<'G>(run.out);
+   skip := new Add[7]<'G>(coeff_idx.out, run7.out);
+   eob_code := new Is[8, 0]<'G>(symbol.out);
+   c64 := new Const[7, 64]<'G>();
+   ac_next := new Mux[7]<'G>(eob_code.out, c64.out, skip.out);
+   step_ac := new And[1]<'G>(req.out, later.out);
+   not_dc := new Not[1]<'G>(is_dc.out);
+   coded := new And[1]<'G>(output.out, not_dc.out);
+   idx_step := new Or[1]<'G>(step_ac.out, coded.out);
+   idx_next := new Mux[7]<'G>(step_ac.out, inc.out, ac_next.out);
+   idx_clear := new Or[1]<'G>(img_start_i, end_block.out);
+   coeff_idx := new CtlReg[7]<'G>(idx_clear.out, idx_step.out, idx_next.out);
+
+   // Output, the cycle after OUTPUT (an EOB code's: not valid), or each cycle of an end-of-image block.
+   pushing := new Or[1]<'G>(output.out, end_image.out);
+   push := new ContPrev[1, 1]<'G>(pushing.out);
+   in_block := new Select[7, 6]<'G>(coeff_idx.out);
+   not_ended := new Not[1]<'G>(in_block.out);
+   valid := new And[1]<'G>(push.prev, not_ended.out);
+   idx := new Slice[7, 5, 0]<'G>(coeff_idx.out);
+   image_pushed := new And[1]<'G>(end_image.out, push.prev);
+   eob := new Or[1]<'G>(end_block.out, image_pushed.out);
+   // BEGIN-STITCH
+   inport_pop_o = pop.out;
+   lookup_req_o = req.out;
+   lookup_table_o = table.out;
+   lookup_input_o = head.out;
+   outport_valid_o = valid.out;
+   outport_data_o = coeff.out;
+   outport_idx_o = idx.out;
+   outport_id_o = id.block_id_o;
+   outport_eob_o = eob.out;
+   // END-STITCH
+}
+
+// The kind (Y, Cb, Cr) and position of each block, in the scan's order of blocks within MCUs, and the end of the
+// image: the block after the last row's last MCU, for which it reports an end-of-image (EOI) block.
+// BEGIN-STITCH
+comp JpegMcuId<'G: 1>(
+   img_start_i: ['G, 'G+1] 1,
+   img_end_i: ['G, 'G+1] 1,
+   img_width_i: ['G, 'G+1] 16,
+   img_mode_i: ['G, 'G+1] 2,
+   start_of_block_i: ['G, 'G+1] 1,
+   end_of_block_i: ['G, 'G+1] 1,
+) -> (
+   block_id_o: ['G, 'G+1] 32,          // {kind, row [13:0], column [15:0]} (in blocks).
+   end_of_image_o: ['G, 'G+1] 1,
+) {
+   // END-STITCH
+   // Modes: 0 monochrome, 1 4:4:4, 2 4:2:0. Kinds: 0 Y, 1 Cb, 2 Cr, 3 end of image.
+   mono := new Is[2, 0]<'G>(img_mode_i);
+   ycc444 := new Is[2, 1]<'G>(img_mode_i);
+   ycc420 := new Is[2, 2]<'G>(img_mode_i);
+   one := new Const[1, 1]<'G>();
+   y := new Const[2, 0]<'G>();
+   cb := new Const[2, 1]<'G>();
+   cr := new Const[2, 2]<'G>();
+   eoi := new Const[2, 3]<'G>();
+
+   // The block's kind, and in 4:2:0 its index in the MCU (0-3: Y, 4: Cb, 5: Cr).
+   eoi_start := new And[1]<'G>(start_of_block_i, end_of_image.out);
+   end444 := new And[1]<'G>(ycc444.out, end_of_block_i);
+   end420 := new And[1]<'G>(ycc420.out, end_of_block_i);
+   is_cr := new Is[2, 2]<'G>(kind.out);
+   kind_inc := new Add[2]<'G>(kind.out, cb.out);
+   kind444 := new Mux[2]<'G>(is_cr.out, y.out, kind_inc.out);
+   at3 := new Is[3, 3]<'G>(mcu_idx.out);
+   at4 := new Is[3, 4]<'G>(mcu_idx.out);
+   at5 := new Is[3, 5]<'G>(mcu_idx.out);
+   kind420_cr := new Mux[2]<'G>(at4.out, cr.out, y.out);
+   kind420 := new Mux[2]<'G>(at3.out, cb.out, kind420_cr.out);
+   kind_color := new Mux[2]<'G>(end444.out, kind444.out, kind420.out);
+   kind_mono := new Mux[2]<'G>(mono.out, y.out, kind_color.out);
+   kind_next := new Mux[2]<'G>(eoi_start.out, eoi.out, kind_mono.out);
+   kind_set := new Or[1]<'G>(eoi_start.out, mono.out);
+   kind_end := new Or[1]<'G>(end444.out, end420.out);
+   kind_step := new Or[1]<'G>(kind_set.out, kind_end.out);
+   kind := new CtlReg[2]<'G>(img_start_i, kind_step.out, kind_next.out);
+   one3 := new Const[3, 1]<'G>();
+   zero3 := new Const[3, 0]<'G>();
+   idx_inc := new Add[3]<'G>(mcu_idx.out, one3.out);
+   idx_wrap := new Or[1]<'G>(eoi_start.out, at5.out);
+   idx_next := new Mux[3]<'G>(idx_wrap.out, zero3.out, idx_inc.out);
+   idx_step := new Or[1]<'G>(eoi_start.out, end420.out);
+   mcu_idx := new CtlReg[3]<'G>(img_start_i, idx_step.out, idx_next.out);
+
+   // The block's position. Monochrome and 4:4:4 step a block at a time (at the end of an MCU's last block, step);
+   // 4:2:0 places each Y block in its MCU's 2x2 square as it starts (place), from y_count (the Y blocks started in
+   // the MCU row, four per MCU) and mcu_row (the MCU row's top block row). The image ends at the end of the last
+   // block row (in 4:2:0, as the last MCU's Cr block starts).
+   seven := new Const[16, 7]<'G>();
+   one16 := new Const[16, 1]<'G>();
+   two16 := new Const[16, 2]<'G>();
+   zero16 := new Const[16, 0]<'G>();
+   width7 := new Add[16]<'G>(img_width_i, seven.out);
+   blocks := new Slice[16, 15, 3]<'G>(width7.out);
+   blocks_x := new ZeroExtend[13, 16]<'G>(blocks.out);  // Blocks across.
+   blocks_x2 := new Add[16]<'G>(blocks_x.out, blocks_x.out);
+   next_x := new Add[16]<'G>(block_x.out, one16.out);
+   y_next := new Add[16]<'G>(y_count.out, one16.out);
+   row_end := new Eq[16]<'G>(next_x.out, blocks_x.out);
+   mcu_row_end := new Eq[16]<'G>(y_next.out, blocks_x2.out);
+   is_y := new Is[2, 0]<'G>(kind.out);
+   cr444 := new And[1]<'G>(ycc444.out, is_cr.out);
+   mcu_end := new Or[1]<'G>(mono.out, cr444.out);
+   step := new And[1]<'G>(end_of_block_i, mcu_end.out);
+   start420 := new And[1]<'G>(start_of_block_i, ycc420.out);
+   place := new And[1]<'G>(start420.out, is_y.out);
+   start_cr := new And[1]<'G>(start420.out, is_cr.out);
+   last_row := new And[1]<'G>(img_end_i, row_end.out);
+   y_quad := new Slice[16, 15, 2]<'G>(y_count.out);
+   in_mcu_x := new Select[3, 0]<'G>(mcu_idx.out);
+   in_mcu_y := new Select[3, 1]<'G>(mcu_idx.out);
+   x420 := new Concat[14, 1]<'G>(y_quad.out, in_mcu_x.out);
+   x420_16 := new ZeroExtend[15, 16]<'G>(x420.out);
+   x_step := new Mux[16]<'G>(row_end.out, zero16.out, next_x.out);
+   x_next := new Mux[16]<'G>(step.out, x_step.out, x420_16.out);
+   x_moves := new Or[1]<'G>(step.out, place.out);
+   block_x := new CtlReg[16]<'G>(img_start_i, x_moves.out, x_next.out);
+   y_inc := new Add[16]<'G>(block_y.out, one16.out);
+   dy := new ZeroExtend[1, 16]<'G>(in_mcu_y.out);
+   y420 := new Add[16]<'G>(mcu_row.out, dy.out);
+   y_next_row := new Mux[16]<'G>(step.out, y_inc.out, y420.out);
+   new_row := new And[1]<'G>(step.out, row_end.out);
+   y_moves := new Or[1]<'G>(new_row.out, place.out);
+   block_y := new CtlReg[16]<'G>(img_start_i, y_moves.out, y_next_row.out);
+   high := new Select[3, 2]<'G>(mcu_idx.out);
+   low := new Not[1]<'G>(high.out);
+   place_y := new And[1]<'G>(place.out, low.out);  // (Of the MCU's Y blocks: mcu_idx < 4.)
+   count_next := new Mux[16]<'G>(mcu_row_end.out, zero16.out, y_next.out);
+   y_count := new CtlReg[16]<'G>(img_start_i, place_y.out, count_next.out);
+   row_next := new Add[16]<'G>(mcu_row.out, two16.out);
+   next_mcu_row := new And[1]<'G>(place_y.out, mcu_row_end.out);
+   mcu_row := new CtlReg[16]<'G>(img_start_i, next_mcu_row.out, row_next.out);
+   ends_step := new And[1]<'G>(step.out, last_row.out);
+   ends_420 := new And[1]<'G>(start_cr.out, last_row.out);
+   ends := new Or[1]<'G>(ends_step.out, ends_420.out);
+   end_of_image := new CtlReg[1]<'G>(img_start_i, ends.out, one.out);
+
+   row14 := new Slice[16, 13, 0]<'G>(block_y.out);
+   kind_row := new Concat[2, 14]<'G>(kind.out, row14.out);
+   block_id := new Concat[16, 16]<'G>(kind_row.out, block_x.out);
+   // BEGIN-STITCH
+   block_id_o = block_id.out;
+   end_of_image_o = end_of_image.out;
+   // END-STITCH
+}
+// END-CORE
+// END-COMPONENT

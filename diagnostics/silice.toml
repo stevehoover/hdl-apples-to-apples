@@ -1,0 +1,90 @@
+[undefined]
+mutation = "ring.si line 22: `out_valid = valid & dest == $I$;` -> `out_valid = vaild & dest == $I$;`"
+bug_line = 22
+stage = "compiler"
+cites = "source"
+reported_line = 22
+level = 3
+message = """
+----------<<<<< error >>>>>----------
+
+=> file: /tmp/diag/silice/undefined/out/work/ring.si
+=> line: 22
+
+vaild
+^^^^^ variable 'vaild' was never declared
+"""
+note = "Cites build.sh's working copy of the source (out/work/ring.si; Silice writes next to its input), at the right line, but shows only the offending token, not the line. Preceded by ~65 lines of framework settings and deprecation warnings (\"pin 'in_valid' is not declared in framework\") that every build prints."
+
+[width]
+mutation = "ring.si line 25: `dn_dest   = dest;` -> `dn_dest   = out_data;`"
+bug_line = 25
+stage = "lint"
+cites = "generated"
+level = 1
+message = """
+%Warning-WIDTHTRUNC: /tmp/diag/silice/width/out/gen/ring.sv:399:12: Operator ASSIGN expects 2 bits on the Assign RHS, but Assign RHS's VARREF '_t_out_data' generates 16 bits.
+                                                                  : ... note: In instance 'ring_dut.ring.stop_3'
+  399 | _d_dn_dest = _t_out_data;
+      |            ^
+"""
+note = "Legal in Silice: assignments truncate silently, as in Verilog (see toolchains/silice/README.md), and the compiler printed nothing new. Verilator reports it 4 times (once per stop instance, each a separately generated module), only in the generated ring.sv, which has no `line directives back to ring.si (names are recognizable: _d_dn_dest, _t_out_data)."
+
+[syntax]
+mutation = "ring.si line 27: the `}` closing the `always` block removed"
+bug_line = 27
+stage = "compiler"
+cites = "other"
+level = 1
+message = """
+functionalizing unit ring_stop
+error: [parser] Reached end of file while skipping blocks. Are { } unbalanced?
+"""
+note = "Says what's wrong (unbalanced braces) but gives no file or line; the preceding progress line names the unit (ring_stop) being processed. Instant."
+
+[paren]
+mutation = "ring.si line 22: harmless parentheses added and their `)` deleted: `valid & dest == $I$;` -> `valid & (dest == $I$;`"
+bug_line = 22
+stage = "compiler"
+cites = "source"
+reported_line = 22
+level = 2
+message = """
+----------<<<<< error >>>>>----------
+
+=> file: /tmp/diag2/silice/paren/out/work/ring.si
+=> line: 22
+
+
+out_valid = valid & (dest == 0;
+                             ^ missing symbol after this
+"""
+note = "At the line, with the caret where the `)` belongs, but \"missing symbol\" doesn't say which. The line is shown after Lua preprocessing (`$I$` is 0, from stop_0's instantiation) and without its indentation, in build.sh's working copy. Then \"error: [syntax error]\". Preceded by the usual ~65 lines of framework settings. Instant."
+
+[multiple]
+mutation = "ring.si: `in_ready  = ~in_valid;` added after line 21 (line 22 in the mutated file), a second assignment to `in_ready` in the always block"
+bug_line = 22
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "Legal in Silice: always blocks are sequential and the last assignment wins (as with Verilog blocking assignments); the generated ring.sv has both (`_t_in_ready = ~in_up_valid;` then `_t_in_ready = ~in_in_valid;`). Nothing new from Silice, Verilator -Wall (the same 9 warnings) or Yosys `check`. The testbench fails."
+
+[loop]
+mutation = "ring.si line 15: `output  uint1 dn_valid = 0` -> `output! uint1 dn_valid = 0` (the ring register's valid bit made combinational, so each stop reads the upstream stop's next valid; in ring_stop's port list, just before BEGIN-CORE, since that's where Silice makes an output registered)"
+bug_line = 15
+stage = "compiler"
+cites = "source"
+reported_line = 42
+level = 2
+message = """
+----------<<<<< error >>>>>----------
+
+=> file: /tmp/diag2/silice/loop/out/work/ring.si
+=> line: 42
+
+ring_stop stop_3<I=3>(
+up_valid <: valid_2, up_dest <: dest_2, up_data <: data_2,
+---> variable assignement leads to a combinational cycle through instantiated unit (variable: 'valid_3')
+"""
+note = "Caught by Silice's own combinational-cycle check, which names the variable closing the cycle (valid_3) and quotes stop_3's instantiation (line 42, after Lua preprocessing; 3 more quoted lines trimmed here), but not the `output!` at line 15, in another unit. Two notes on the check's possible false positives follow. Instant."

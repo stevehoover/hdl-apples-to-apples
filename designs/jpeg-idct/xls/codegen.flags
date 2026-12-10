@@ -1,0 +1,9 @@
+# codegen_main options (read by toolchains/xls/build.sh, once per module). One pipeline stage without I/O flops:
+# each proc activation is one cycle, the original's registers being the state, reset (all of it) on rst_i
+# (synchronous, active high). The generated modules are <top>_xls; adapter.sv gives them the originals' names and ports.
+--pipeline_stages=1
+--flop_inputs=false
+--flop_outputs=false
+--delay_model=unit
+--reset=rst_i
+--module_name={top}_xls

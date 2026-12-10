@@ -1,0 +1,201 @@
+// core_jpeg's jpeg_dht in the host's configuration (SUPPORT_WRITABLE_DHT = 0), as the SystemVerilog design's
+// (../../systemverilog/jpeg_dht.sv): the four standard Huffman tables of ITU T.81 Annex K, generated at compile time
+// from the standard's own definitions (DhtTable), and a lookup registered for a cycle.
+//
+// Filament computes at compile time only with parameters: 64-bit integers, written in decimal, combined by
+// arithmetic, if-expressions and pow2, and passed between components as their existential (`some`) parameters. So
+// the tables' data and the code assignment are components with no ports or events (functions, monomorphized for each
+// argument, recursion for loops; each leaves an empty Verilog module), and a list is a run of 3-digit decimal
+// numbers, six to a parameter (Digits).
+// BEGIN-COMPONENT
+import "primitives/core.fil";
+import "common.fil";
+
+// BEGIN-CORE
+// BEGIN-STITCH
+comp JpegDht<'G: 1>(
+   lookup_req_i: ['G, 'G+1] 1,
+   lookup_table_i: ['G, 'G+1] 2,   // Luminance DC, luminance AC, chrominance DC, chrominance AC.
+   lookup_input_i: ['G, 'G+1] 16,  // The next 16 bits of the scan.
+) -> (
+   lookup_valid_o: ['G, 'G+1] 1,   // The request's result, a cycle later:
+   lookup_width_o: ['G, 'G+1] 5,   // the matching code's length (0 if none matches),
+   lookup_value_o: ['G, 'G+1] 8,   // and its symbol.
+) {
+   bundle found[4]: ['G, 'G+1] 13;  // Each table's {width, symbol}.
+   for t in 0..4 {
+      table := new DhtTable[t]<'G>(lookup_input_i);
+      found{t} = table.out;
+   }
+   // END-STITCH
+   selected := new Pick[13, 2]<'G>(lookup_table_i, found{0..4});
+   valid := new ContPrev[1, 1]<'G>(lookup_req_i);
+   result := new DataReg[13]<'G>(lookup_req_i, selected.out);
+   width := new Slice[13, 12, 8]<'G>(result.out);
+   value := new Slice[13, 7, 0]<'G>(result.out);
+   // BEGIN-STITCH
+   lookup_valid_o = valid.prev;
+   lookup_width_o = width.out;
+   lookup_value_o = value.out;
+   // END-STITCH
+}
+
+// The tables (T.81 K.3-K.6), T: luminance DC, luminance AC, chrominance DC, chrominance AC. BITS[L], the number of
+// codes of length L (1-16).
+comp Bits[T, L]() -> () with { some V; } {
+   if T == 0 { d := new Digits[L-1, 000001005001001001, 001001001000000000]; V := d::V; }
+   if T == 1 { d := new Digits[L-1, 000002001003003002, 004003005005004004, 000000001125000000]; V := d::V; }
+   if T == 2 { d := new Digits[L-1, 000003001001001001, 001001001001001000]; V := d::V; }
+   if T == 3 { d := new Digits[L-1, 000002001002004004, 003004007005004004, 000001002119000000]; V := d::V; }
+}
+
+// HUFFVAL, the symbols in code order: the N listed (the DC tables' are the same), the K-th of them V (in decimal). In
+// the AC tables, the symbols of the 16-bit codes are left out: they're every other run/size symbol, in increasing
+// order (HuffVal).
+comp Listed[T, K]() -> () with { some N; some V; } {
+   if T % 2 == 0 {
+      N := 12;
+      d := new Digits[K, 000001002003004005, 006007008009010011];
+      V := d::V;
+   }
+   if T == 1 {
+      N := 37;
+      d := new Digits[K, 001002003000004017, 005018033049065006, 019081097007034113, 020050129145161008,
+                         035066177193021082, 209240036051098114, 130000000000000000];
+      V := d::V;
+   }
+   if T == 3 {
+      N := 43;
+      d := new Digits[K, 000001002003017004, 005033049006018065, 081007097113019034, 050129008020066145,
+                         161177193009035051, 082240021098114209, 010022036052225037, 241000000000000000];
+      V := d::V;
+   }
+}
+
+// Element K of a list of 3-digit numbers written six to a parameter (N0 first, from the left; zero-padded).
+comp Digits[K, N0, ?N1=0, ?N2=0, ?N3=0, ?N4=0, ?N5=0, ?N6=0, ?N7=0]() -> () with { some V; } {
+   if K < 6 {
+      p := new Pow[1000, 5-K];
+      V := N0 / p::V % 1000;
+   } else {
+      d := new Digits[K-6, N1, N2, N3, N4, N5, N6, N7];
+      V := d::V;
+   }
+}
+
+// B to the power E.
+comp Pow[B, E]() -> () with { some V; } {
+   if E == 0 {
+      V := 1;
+   } else {
+      p := new Pow[B, E-1];
+      V := p::V * B;
+   }
+}
+
+// HUFFVAL[K]: listed, or after them, the next run/size symbol that isn't.
+comp HuffVal[T, K]() -> () with { some V; } {
+   n := new Listed[T, 0];
+   if K < n::N {
+      l := new Listed[T, K];
+      V := l::V;
+   } else {
+      if K == n::N {
+         u := new Unlisted[T, 0];
+         V := u::V;
+      } else {
+         p := new HuffVal[T, K-1];
+         u := new Unlisted[T, p::V+1];
+         V := u::V;
+      }
+   }
+}
+
+// The first run/size symbol from S (a run of zeros [7:4], a coefficient's size 1-10 [3:0]) that table T doesn't
+// list.
+comp Unlisted[T, S]() -> () with { some V; } {
+   n := new Listed[T, 0];
+   m := new Mask[T, n::N];
+   let Q = S / 64;
+   let WORD = if Q == 0 {m::M0} else {if Q == 1 {m::M1} else {if Q == 2 {m::M2} else {m::M3}}};
+   let LISTED = WORD / pow2(S % 64) % 2;
+   let SIZE = S % 16;
+   if (if SIZE >= 1 {if SIZE <= 10 {1 - LISTED} else {0}} else {0}) == 1 {
+      V := S;
+   } else {
+      u := new Unlisted[T, S+1];
+      V := u::V;
+   }
+}
+
+// The set of table T's first K listed symbols: 256 bits, in four words.
+comp Mask[T, K]() -> () with { some M0; some M1; some M2; some M3; } {
+   if K == 0 {
+      M0 := 0;
+      M1 := 0;
+      M2 := 0;
+      M3 := 0;
+   } else {
+      p := new Mask[T, K-1];
+      l := new Listed[T, K-1];
+      let Q = l::V / 64;
+      let BIT = pow2(l::V % 64);
+      M0 := p::M0 + if Q == 0 {BIT} else {0};
+      M1 := p::M1 + if Q == 1 {BIT} else {0};
+      M2 := p::M2 + if Q == 2 {BIT} else {0};
+      M3 := p::M3 + if Q == 3 {BIT} else {0};
+   }
+}
+
+// Table T's codes of length L (T.81 Annex C): COUNT of them, the first FIRST, and BEFORE shorter. The symbols, in
+// HUFFVAL's order, take consecutive codes of each length in turn, and each length's first code is the previous
+// length's next one, doubled.
+comp Lengths[T, L]() -> () with { some COUNT; some FIRST; some BEFORE; } {
+   b := new Bits[T, L];
+   COUNT := b::V;
+   if L == 1 {
+      FIRST := 0;
+      BEFORE := 0;
+   } else {
+      p := new Lengths[T, L-1];
+      FIRST := (p::FIRST + p::COUNT) * 2;
+      BEFORE := p::BEFORE + p::COUNT;
+   }
+}
+
+// A Huffman table: the next 16 bits compared with every code (they're prefix-free, so at most one matches), giving
+// the match's {width, symbol}, or 0.
+// BEGIN-STITCH
+comp DhtTable[T]<'G: 1>(in: ['G, 'G+1] 16) -> (out: ['G, 'G+1] 13) {
+   // END-STITCH
+   zero := new Const[13, 0]<'G>();
+   bundle upto[17]: ['G, 'G+1] 13;  // The matches of the codes up to each length.
+   upto{0} = zero.out;
+   for l in 1..17 {
+      len := new Lengths[T, l];
+      bundle acc[len::COUNT+1]: ['G, 'G+1] 13;
+      acc{0} = upto{l-1};
+      for j in 0..len::COUNT {
+         symbol := new HuffVal[T, len::BEFORE + j];
+         code := new Code[l, len::FIRST + j, symbol::V]<'G>(in);
+         any := new Or[13]<'G>(acc{j}, code.out);
+         acc{j+1} = any.out;
+      }
+      upto{l} = acc{len::COUNT};
+   }
+   // BEGIN-STITCH
+   out = upto{16};
+   // END-STITCH
+}
+
+// {L, SYMBOL} if in starts with the L-bit code CODE, else 0.
+comp Code[L, CODE, SYMBOL]<'G: 1>(in: ['G, 'G+1] 16) -> (out: ['G, 'G+1] 13) where L > 0, L <= 16 {
+   head := new Slice[16, 15, 16-L]<'G>(in);
+   hit := new Is[L, CODE]<'G>(head.out);
+   entry := new Const[13, L*256 + SYMBOL]<'G>();
+   zero := new Const[13, 0]<'G>();
+   match := new Mux[13]<'G>(hit.out, entry.out, zero.out);
+   out = match.out;
+}
+// END-CORE
+// END-COMPONENT

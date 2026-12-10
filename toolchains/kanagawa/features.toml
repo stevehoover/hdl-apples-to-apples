@@ -1,0 +1,214 @@
+name = "Kanagawa"
+kind = "standalone"
+paradigms = ["hls", "sequential"]
+replication = ["generate", "higher-order"]
+links = { home = "https://github.com/microsoft/kanagawa/tree/v1.4.0/doc", repo = "https://github.com/microsoft/kanagawa" }
+
+[features.payload-generic]
+level = 1
+how = "template <auto N, typename T> class Ring"
+note = "C++-style templates: the ring is generic over a payload type parameter it declares; instantiation is explicit (export Ring<4, uint16>)."
+evidence = "designs/ring/kanagawa@generic/ring.k"
+
+[features.timing-abstraction]
+level = 3
+how = "untimed methods; the compiler schedules basic blocks into pipelines (--frequency, --register-ratio), FIFOs between them"
+note = "Scheduling is automatic, with [[schedule(N)]]/atomic and [[latency(N)]] as constraints. The ring's cycle-exact spec defeats it: it needs [[latency(0)]], which pins the method to one combinational cycle (RTL in Kanagawa syntax)."
+evidence = "toolchains/kanagawa/README.md"
+
+[features.flow-control]
+level = 2
+how = "method calls and returns get compiler-derived valid/rdy and FIFOs; [[no_backpressure]], [[latency(0)]] remove them"
+note = "The derived rdy reflects internal FIFO occupancy, not design state, so the ring's in_ready = !up_valid is a plain returned bool under [[latency(0)]]."
+evidence = "toolchains/kanagawa/README.md"
+
+[features.declarations]
+level = 1
+how = "const auto pkt = ...; state: optional<packet<N, W>>[N] _ring;"
+note = "Locals are introduced at definition with auto (and widths inferred from expressions), but all state is class members (or static locals) declared with explicit types apart from the code that writes them."
+evidence = "designs/ring/kanagawa/ring.k"
+
+[features.metaprogramming]
+level = 1
+how = "templates (type/value/function parameters), static for, static if, static recursion, compile-time evaluation"
+note = "A typed, pure compile-time language within the HDL, like C++ templates and constexpr."
+evidence = "https://github.com/microsoft/kanagawa/tree/v1.4.0/doc"
+
+[features.type-safety]
+level = 1
+how = "uint9 z = x + y (widening); uint2 z = x + 1 narrows silently"
+note = "Arithmetic widens to avoid loss, and struct/bool/type mismatches are errors, but assignments narrow integers silently (--Wconversion warns, for initializers only; designated initializers reject narrowing)."
+evidence = "https://github.com/microsoft/kanagawa/tree/v1.4.0/doc"
+
+[features.implicit-clock]
+level = 1
+how = "no clocks or resets in the source; generated modules get clk/rst"
+note = "Registers (class members) use the implicit clock and reset; member initializers are reset values."
+evidence = "designs/ring/kanagawa/ring.k"
+
+[features.clock-gating]
+level = 0
+how = "--clock-gating=N (documented; 1.4.0 rejects N > 0: \"clock gating level must be equal to 0\")"
+note = """Kanagawa's documented gating is automatic (--clock-gating=1 gates idle pipeline stages, 2 also registers \
+unneeded because of control flow), but the open-source compiler rejects it until it's implemented in the CIRCT \
+backend. Meanwhile pipeline data registers are free-running (a valid bit travels alongside), and members load only \
+when a thread writes them (enables). Rated for the pinned version: 0, so no @low-power variant."""
+evidence = "https://github.com/microsoft/kanagawa/blob/v1.4.0/compiler/cpp/config.cpp#L177-L181"
+
+[features.native-sim]
+level = 0
+how = "test benches in Kanagawa (print, assert, test.runner) compile with the design to SystemVerilog"
+note = "Benches can be written in Kanagawa itself, but simulation is always of the generated SystemVerilog (the project uses Verilator); there's no Kanagawa-level simulator. Between 0 and 1, so 0."
+evidence = "https://github.com/microsoft/kanagawa/tree/main/test"
+
+[learning]
+base = "C++"
+base_relation = "imitates"
+vocabulary = { base = 65, new = 58 }
+grammar = { base = 26, new = 9 }
+grammar_items = [
+  "Postfix array types: T[N] x (C++ has T x[N])",
+  "Sized literals: 0u1, 0u12",
+  "Compile-time loops: static for (const auto i : N) { }",
+  "Compile-time conditionals: static if (c) { } else { }",
+  "Atomic blocks: atomic { } and atomic do { } while (c);",
+  "Module declarations: module a.b { exports }",
+  "Imports: import a.b (as alias)",
+  "Top-level instantiation: export Class<args>;",
+  "Function types: (T x, U y) -> R, as callback members",
+]
+concepts.base = [
+  "Imperative execution: statements in order over mutable variables, with structured control flow",
+  "Classes and structs: members, methods, private/public access",
+  "Templates: type and value parameters, typename, instantiation with arguments",
+  "Type deduction and constness: auto, decltype, const",
+  "Lambdas and function objects (captures, callbacks)",
+  "Scoped names and type aliases",
+]
+concepts.new = [
+  "Wavefront threading: each call is a thread flowing through hardware; methods and loops become pipelines that many threads occupy at once",
+  "Compiler scheduling of basic blocks into pipeline stages, with FIFOs inserted at branches and call sites; [[schedule]], atomic and [[latency]] constrain it",
+  "Classes as hardware: members are registers and memories written by passing threads, public methods are ports, export/extern classes are the module boundary",
+  "Derived call protocol: valid/rdy and result FIFOs per exported method, adjusted by [[no_backpressure]] and [[latency(0)]]",
+  "Sequential, last-write-wins semantics of member writes within a thread",
+  "Reset and startup sequencing: member initializers are reset values, and callers wait for rst_and_startup_done",
+  "Compile-time control flow: static for, static if and static assert unroll or select hardware",
+  "Width-growing integer arithmetic (uint8 + uint8 is uint9) with silent narrowing on assignment",
+]
+days_scratch = 15
+days_base = 10
+note = """From C++, about 10 days: C++ covers templates, lambdas, auto and expressions, and the programming guide \
+is thorough, but the threading model is unlike software or RTL: performance and timing come from how threads flow \
+through compiler-built pipelines, and cycle-exact interfaces fight it (toolchains/kanagawa/README.md). Type errors \
+give only a line and mangled type names. From scratch, about 15: the C++ subset adds about a week."""
+counting = """Method: toolchains/systemverilog/features.toml (an HDL imitating another), with base = C++'s tokens \
+and rules used with C++'s meaning, from the v1.4.0 lexer, parser and library and this repo's designs. Excluded \
+throughout: printing and interpolated strings, floating point, extern (foreign) classes, rarely used intrinsics, \
+delimiters ( ) [ ] { } < > , ; : (part of the rules that use them) and the fields of library types (optional's \
+is_valid and value, ...), learned with the type. Parser/Lexer.hs reserves 53 words (intN/uintN names are also \
+rejected as identifiers). vocabulary.base (65): auto bool break case class const decltype default do else enum \
+false for if private public return static static_assert struct switch template true typename union using void \
+while; the operators + - * / % == != < <= > >= && || ! & | ^ ~ << >> ?:, =, compound assignment (op=, once), ++ \
+and --, . :: and -> (trailing return types; also function types), and the [[...]] attribute markers; and 8 library \
+names with their C++ meaning (pair make_pair first second array size_t static_cast reinterpret_cast). \
+vocabulary.new (58): as atomic bitsizeof bytesizeof cast clog2 concat export (exports a top-level module, unlike \
+C++) import inline (replicates hardware instead of sharing it) int uint (sized int<W>/uint<W> and the intN/uintN \
+names) module mux; ^^ (logical xor); 12 of Parser/Syntax.hs's 22 attributes, those the library's designs use or \
+valid/ready needs (latency schedule name memory (also the library's memory type, counted once) pipelined reset \
+fifo_depth max_threads async unordered reorder_by_looping no_backpressure); and 32 names library/base.k exports: \
+optional make_optional index_t count_t bitindex_t bitcount_t; async_then async_then_void async_exec async_await \
+fork_join; pipelined_for pipelined_for_each pipelined_do pipelined_map pipelined_last range_for while_do \
+parallel_for parallel_for_each parallel_map; wait wait_until; make_captureN (once); memory memory_norep \
+memory_init and the ECC memories (once); checked_cast safe_cast; cycles stages. Not counted: barrier bitoffsetof \
+byteoffsetof extern fan_out float32 lutmul noinline reorder string unrolled_for. grammar.base (26): binary infix \
+operators (C++ precedence and associativity; ^^ joins the family), unary prefix operators, ?:, integer literals \
+(0b, 0x), calls, member access, qualified names a::b, indexing, template argument lists, template declarations, \
+variable declarations with initializers, brace initialization, assignment statements (all assignment operators, \
+++/--), if/else, switch/case, for, while and do-while (break part of loops and switch), function definitions (with \
+return), struct/union definitions, class definitions with private:/public: sections, enums with an underlying \
+type, using aliases, lambdas, static_assert, attribute placement, and braces with ; terminators as the scoping \
+rule. grammar.new (9): grammar_items."""
+sources = [
+  "https://github.com/microsoft/kanagawa/blob/v1.4.0/compiler/hs/lib/Language/Kanagawa/Parser/Lexer.hs",
+  "https://github.com/microsoft/kanagawa/blob/v1.4.0/compiler/hs/lib/Language/Kanagawa/Parser/Syntax.hs",
+  "https://github.com/microsoft/kanagawa/blob/v1.4.0/library/base.k",
+  "https://github.com/microsoft/kanagawa/tree/v1.4.0/doc",
+  "toolchains/kanagawa/README.md",
+]
+
+[ecosystem]
+codegen = [
+  { option = "-O/--optimize=N (default 2)", effect = "Optimization level; -O1 gives the riscv 2,205 lines instead of 5,785 (ring 649 vs 654), with the same flops and slightly fewer Yosys generic cells (10,304 vs 10,633; not simulated or run through the sky130 flow). The docs suggest 1 for fast compiles and 2 for quality", used = false },
+  { option = "--no-debug-view", effect = "Drops the DebugView modules (simulation-only $display of each method call and return, under KANAGAWA_PRINT_DEBUG_VIEW): ring 654 to 611 lines, 8 to 6 modules", used = false },
+  { option = "--no-verilog-header", effect = "Omits the informational header comment", used = true },
+  { option = "--strip-debug-symbols", effect = "Writes the // file:line:col locators without full paths", used = false },
+  { option = "--identifier-length=N", effect = "Caps the length of generated identifiers (the long expression-derived names)", used = false },
+  { option = "--code-coverage / --no-asserts", effect = "Add SV coverpoints (for muxes, optionally above a case-count threshold), or drop the assertions the compiler emits", used = false },
+]
+codegen_note = """A user generating SystemVerilog for synthesis would keep -O2 (the documented quality setting) and could \
+add --no-debug-view (its modules are simulation-only); build.sh uses the defaults, which is fair. Worth knowing for the \
+generated-code metrics: at -O2 the riscv's output is 2.6x the lines of -O1 for no gain in Yosys cell count, and \
+gen/ also counts the Kanagawa runtime modules build.sh adds (612 lines for the ring, more than the design's own). \
+Recommend keeping -O2 and the runtime, and noting both."""
+
+[ecosystem.source-mapping]
+level = 1
+how = "A // file.k:line:col comment on every module and statement; RtlMap.json (per-module and per-signal metadata)"
+note = "Locators for humans (and for a tool that reads comments or the RtlMap); simulators and linters still cite the generated SystemVerilog."
+evidence = "build/ring/kanagawa/gen/ring.sv; toolchains/kanagawa/README.md"
+
+[ecosystem.debug]
+level = 1
+how = "Waveforms of the generated SV; debug-view modules that $display method calls and returns (KANAGAWA_PRINT_DEBUG_VIEW); --stall to inject random stalls"
+note = """Between 1 and 2: member and expression-derived names survive (_ring_element_3_value_data, \
+_pkt_is_valid_and_pkt_value_dest_eq_i_; 67% and 40% of the core's names) and the debug views log calls with their \
+arguments in source terms, but logic is split per basic block and pipeline stage (p0_stage1_enable), and there's no \
+viewer for threads or pipelines, so 1."""
+evidence = "build/ring/kanagawa/gen/ring.sv; toolchains/kanagawa/README.md"
+
+[ecosystem.verification]
+level = 2
+how = "Test benches in Kanagawa (the library's test.unit and test.runner, assert, print), simulated as SystemVerilog (Verilator); --code-coverage coverpoints; --check-narrowing-assignment assertions; static assert"
+note = """Assertions and coverage come from the compiler; simulation is always of the generated SystemVerilog, and \
+there's no formal flow. Coverage is a compiler flag the guides don't describe. Not run here."""
+evidence = "https://github.com/microsoft/kanagawa/tree/v1.4.0/test/library; https://github.com/microsoft/kanagawa/blob/v1.4.0/doc/compiler-design-reference.md"
+
+[ecosystem.editor]
+level = 1
+how = "VS Code extension microsoft-kanagawa.kanagawalang (in the repo): syntax highlighting, comment toggling, brackets, folding"
+note = "No language server; ~240 installs."
+evidence = "https://github.com/microsoft/kanagawa/tree/v1.4.0/tools/editors/vscode; https://marketplace.visualstudio.com/items?itemName=microsoft-kanagawa.kanagawalang"
+
+[ecosystem.errors]
+level = 1
+how = "Parse errors with line, column and a caret; type errors with file and line"
+note = """Type errors show mangled type names (@data@optional::optional<|@packet<|@4@16|>|>), a missing base library \
+gives a misleading parse error, and some limitations are terse ("Unsupported operation inside of atomic do-while \
+loop"); there was also a silent miscompile (a template cast zero-extending)."""
+evidence = "toolchains/kanagawa/README.md"
+
+[ecosystem.libraries]
+level = 2
+how = "The bundled library: containers (array, fifo, buffer, hash table, cache), memories (banked, pipelined, unaligned, ECC), control (FSMs, loops, async), sync (atomics, locks), numeric (fixed point, float32/float64, complex), CRC, and a RISC-V core (processor.risc_v); Intel and Xilinx device support"
+note = "A rich standard library from production use at Microsoft, including a configurable multi-hart RISC-V core; no third-party ecosystem yet."
+evidence = "https://github.com/microsoft/kanagawa/tree/v1.4.0/library"
+
+[ecosystem.docs]
+level = 1
+how = "doc/: the programming guide (~6,100 lines), Effective Kanagawa (patterns, compiler settings, power), mapping to hardware, a compiler design reference, generated library API docs, the PLDI'24 paper"
+note = """Between 1 and 2: a detailed, current reference with many snippets, but no tutorial or example projects \
+(the tests and library are the worked examples), and it documents clock gating that 1.4.0 rejects, so 1."""
+evidence = "https://github.com/microsoft/kanagawa/blob/v1.4.0/doc/programming-guide.md; https://github.com/microsoft/kanagawa/blob/v1.4.0/doc/effective-kanagawa.md"
+
+[ecosystem.maintenance]
+level = 1
+how = "GitHub microsoft/kanagawa (open-sourced Sep 2025): v1.3.0, v1.3.1 and v1.4.0 in 2026 plus nightlies; 47 commits in the year to Nov 2026, mostly from two maintainers (11 contributors overall)"
+note = """Between 1 and 2: Microsoft-backed with regular releases, but a small public team, low commit volume (the \
+public repo may batch internal work) and a young community, so 1."""
+evidence = "https://github.com/microsoft/kanagawa/releases; https://github.com/microsoft/kanagawa/commits/main"
+
+[ecosystem.generated-code]
+level = 0
+how = "Compiler-scheduled SV in several files: a BasicBlock module per thread, FIFO/ESI wrapper and debug-view modules, a types package, and the 612-line Kanagawa runtime; expression-derived names; the riscv bit-blasted at -O2"
+note = "The ring's basic block is readable with effort (`mux_up_is_valid_input_i_up__value_data_2`, `_pkt_is_valid_and_pkt_value_dest_eq_i_`), but the riscv's datapath is a ~4,800-line BasicBlock with forwarding muxes written out per bit (rs2_val[11], [10], ...), and both wrap the logic in compiler architecture (control_state_out, fifo_wren, stall_rate ports, reset-control runtime) no one would maintain by hand. Size (44-49x) agrees. -O1 (2.6x fewer riscv lines) and --no-debug-view might lift the riscv toward 1; I didn't examine that output."
+evidence = "build/ring/kanagawa/gen/ring.sv, build/ring/kanagawa/gen/ring_types.sv, build/ring/kanagawa/gen/kanagawa_rt.sv, build/riscv/kanagawa/gen/riscv.sv, build/riscv/kanagawa/gen/riscv_types.sv, build/riscv/kanagawa/gen/kanagawa_rt.sv"

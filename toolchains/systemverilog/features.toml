@@ -1,0 +1,212 @@
+name = "SystemVerilog"
+kind = "standalone"
+paradigms = ["rtl"]
+replication = ["generate"]
+links = { standard = "https://ieeexplore.ieee.org/document/10458102" }
+
+[features.payload-generic]
+level = 1
+how = "module ring #(parameter type T = logic)"
+note = "Type parameters make modules generic over (packed) payload types; tool support varies, but Verilator and yosys-slang handle it."
+evidence = "designs/ring/systemverilog@generic/ring.sv"
+
+[features.timing-abstraction]
+level = 0
+note = "Registers and stage boundaries are explicit."
+
+[features.flow-control]
+level = 0
+note = "Valid/ready are plain signals (interfaces/modports only bundle them)."
+
+[features.declarations]
+level = 0
+how = "logic up; assign up = ...;"
+note = "Signals are typically declared separately (net declaration assignments like `wire x = ...` exist but don't cover registers)."
+evidence = "designs/ring/systemverilog/ring.sv"
+
+[features.metaprogramming]
+level = 0
+note = "Parameters, generate blocks, constant functions and `define macros."
+
+[features.type-safety]
+level = 0
+note = "Silent truncation and extension; linters (Verilator -Wall) warn."
+
+[features.implicit-clock]
+level = 0
+note = "Each always_ff names its clock (default clocking applies only to assertions/clocking blocks)."
+
+[features.clock-gating]
+level = 0
+how = "always_ff ... if (en) q <= d;"
+note = "Enables are ordinary logic; synthesis (e.g. Yosys clockgate, commercial tools) can convert them to clock gates, or the designer instantiates gating cells."
+evidence = "designs/ring/systemverilog@low-power/ring.sv"
+
+[features.native-sim]
+level = 2
+note = "Simulated directly (Verilator, Icarus, commercial simulators)."
+
+[learning]
+base = ""
+base_relation = ""
+vocabulary = { base = 0, new = 82 }
+grammar = { base = 0, new = 36 }
+grammar_items = [
+  "module definition: module m #(parameter ...) (ANSI port list); ... endmodule",
+  "parameter and localparam declarations",
+  "data declarations: type, packed dimensions before the name, unpacked after (logic [N-1:0][W-1:0] x [N];)",
+  "typedef struct packed { ... } t;",
+  "typedef enum [base type] { A = v, ... } t;",
+  "function definition: function automatic T f(args); ... return e; endfunction",
+  "package definition: package p; ... endpackage",
+  "import declaration: import p::*;",
+  "module instantiation: m #(.P(v)) u (.port(sig), .*);",
+  "continuous assignment: assign x = e;",
+  "always_ff with event control: always_ff @(posedge clk [or ...])",
+  "always_comb",
+  "generate for: for (genvar i = 0; i < N; i++) begin : label ... end",
+  "generate if",
+  "blocking assignment: x = e;",
+  "nonblocking assignment: x <= e;",
+  "if/else statement",
+  "case statement (with unique, default)",
+  "procedural for loop",
+  "scoping: begin/end blocks, optionally labeled (begin : name), with local declarations",
+  "binary infix operators (precedence and associativity)",
+  "unary operators, including reductions (&x, |x, ^x)",
+  "conditional expression c ? a : b",
+  "set membership: x inside {a, b}",
+  "concatenation {a, b}",
+  "replication {N{x}}",
+  "selects: x[i], x[m:n], x[b +: w]",
+  "casts: W'(x), T'(x), signed'(x)",
+  "assignment patterns '{name: v, ...}",
+  "calls: f(args), $sys(args)",
+  "integer literals: decimal and sized based (4'b1010, 16'hFF)",
+  "fill literals '0, '1",
+  "dotted names: members and hierarchy (p.f, stop[i].x)",
+  "package-scoped names p::x",
+  "macro definition and use (`define N v, `N)",
+  "conditional compilation (`ifdef ... `else ... `endif)",
+]
+concepts = { base = [], new = [
+  "nets vs variables (wire vs logic) and continuous vs procedural assignment",
+  "blocking vs nonblocking assignment and event-driven scheduling (races)",
+  "procedural blocks and what they infer (always_ff/always_comb/always_latch, sensitivity, unintended latches)",
+  "4-state values (x, z): simulation semantics vs synthesis",
+  "expression sizing and signedness: silent extension and truncation",
+  "packed vs unpacked arrays and structs (bit layout)",
+  "elaboration: parameters, localparams, generate blocks and constant functions",
+  "the synthesizable subset vs simulation-only constructs",
+] }
+days_scratch = 10
+days_base = 10
+note = """The anchor of the days scale, about 10 from scratch, dominated less by syntax than by semantics with no \
+safety net (blocking vs nonblocking, silent width changes, x-propagation, the simulation/synthesis divide), which \
+surface in debugging rather than as compile errors. Learning material and tools are abundant. No base: \
+Verilog-2005 was merged into IEEE 1800, and a Verilog user needs only hours for the additions."""
+counting = """Shared method for standalone HDLs and those extending or imitating another language (the reference \
+other files cite; for embedded DSLs and language subsets, see toolchains/chisel/features.toml), applying the \
+definitions in features.toml's [learning.fields]. Count what idiomatic synthesizable designs use, and list what's \
+left out (typically simulation-only, verification, foreign-code, multi-clock and rare forms), with the language's \
+full keyword count for context. Vocabulary: reserved words; predefined names (types, functions, system tasks, \
+macros, attributes, project-file keys); operator symbols; and punctuation with a meaning of its own (here ' # @ . \
+.* :: +:; elsewhere sigils and region markers). Not vocabulary: brackets, commas, semicolons and declaration \
+colons, which belong to the grammar rules that use them, nor literal prefixes (4'b), part of the literal rules. A \
+token with several roles counts once (its other roles show up as grammar rules), but a sigil lexed differently \
+from an operator spelled the same (TL-Verilog's |pipe vs |) is a token of its own. Grammar: one rule per distinct \
+definition, declaration, instantiation, statement and block form; per expression form, with all binary infix \
+operators one rule (precedence and associativity), all unary operators one, and one per literal family; per naming \
+composition (dotted names, scoped names); and one scoping rule (begin/end, braces or indentation). Variants of a \
+form count once (if with or without else, named or positional connections, case with unique); a form nested in \
+another rule's syntax is part of it (event control in always_ff, return in a function, port declarations in a \
+module header); calls count once; comments and identifiers aren't counted. With a base: base = the base language's \
+tokens and rules that idiomatic designs in the HDL use with the base meaning (for a SystemVerilog base, a subset \
+of the lists below), a rule counting as base if its structure carries over even when re-spelled with the HDL's \
+delimiters or declaration style (each uniform re-spelling then counts once, as a new rule); new = the rest (the \
+HDL's own, and base tokens and rules with a changed meaning or structure). Concepts: ideas beyond tokens and \
+rules. SystemVerilog (no base; the anchor). vocabulary (82): 42 reserved words (module endmodule input output \
+parameter localparam type logic wire int signed unsigned typedef struct packed enum assign always_ff always_comb \
+posedge negedge or begin end if else case endcase unique inside default for genvar generate endgenerate function \
+endfunction automatic return package endpackage import), 4 system functions ($clog2 $bits $signed $unsigned), 5 \
+directives (`define `ifdef `ifndef `else `endif), 24 operators (= + - * / % << >> >>> < <= > >= == != && || ! & | \
+^ ~ ?: ++; & | ^ ~ also reduce, <= also assigns), 7 punctuation (' for casts, fills and patterns; # parameters; @ \
+event control; . members and named connections; .* wildcard connections; :: package scope; +: indexed part \
+selects). grammar (36): grammar_items. Not counted: interface/modport (often avoided in synthesizable RTL, and \
+unevenly supported by tools), tasks, always_latch, -:, compound assignments, string literals, classes, assertions, \
+gate primitives, timing controls and other simulation-only words. The full language: 248 keywords (1800-2017 Annex \
+B, per slang's LexerFacts.cpp; 1800-2023 adds none) and 73 operator tokens."""
+sources = [
+  "https://ieeexplore.ieee.org/document/10458102",
+  "https://github.com/MikePopoloski/slang/blob/master/source/parsing/LexerFacts.cpp",
+]
+
+[ecosystem]
+codegen = []
+codegen_note = """None: SystemVerilog is its own source (build.sh copies it; Verilator and yosys-slang read it directly), \
+so there is nothing to choose for downstream tools or for fair metrics. Its generated-code metrics are the \
+source's own, the baseline for the other HDLs."""
+
+[ecosystem.source-mapping]
+level = 2
+how = "None needed: simulators, linters and synthesis read the .sv source"
+note = """Rated for working in SystemVerilog itself: with no generation step, every tool's messages cite the source \
+file and line (what `line directives emulate for generators)."""
+evidence = "toolchains/systemverilog/build.sh; toolchains/systemverilog/README.md"
+
+[ecosystem.debug]
+level = 2
+how = "Verdi, Questa Visualizer, Xcelium SimVision (source-level debug, structs/enums, transaction recording); open-source: Verilator/Icarus FST/VCD in GTKWave or Surfer"
+note = """Rated for working in SystemVerilog itself: waveforms carry the source's names and hierarchy as written. \
+Source-level views (types, drivers, stepping, transactions) come from commercial debuggers; open-source viewers show \
+the names but mostly flatten types to bit vectors."""
+evidence = "https://www.synopsys.com/verification/debug/verdi.html; https://surfer-project.org; https://verilator.org/guide/latest/exe_verilator.html"
+
+[ecosystem.verification]
+level = 2
+how = "SVA assertions, covergroups, constrained random (IEEE 1800), UVM; formal: SymbiYosys, JasperGold, VC Formal; also cocotb"
+note = """Assertions, functional coverage and constrained random are part of the language, with industry-standard \
+methodology (UVM). Open-source support is partial: Verilator handles immediate and a subset of concurrent \
+assertions, and full-SVA formal typically needs commercial tools or a commercial Yosys frontend."""
+evidence = "https://ieeexplore.ieee.org/document/10458102; https://www.accellera.org/downloads/standards/uvm; https://github.com/YosysHQ/sby; https://verilator.org/guide/latest/languages.html"
+
+[ecosystem.editor]
+level = 3
+how = "LSPs: verible-verilog-ls, slang-server, svls; VS Code Verilog-HDL/SystemVerilog (1.5M installs); IDEs: Sigasi Visual HDL, AMIQ DVT, TerosHDL"
+note = """The largest editor ecosystem of these HDLs, commercial and open-source. Design-aware views (hierarchy, block \
+and state-machine diagrams, schematics) come from Sigasi, DVT and TerosHDL."""
+evidence = "https://github.com/chipsalliance/verible; https://github.com/hudson-trading/slang-server; https://github.com/dalance/svls; https://marketplace.visualstudio.com/items?itemName=mshr-h.VerilogHDL; https://marketplace.visualstudio.com/items?itemName=Sigasi.sigasi-visual-hdl; https://marketplace.visualstudio.com/items?itemName=amiq.dvt"
+
+[ecosystem.errors]
+level = 2
+how = "Verilator lint (warning codes with explanations, a description URL and how to waive), slang (clang-style diagnostics), commercial compilers"
+note = """Tried here: Verilator -Wall explains a truncating assignment ("Operator ASSIGNDLY expects 4 bits on the \
+Assign RHS, but ... 'cnt' generates 8 bits") with a link to WIDTHTRUNC's description and a waiver hint. But many \
+SystemVerilog mistakes (silent truncation, blocking/nonblocking races) are legal, so they surface only as lint \
+warnings or in simulation."""
+evidence = "https://verilator.org/guide/latest/warnings.html; https://sv-lang.com"
+
+[ecosystem.libraries]
+level = 2
+how = "OpenTitan, Ibex, CVA6, PULP common_cells and axi, vendor and commercial IP"
+note = "(System)Verilog is how hardware IP is delivered: open-source and commercial components, buses, processors and SoCs."
+evidence = "https://github.com/lowRISC/opentitan; https://github.com/openhwgroup/cva6; https://github.com/pulp-platform/common_cells; https://github.com/pulp-platform/axi"
+
+[ecosystem.docs]
+level = 2
+how = "IEEE 1800-2023, tool manuals, many books, courses and tutorials"
+note = """Abundant, current material. The standard is long (1,300+ pages) and tools support different subsets, which \
+learning material rarely makes clear."""
+evidence = "https://ieeexplore.ieee.org/document/10458102; https://verilator.org/guide/latest/"
+
+[ecosystem.maintenance]
+level = 2
+how = "IEEE 1800-2023; Verilator (2,513 commits by 171 authors in the last year), slang (v12.2, Nov 2026), Yosys, commercial simulators"
+note = "An IEEE standard (revised 2023) with industry-wide, actively developed tools."
+evidence = "https://github.com/verilator/verilator; https://github.com/MikePopoloski/slang; https://ieeexplore.ieee.org/document/10458102"
+
+[ecosystem.generated-code]
+level = 3
+how = "The source itself (build.sh copies it): idiomatic SystemVerilog"
+note = "SystemVerilog is its own source, so its generated code is the hand-written design and rates 3 by definition (the ring's packed pkt_t struct and generate loop, the riscv's pipeline-register logic). Its size and names-preserved metrics (1.0x, 100%) are the baseline the others are measured against."
+evidence = "build/ring/systemverilog/gen/ring.sv, build/riscv/systemverilog/gen/riscv.sv"

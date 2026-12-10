@@ -1,0 +1,3 @@
+# Flow settings (flow/compare.py config()): a drop-in replacement for core_jpeg's jpeg_input.
+dropin = "hosts/core_jpeg/src_v/jpeg_input.v"
+clock = "clk_i"

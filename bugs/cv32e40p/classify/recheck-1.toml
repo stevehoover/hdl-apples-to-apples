@@ -1,0 +1,217 @@
+# Re-review of CV32E40P bugs (recheck-1.txt) for the four later properties only:
+# sum-types, transaction-gating, hold-by-default, replication (bugs/SPEC.md).
+
+[bug.2]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.48]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.104]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.106]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.116]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.122]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.125]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.137]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.143]
+prevented_by = []
+reduced_by = ["replication"]
+note = """riscv_cs_registers.sv kept two hand-copied generate branches of its CSR write logic, for PULP_SECURE=1 and 0, and only the PULP_SECURE=1 copy masked dpc bit 0; the copies had drifted. replication reduces it: written once, with the PULP_SECURE differences as conditions inside one body, the dpc write would exist once and couldn't differ between configurations; not prevented, since a designer can still duplicate per-configuration code."""
+
+[bug.152]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.159]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.169]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.174]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.189]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.197]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.264]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.372]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.418]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.429]
+prevented_by = []
+reduced_by = ["transaction-gating"]
+note = """The jump/branch HPM events in cv32e40p_cs_registers.sv were jump_i & id_valid_q: the counter increment, an effect of the jump in ID, was enabled by a hand-picked qualifier (the previous cycle's id_valid) rather than the instruction's own validity, so after a stall (lw then jalr) it counted in the wrong cycle; the fix gates it with inst_ret. transaction-gating reduces it: with the instruction's counter update gated, like its other effects, by its own validity, a separately chosen misaligned enable wouldn't arise. Only the jump-event defect; the CSR-write flush part is unaffected."""
+
+[bug.438]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.440]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.442]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.445]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.460]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.503]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.529]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.540]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.585]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.650]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.721]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.723]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.725]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.727]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.729]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.731]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.742]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.838]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.869]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.876]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.880]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.888]
+prevented_by = []
+reduced_by = ["transaction-gating"]
+note = """A cv.end cancelled by a trigger match (halt_id, id_valid = 0) still wrote hwlp_end_q, because that write was enabled by is_decoding (via deassert_we), which the debug-entry branch left at 1, rather than by id_valid; the fix clears is_decoding_o there. One effect of a killed instruction not suppressed because its enable was cleared by hand, as #170/#533. transaction-gating reduces it: with all of the instruction's effects gated together by its validity, killing it (id_valid = 0) would suppress the CSR write too; not prevented, since the cancellation must still reach that validity."""
+
+[bug.896]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.975]
+prevented_by = []
+reduced_by = []
+note = ""

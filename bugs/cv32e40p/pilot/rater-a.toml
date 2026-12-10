@@ -1,0 +1,371 @@
+# CV32E40P pilot: rater A's classifications (format: ../../SPEC.md "Classifying a bug").
+# triggers = 0 marks static defects (lint/structure) that need no stimulus to exist.
+
+[bug.2]
+class = 1
+also = [2]
+impact = "functional"
+found_by = "review"
+triggers = 2
+contexts = []
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """The decoder mapped CSRRS/CSRRC (and CSRRSI/CSRRCI) straight to CSR_OP_SET/CSR_OP_CLEAR regardless of
+rs1/uimm, so cs_registers always performed a write (csr_we_int depended only on csr_op_i), with write side effects
+and lost counter increments (#47). The designer simply did not implement the spec's "rs1=x0 means no write" rule;
+the fix renames CSR_OP_NONE to CSR_OP_READ and selects it in the decoder when instr[19:15]==0. Exposed by such an
+instruction on a CSR whose write has a side effect or that changes concurrently. CSRs are outside the RV32I design.
+No language property bears on omitting a spec clause."""
+
+[bug.106]
+class = 5
+also = [4]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 1
+contexts = ["PULP_XPULP"]
+cross_module = false
+in_scope = true
+prevented_by = []
+reduced_by = []
+rationale = """In riscv_decoder.sv the case arms for pv.dotup/pv.sdotup didn't override imm_b_mux_sel_o, so the
+default (sign-extended vector immediate) was used instead of IMMB_VU (zero-extended); an imm6 with bit 5 set gave a
+wrong product. The fix adds imm_b_mux_sel_o = IMMB_VU to the two arms. The same slip (a decode arm leaving an
+immediate-format or extension select at its default, e.g. a wrong I/S/B immediate or LB vs LBU extension) can occur
+in RV32I decode, so in scope. Both immediates have the same width and type, so strict-widths sees nothing, and the
+case is not missing an arm, so exhaustive-match doesn't apply."""
+
+[bug.152]
+class = 2
+also = [3]
+impact = "functional"
+found_by = "formal"
+triggers = 1
+contexts = []
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """ECALL/EBREAK/xRET/WFI were decoded from instr[31:20] and funct3 only; encodings with nonzero rd or rs1
+fields were accepted instead of raising illegal-instruction. The fix wraps the case in
+if ({instr[19:15], instr[11:7]} == '0) ... else illegal_insn_o = 1. Out of scope: the RV32I design leaves other
+encodings (and SYSTEM instructions) unspecified and has no exceptions, so partial decode is legal there. The case
+had a default arm, so exhaustive-match would not have helped: the missing check was on bits the case didn't
+examine."""
+
+[bug.158]
+class = 2
+also = [8]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 2
+contexts = ["PULP_XPULP", "compressed instructions"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """The prefetch buffer's hardware-loop FSM (riscv_prefetch_buffer.sv) had no case for a loop-end
+instruction at a halfword-misaligned address whose fetch hadn't yet produced valid_o (e.g. reached by a jalr return
+into the loop): it redirected to the loop start and cleared the FIFO, dropping the last loop instruction. The fix
+adds an HWLP_UNALIGNED state that waits for valid_o before masking and jumping. Needs hardware loops plus
+misaligned 32-bit instructions (from compressed code) and an empty FIFO; none exist in the RV32I design (no
+prefetch FIFO, aligned fetch). The dropped instruction is a transaction lost by a hand-written FSM; typed-validity
+is about using invalid data, not dropping valid data, so no property applies."""
+
+[bug.190]
+class = 13
+also = [8]
+impact = "functional"
+found_by = "unclear"
+triggers = 0
+contexts = ["PULP_XPULP"]
+cross_module = true
+in_scope = true
+prevented_by = ["loop-check"]
+reduced_by = []
+rationale = """The fix for #158 made hwlp_masked depend on the FIFO's valid_o in the new HWLP_UNALIGNED state, while
+hwlp_masked feeds the FIFO's in_valid_i, and the fall-through FIFO (fifo_i) makes out_valid_o depend combinationally
+on in_valid_i: a combinational loop hwlp_masked -> fifo_i/in_valid_i -> fifo_i/out_valid_o -> hwlp_masked. The fix
+asserts hwlp_masked unconditionally in that state. SystemVerilog accepts the loop silently; a compiler that rejects
+combinational loops (loop-check) would have refused this code at once, including across the fifo_i boundary after
+elaboration. Classed 13 because the defect is a structural one the language permits silently (no class names
+combinational loops); the valid-to-valid path through a handshake is the secondary 8. In scope: stall and
+forwarding control in the RV32I pipeline can equally close a combinational loop."""
+
+[bug.404]
+class = 14
+also = [10]
+impact = "functional"
+found_by = "formal"
+triggers = 2
+contexts = ["debug", "fetch_enable_i clock gating"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """The sticky debug_req_q register in cv32e40p_controller.sv was clocked by the gated core clock, so a
+one-cycle debug_req_i pulse arriving while the clock was gated off during the fetch-enable sequence was never
+captured. The fix clocks that flop with the ungated clk_i, plumbed through core and id_stage. A clock-domain choice
+error tied to debug and architectural clock gating, both absent from the single-clock RV32I design. No listed
+property concerns which clock a register uses."""
+
+[bug.434]
+class = 7
+also = [3]
+impact = "performance"
+found_by = "simulation/verification"
+triggers = 2
+contexts = []
+cross_module = true
+in_scope = true
+prevented_by = []
+reduced_by = ["typed-validity", "pipeline-control"]
+rationale = """A div in ID behind a taken branch in EX is squashed, but its alu_en from the decoder was not gated by
+the kill (deassert_we); the ID/EX register instead had a special case (alu_en_ex <= alu_en | branch_taken_ex,
+operator forced to SLTU only when id_valid) that did not cover every flush timing, so the squashed div started the
+multicycle divider and EX stayed busy ~35 cycles. The fix gates alu_en_o with deassert_we_i like the other enables
+and removes the hack. The nature, a squashed younger instruction whose enable is not fully cancelled, is in scope
+(the RV32I design squashes IF/ID on taken control transfers). typed-validity would reduce it: if the instruction's
+enables were tied to its validity, a squashed instruction's data could not start a unit. pipeline-control would
+reduce it: a derived flush clears the stage's valid for all its consumers instead of a hand-patched subset. Neither
+prevents it, since the divider's start is still user logic that must honor the valid."""
+
+[bug.438]
+class = 2
+also = [1]
+impact = "functional"
+found_by = "formal"
+triggers = 1
+contexts = []
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """With PULP_SECURE=0 (no user mode), the decoder's uret arm cleared uret_insn_o but never set
+illegal_insn_o, so URET was a silent no-op instead of raising illegal-instruction as the privileged spec requires.
+The fix sets illegal_insn_o = !PULP_SECURE. A missing exception path; the RV32I design has no exceptions or
+URET. No property: the arm existed, it just omitted an output."""
+
+[bug.443]
+class = 2
+also = [1]
+impact = "functional"
+found_by = "formal"
+triggers = 1
+contexts = ["debug mode (dcsr)"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """A dcsr write assigned the whole write data (dcsr_n = csr_wdata_int) and then overrode only some
+read-only fields, so reserved bits [27:16], [14], [5] became writable instead of reading zero. The fix assigns only
+the writable fields (ebreakm/s/u, step, prv) and restores privilege on dret to a supported mode. An incompletely
+implemented field-access rule for a debug CSR, out of scope for the CSR-free RV32I design. A typed struct (which
+dcsr already was) did not help, and no property checks which fields a write may touch."""
+
+[bug.449]
+class = 10
+also = [8]
+impact = "functional"
+found_by = "unclear"
+triggers = 2
+contexts = ["interrupts"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = ["pipeline-control"]
+rationale = """An interrupt pending for one cycle sent the controller to IRQ_FLUSH and back to DECODE; the
+instruction left in ID was re-validated only by the one-cycle pulse instr_valid_irq_flush_q. If that instruction
+stalled (e.g. a jr waiting on a load) the pulse expired and the instruction was skipped. The fix stretches the pulse
+until id_valid. Needs a retracted interrupt coinciding with an ID stall; the RV32I design has no interrupts.
+pipeline-control would reduce it: with stall plumbing derived, a held stage keeps its valid through the stall,
+whereas here validity was a separate hand-made pulse that the stall didn't hold. Not prevented, since the
+interrupt flush and re-validation are still custom control."""
+
+[bug.460]
+class = 10
+also = [3]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 2
+contexts = ["interrupts"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """When an interrupt was taken while a CSR write to mepc/mcause/etc. was still in EX, the interrupt's CSR
+updates (irq_ack) happened first and the older instruction's CSR write then overwrote them. The fix adds MEPC,
+MCAUSE, UCAUSE and PRIVLV to the decoder's list of CSRs whose writes force the controller into a flush, so no
+interrupt is taken with such a write in flight. An interrupt/instruction interaction controlled by an incomplete
+list; out of scope (no CSRs or interrupts). atomic-actions doesn't apply: the two writes are in different cycles,
+so there is no same-cycle conflict for a scheduler to reject."""
+
+[bug.503]
+class = 10
+also = [9]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 2
+contexts = ["interrupts"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """The interrupt controller latched a pending interrupt and its id (IRQ_PENDING, irq_id_q) when it was
+enabled, qualified with the registered mie_q; a CSRRC that then disabled that interrupt in mie did not withdraw the
+latched request, so the core took a disabled interrupt (wrong mcause/mepc). The fix rewrites cv32e40p_int_controller
+to re-qualify the registered irq_i every cycle with mie_bypass (mie_n), drops the latched FSM, and flushes on mtvec
+writes. Needs an interrupt asserting within a cycle of its disable; no interrupts in RV32I. The stale mie_q
+reference is a one-cycle misalignment, but the real error is the policy of holding a request past a change in its
+enable, which relative-timing would not expose; no property applies."""
+
+[bug.533]
+class = 3
+also = [1]
+impact = "functional"
+found_by = "formal"
+triggers = 2
+contexts = []
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """The retirement event for minstret (inst_ret = id_valid & is_decoding in cs_registers) omitted the
+terms excluding illegal instructions, ecall and ebreak, which trap rather than retire; the fix computes minstret in
+id_stage as id_valid && is_decoding && !(illegal || ebrk || ecall) and registers the hpm events. A wrong condition
+(with a spec clarification from the RISC-V list for ecall/ebreak). Needs counting enabled in mcountinhibit and a
+trapping instruction. Out of scope: no counters or traps in RV32I. typed-validity doesn't apply: the trapping
+instruction is valid in the pipeline sense; the question is what counts as retired."""
+
+[bug.652]
+class = 7
+also = [3]
+impact = "functional"
+found_by = "formal"
+triggers = 2
+contexts = ["FPU", "PULP_ZFINX"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = ["atomic-actions"]
+rationale = """MULH/MULHU/MULHSU run several cycles, keeping the partial result in operand c, which ID reloads
+through the EX forwarding path (mult_operand_c_ex_o <= operand_c_fw_id, i.e. regfile_alu_wdata_fw). A multicycle
+Zfinx FP result completing meanwhile took that shared ALU write/forward path, so the FP result replaced the
+partial product. The APU write-back arbitration (apu_valid suppression in ex_stage) listed the other users of the
+port but not mulh; the fix exports mulh_active from cv32e40p_mult and adds it to the suppress/memorize conditions.
+Out of scope: the RV32I design has no multicycle units or out-of-order completion. atomic-actions reduces it: if the
+FP write-back and the mulh step were rules using the same port, the compiler would detect the same-cycle conflict
+and force an explicit schedule rather than letting a hand-written priority term be forgotten."""
+
+[bug.722]
+class = 7
+also = [2]
+impact = "functional"
+found_by = "formal"
+triggers = 2
+contexts = ["FPU"]
+cross_module = true
+in_scope = true
+prevented_by = []
+reduced_by = ["pipeline-control"]
+rationale = """JALR computes its target in ID from rs1, but its operand A mux is OP_A_CURRPC, so the APU dependency
+check in id_stage registered no read of rs1 and the controller's jr_stall had no term for an in-flight multicycle
+F result; a JALR reading the destination of a pending fdiv (Zfinx) used the stale register. The fix registers rs1
+as an APU read for JALR (read_dep_for_jalr) and adds it to jr_stall. The nature, a hazard check that misses one
+reader because it reads its register through a special path, is in scope: the RV32I spec's load-use stall must
+treat JALR as reading rs1. pipeline-control reduces it: deriving stalls from declared register reads makes it hard
+to omit a reader. Not prevented: such a reader declared outside the derived mechanism can still be missed, and
+few such libraries model variable-latency units. relative-timing doesn't apply: the read is in the intended stage;
+the register's producer simply hadn't written it."""
+
+[bug.756]
+class = 13
+also = []
+impact = "quality"
+found_by = "lint"
+triggers = 0
+contexts = ["latch-based register file"]
+cross_module = false
+in_scope = true
+prevented_by = ["no-nb-pitfall"]
+reduced_by = []
+rationale = """cv32e40p_register_file_latch.sv assigned mem[k] and mem_fp[l] with blocking assignments inside
+always_latch, contrary to the LRM's guidance (and rejected by some tools, e.g. Verilator); no functional failure was
+reported. The fix uses <=. A pure blocking/nonblocking pitfall, so a language without that distinction
+(no-nb-pitfall) cannot express it. In scope: the RV32I SystemVerilog design has a register file and pipeline
+registers where the same slip is possible."""
+
+[bug.880]
+class = 6
+also = [3]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 1
+contexts = ["PULP_XPULP"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """For a hardware loop set up with count 0, the controller asserted hwlp_dec_cnt_o at the loop end
+regardless of the count (hwlp_dec_cnt_o = hwlp_end_eq_pc), so lpcount decremented from 0 to 0xFFFFFFFF. The fix adds
+&& !hwlp_counter_eq_0. A counter updated under a wrong condition; hardware loops are not in RV32I. No property: the
+wrap is a legitimate 32-bit decrement, and nothing distinguishes the missing guard."""
+
+[bug.887]
+class = 8
+also = [3]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 3
+contexts = ["FPU"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = ["atomic-actions"]
+rationale = """cv32e40p_ex_stage.sv suppresses apu_valid when the ALU owns the write port and memorizes the FP result
+(apu_rvalid_q) to write it later; the suppress and memorize conditions are separate copies of one predicate. A
+recent change (commit c493675) used (data_req_i || data_rvalid_i) && regfile_alu_we_i to suppress but only
+data_req_i && regfile_alu_we_i to memorize, so with a load response and an ALU write in the cycle the FP result
+arrived, the result was neither written nor saved; apu_busy stayed high and the core deadlocked. The fix makes the
+memorize condition match. A dropped transaction from a hand-written skid register; out of scope (no FPU or second
+writer in RV32I). atomic-actions reduces it: as a rule guarded on port availability that dequeues a captured result
+only when it fires, write and retain can't disagree. Still reduced, not prevented, because the APU's result has no
+ready signal, so some always-firing capture logic must still be written."""
+
+[bug.889]
+class = 7
+also = [3]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 3
+contexts = ["FPU"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = ["pipeline-control"]
+rationale = """A multicycle FPU write-back took register-file port B in the cycle an addi was to write it, pushing
+the addi's write-back one cycle later; the following jalr, which reads rs1 in ID, neither saw the delayed value
+forwarded nor stalled, and jumped to the old x16. The fix suppresses the FPU write-back (giving the ALU the port)
+when a JALR in decode depends on the ALU write (ctrl_transfer_insn_in_dec == BRANCH_JALR && regfile_alu_we_i).
+Write-port contention delaying a write-back exists only with a second, variable-latency writer; out of scope.
+pipeline-control reduces it: bypass and stall derived from register writes would track the delayed write instead of
+assuming the fixed ALU write-back timing. Not prevented, for the same reason as #722."""
+
+[bug.901]
+class = 13
+also = []
+impact = "quality"
+found_by = "lint"
+triggers = 0
+contexts = ["FPU"]
+cross_module = false
+in_scope = true
+prevented_by = ["no-latches"]
+reduced_by = []
+rationale = """The #722 fix added an OP_A_CURRPC arm to an always_comb dependency-check case in
+cv32e40p_id_stage.sv that assigned apu_read_regs[0]/apu_read_regs_valid[0] only under if (JALR), with no else, so
+synthesis inferred latches (holding a stale valid could add false stalls). The fix adds the else assigning
+valid = 0. A language that requires combinational values to be fully assigned or latches to be explicit
+(no-latches) rejects this. In scope: any RV32I decode or control case can leave an output unassigned."""

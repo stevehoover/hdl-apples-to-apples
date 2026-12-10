@@ -1,0 +1,89 @@
+[undefined]
+mutation = "ring.x line 41: `let exits = valid && ...` -> `let exits = vaild && ...`"
+bug_line = 41
+stage = "compiler"
+cites = "source"
+reported_line = 41
+level = 3
+message = """
+/tmp/diag/xls/undefined/ring/xls/ring.x:41:25-41:30
+0039:             let pkt = if up.valid { up.pkt } else { input };
+0040:             let valid = up.valid || in_valid;
+0041:             let exits = vaild && pkt.dest == i as uN[DW];
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^---^ ParseError: Cannot find a definition for name: "vaild"
+0042:             // END-CORE
+0043:             send_if(tok, self.outs[i], exits, pkt.data);
+"""
+note = "Reported by ir_converter_main's parser (names resolve while parsing, hence \"ParseError\"), with context lines; no suggestion. Then repeated as \"Error: INVALID_ARGUMENT: ...\" followed by a ~25-line C++ \"Source Location Trace\" of XLS's own parser.cc. Instant."
+
+[width]
+mutation = "ring.x line 41: `pkt.dest == i as uN[DW]` -> `pkt.data == i as uN[DW]` (the 16-bit data compared with the 2-bit stop index; packets are forwarded whole)"
+bug_line = 41
+stage = "compiler"
+cites = "source"
+reported_line = 41
+level = 3
+message = """
+/tmp/diag/xls/width/ring/xls/ring.x:41:51-41:57
+0039:             let pkt = if up.valid { up.pkt } else { input };
+0040:             let valid = up.valid || in_valid;
+0041:             let exits = valid && pkt.data == i as uN[DW];
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^----^ TypeInferenceError: size mismatch: uN[2] vs. uN[16]
+0042:             // END-CORE
+0043:             send_if(tok, self.outs[i], exits, pkt.data);
+"""
+note = "DSLX requires equal widths for ==. Two more spans follow (the struct's `data: uN[W]` field, line 10, and `pkt.data`, line 41), then the error repeated with an unreadable binary status_payload and a ~20-line C++ source location trace."
+
+[syntax]
+mutation = "ring.x line 39: the `}` closing the `else` block removed (`else { input };` -> `else { input;`)"
+bug_line = 39
+stage = "compiler"
+cites = "source"
+reported_line = 41
+level = 2
+message = """
+/tmp/diag/xls/syntax/ring/xls/ring.x:41:34-41:37
+0039:             let pkt = if up.valid { up.pkt } else { input;
+0040:             let valid = up.valid || in_valid;
+0041:             let exits = valid && pkt.dest == i as uN[DW];
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^-^ ParseError: Cannot find a definition for name: "pkt"
+0042:             // END-CORE
+0043:             send_if(tok, self.outs[i], exits, pkt.data);
+"""
+note = "Misleading: the unclosed `else` block swallows the following statements, so `pkt` (whose `let` is still being parsed) is reported undefined 2 lines below; nothing mentions a missing `}`. The context lines happen to show the bug's line. Followed by a C++ source location trace."
+
+[paren]
+mutation = "ring.x line 35: `regs[(i + N - u32:1) % N]` -> `regs[(i + N - u32:1 % N]` (the closing `)` deleted)"
+bug_line = 35
+stage = "compiler"
+cites = "source"
+reported_line = 35
+level = 3
+message = """
+/tmp/diag2/xls/paren/ring/xls/ring.x:35:45-35:46
+0033:         let regs = read(self.regs);
+0034:         let next = unroll_for! (i, next): (u32, Slot<DW, W>[N]) in u32:0..N {
+0035:             let up = regs[(i + N - u32:1 % N];
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^ ParseError: Expected ')' for construct starting with '(' @ /tmp/diag2/xls/paren/ring/xls/ring.x:35:27-35:28, got ']': Expected ')' at end of parenthesized expression
+0036:             // The ring has priority: the local input is received (in_ready) iff nothing arrives.
+0037:             let (tok, input, in_valid) =
+"""
+note = "Names the missing `)` and where its `(` opened (35:27), at the `]` that ended the expression. Then repeated as \"Error: INVALID_ARGUMENT: ...\" with a ~35-line C++ \"Source Location Trace\" of XLS's parser. Instant."
+
+[multiple]
+mutation = "ring.x: `let valid = in_valid;` added after line 40 (line 41 in the mutated file), a second binding of `valid`"
+bug_line = 41
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "Legal in DSLX: the second `let` shadows the first. ir_converter_main (which treats warnings as errors) says nothing: DSLX's unused_definition warning doesn't fire for the dead first binding, even with --enable_warnings=unused_definition (tried with parse_and_typecheck_dslx_main). Verilator -Wall gives the same 2 warnings as without the bug, and Yosys `check` is clean. The testbench fails."
+
+[loop]
+mutation = "ring.x line 35: `regs[...]` -> `next[...]` (the unroll_for accumulator, holding this cycle's updates from the stops before, instead of the proc state)"
+bug_line = 35
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "No loop results, nor can one in DSLX, whose dataflow is acyclic: stop 0 reads the accumulator's initial value (stop 3's register), so the stops chain combinationally from 0 to 3. Silent everywhere (the same lint as without the bug, Yosys `check` clean); the testbench fails."

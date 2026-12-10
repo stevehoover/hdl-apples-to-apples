@@ -1,0 +1,195 @@
+// The UART (../SPEC.md) in Silice: always blocks, not an algorithm. Both directions act only on baud ticks, which
+// can come every cycle (divisor 1), and must start the next frame, or the next bit, in the very cycle of the tick.
+// An algorithm's control flow costs cycles of its own (entering a loop, returning to an enclosing one), so the state
+// machines are written out with state variables, as Silice's own UART (projects/common/uart.si) does. (`++:` counts
+// cycles, while here bits last 16 ticks of a runtime divisor.)
+
+// BEGIN-COMPONENT
+// An 8-entry FIFO, as wide as `din`. `push` is ignored when full and `pop` when empty; decisions use the state at
+// the start of the cycle. The outputs are combinational, `output(!)` rather than `output!` to skip Silice's
+// combinational-loop check, which otherwise reports a false loop through the instance (the parent's `pop` depends
+// on `empty`).
+unit fifo(
+  input  uint1 push, input auto din, input uint1 pop,
+  output(!) uint1 full, output(!) uint1 empty, output(!) sameas(din) dout
+) {
+  // BEGIN-CORE
+  uint$widthof('din')$ entries[8] = uninitialized;
+  uint4 wr = 0;  // Write and read pointers, with a wrap bit to tell full from empty.
+  uint4 rd = 0;
+  always {
+    full  = wr == {~rd[3,1], rd[0,3]};
+    empty = wr == rd;
+    dout  = entries[rd[0,3]];
+    if (push & ~full) {
+      entries[wr[0,3]] = din;
+      wr = wr + 1;
+    }
+    if (pop & ~empty) {
+      rd = rd + 1;
+    }
+  }
+  // END-CORE
+}
+
+// BEGIN-CORE
+// Transmitter and receiver states.
+$$Idle, Start, Data, Parity, Stop = 0, 1, 2, 3, 4
+// END-CORE
+
+unit uart(
+  input  uint16 divisor, input uint4 data_bits, input uint2 parity, input uint1 stop_bits,
+  input  uint1 tx_valid, input uint9 tx_data, output! uint1 tx_ready,
+  output uint1 txd = 1,
+  input  uint1 rxd,
+  output! uint1 rx_valid, output! uint9 rx_data, output! uint1 rx_parity_error, output! uint1 rx_framing_error,
+  input  uint1 rx_ready,
+  output uint1 rx_overrun = 0
+) {
+  // BEGIN-CORE
+  uint16 prescaler = 0;
+
+  // Transmitter: its state, the tick within the bit, the data or stop bit's index, the data bits not yet sent
+  // (shifted down) and the parity bit.
+  uint1  tx_pop = uninitialized;
+  uint1  tx_full = uninitialized;  uint1 tx_empty = uninitialized;  uint9 tx_next = uninitialized;
+  fifo txq(push <: tx_valid, din <: tx_data, pop <: tx_pop, full :> tx_full, empty :> tx_empty, dout :> tx_next);
+  uint3  tx_state = $Idle$;
+  uint4  tx_sub = uninitialized;
+  uint4  tx_bit = uninitialized;
+  uint9  tx_shift = uninitialized;
+  uint1  tx_par = uninitialized;
+
+  // Receiver: the bit (0: the start bit), the sample of it (0-15), samples 7 and 8, and the data bits so far.
+  // Completed frames enter the FIFO as {framing_error, parity_error, data}.
+  uint1  rxd1 = 1;
+  uint1  line = 1;  // rxd, synchronized.
+  uint1  rx_busy = 0;
+  uint4  rx_bit = uninitialized;
+  uint4  rx_sample = uninitialized;
+  uint2  rx_votes = uninitialized;
+  uint9  rx_d = uninitialized;
+  uint1  rx_perr = uninitialized;
+  uint1  rx_push = uninitialized;
+  uint11 rx_frame = uninitialized;
+  uint1  rx_full = uninitialized;  uint1 rx_empty = uninitialized;  uint11 rx_head = uninitialized;
+  fifo rxq(push <: rx_push, din <: rx_frame, pop <: rx_ready, full :> rx_full, empty :> rx_empty, dout :> rx_head);
+
+  always {
+    uint1 tick = prescaler == divisor - 1;
+    prescaler  = tick ? 0 : prescaler + 1;
+
+    // ==== Transmitter
+    // A frame starts at a tick, from idle or back to back at the end of the last stop bit.
+    tx_pop = tick & ~tx_empty & ((tx_state == $Idle$) | ((tx_state == $Stop$) & (tx_sub == 15) & (tx_bit == stop_bits)));
+    if (tx_pop) {
+      tx_state = $Start$;
+      tx_sub   = 0;
+      tx_shift = tx_next;
+      tx_par   = ^(tx_next & ((1 << data_bits) - 1)) ^ (parity == 2);
+      txd      = 0;
+    } else {
+      if (tick & (tx_state != $Idle$)) {
+        if (tx_sub == 15) {
+          switch (tx_state) {
+            case $Start$: {
+              tx_state = $Data$;
+              tx_bit   = 0;
+              txd      = tx_shift[0,1];
+            }
+            case $Data$: {
+              if (tx_bit == data_bits - 1) {
+                tx_state = (parity == 0) ? $Stop$ : $Parity$;
+                tx_bit   = 0;
+                txd      = (parity == 0) | tx_par;
+              } else {
+                tx_bit   = tx_bit + 1;
+                tx_shift = tx_shift >> 1;
+                txd      = tx_shift[0,1];
+              }
+            }
+            case $Parity$: {
+              tx_state = $Stop$;
+              txd      = 1;
+            }
+            case $Stop$: {
+              if (tx_bit == stop_bits) { tx_state = $Idle$; } else { tx_bit = tx_bit + 1; }
+            }
+            default: { }
+          }
+        }
+        tx_sub = tx_sub + 1;
+      }
+    }
+    tx_ready = ~tx_full;
+
+    // ==== Receiver
+    // The bit's value at sample 9: the majority of samples 7, 8 and 9.
+    uint1 v  = (rx_votes[0,1] & rx_votes[1,1]) | (line & (rx_votes[0,1] | rx_votes[1,1]));
+    rx_push  = 0;
+    rx_frame = {~v, rx_perr, rx_d};
+    if (tick) {
+      if (~rx_busy) {
+        if (~line) {  // Sample 0 of the start bit.
+          rx_busy   = 1;
+          rx_bit    = 0;
+          rx_sample = 0;
+          rx_d      = 0;
+          rx_perr   = 0;
+        }
+      } else {
+        if (rx_sample == 15) {
+          rx_bit = rx_bit + 1;
+        }
+        rx_sample = rx_sample + 1;
+        if (rx_sample == 7 | rx_sample == 8) {
+          rx_votes = {line, rx_votes[1,1]};
+        }
+        if (rx_sample == 9) {
+          if (rx_bit == 0) {
+            rx_busy = ~v;  // A 1: a glitch, not a start bit.
+          } else {
+            if (rx_bit <= data_bits) {
+              rx_d = rx_d | (v << (rx_bit - 1));  // (The word under one enable, not a bit's.)
+            } else {
+              if (parity != 0 & rx_bit == data_bits + 1) {
+                rx_perr = v ^ ^rx_d ^ (parity == 2);
+              } else {  // The first stop bit: the frame is complete.
+                rx_busy = 0;
+                rx_push = 1;
+              }
+            }
+          }
+        }
+      }
+    }
+    rx_overrun = rx_push & rx_full;
+    rx_valid   = ~rx_empty;
+    // The synchronizer, last: the receiver above sees its registers' values from the start of the cycle.
+    line = rxd1;
+    rxd1 = rxd;
+    // END-CORE
+    rx_data          = rx_head[0,9];
+    rx_parity_error  = rx_head[9,1];
+    rx_framing_error = rx_head[10,1];
+    // BEGIN-CORE
+  }
+  // END-CORE
+}
+// END-COMPONENT
+
+// The testbench's module: the host framework (uart_dut.framework.v) makes main's ports matching these pins its own.
+$$pin.divisor = 16 pin.data_bits = 4 pin.parity = 2 pin.stop_bits = 1 pin.tx_valid = 1 pin.tx_data = 9
+$$pin.tx_ready = 1 pin.txd = 1 pin.rxd = 1 pin.rx_valid = 1 pin.rx_data = 9 pin.rx_parity_error = 1
+$$pin.rx_framing_error = 1 pin.rx_ready = 1 pin.rx_overrun = 1
+unit main(
+  input  uint16 divisor, input uint4 data_bits, input uint2 parity, input uint1 stop_bits,
+  input  uint1 tx_valid, input uint9 tx_data, output! uint1 tx_ready,
+  output uint1 txd,
+  input  uint1 rxd,
+  output! uint1 rx_valid, output! uint9 rx_data, output! uint1 rx_parity_error, output! uint1 rx_framing_error,
+  input  uint1 rx_ready,
+  output uint1 rx_overrun
+) {
+  uart u(<:auto:>);
+}

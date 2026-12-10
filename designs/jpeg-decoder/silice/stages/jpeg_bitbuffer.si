@@ -1,0 +1,57 @@
+// core_jpeg's jpeg_bitbuffer: the scan's bytes into an eight-byte circular buffer, and its next 32 bits out, from
+// any bit position: the decoder consumes a Huffman code and its coefficient's bits (up to 31) at once. Output is
+// valid with at least 32 bits buffered, or any after the scan's end. (The original's unused ports are left out.)
+
+// BEGIN-COMPONENT
+// BEGIN-CORE
+// BEGIN-STITCH
+unit jpeg_bitbuffer(
+  input   uint1  img_start_i,     // Empties the buffer.
+  input   uint1  inport_valid_i,
+  input   uint8  inport_data_i,
+  input   uint1  inport_last_i,   // The scan has ended (with no byte).
+  input   uint6  outport_pop_i,   // Bits consumed (when valid).
+  output(!) uint1 inport_accept_o,
+  output(!) uint1 outport_valid_o,
+  output(!) uint32 outport_data_o // The next 32 bits, the first in bit 31.
+) {
+  // END-STITCH
+  uint8 ram[8] = uninitialized;
+  uint6 wr_ptr = 0;  // In bits: byte [3, 3], bit [0, 3].
+  uint6 rd_ptr = 0;
+  uint7 count  = 0;  // Bits buffered.
+  uint1 drain  = 0;  // The scan has ended.
+
+  always {
+    // (With sequential semantics, all is computed from the registers' current values before they're updated, last.)
+    inport_accept_o = count <= 56;
+    outport_valid_o = (count >= 32) | (drain & (count != 0));
+    uint1 push = inport_valid_i & inport_accept_o;
+    uint1 pop  = outport_valid_o & (outport_pop_i != 0);
+
+    // The five bytes from the read pointer's, shifted to its bit.
+$$for k = 0, 4 do
+    uint3 at$k$ = rd_ptr[3, 3] + $k$;
+$$end
+    uint40 window  = {ram[at0], ram[at1], ram[at2], ram[at3], ram[at4]};
+    uint40 aligned = window << rd_ptr[0, 3];
+    outport_data_o = aligned[8, 32];
+
+    if (img_start_i) {
+      wr_ptr = 0;
+      rd_ptr = 0;
+      count  = 0;
+      drain  = 0;
+    } else {
+      if (push) {
+        ram[wr_ptr[3, 3]] = inport_data_i;
+        wr_ptr = wr_ptr + 8;
+      }
+      if (pop) { rd_ptr = rd_ptr + outport_pop_i; }
+      if (push | pop) { count = count + (push ? 8 : 0) - (pop ? outport_pop_i : 0); }
+      if (inport_last_i) { drain = 1; }
+    }
+  }
+}
+// END-CORE
+// END-COMPONENT

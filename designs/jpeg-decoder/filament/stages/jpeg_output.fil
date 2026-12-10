@@ -1,0 +1,338 @@
+// core_jpeg's jpeg_output (../../../jpeg-output/SPEC.md) in Filament: the jpeg-output design's
+// (../../../jpeg-output/filament/), copied as a team reuses its own modules, here a sub-block of ../jpeg_core.fil.
+// Changes: JpegOutput is no longer the #[toplevel] (nor wrapped by an adapter); its helpers Is, DataReg, CtlReg,
+// Count, Decode, Pick and Ram are common.fil's (Filament's component names are global); and the code-tier markers: its
+// interface and its outputs' wiring are stitching.
+//
+// As the SystemVerilog design (whose header describes the stage, and whose comments note the original's quirks, marked
+// "Original:"): three block buffers (OutputBuffer, for Y and both chromas) and an id FIFO (Fifo), with the control,
+// color conversion and output in the top. Filament has no memories (language or library) and its library no FIFO, so
+// a RAM is a bundle of registers (Ram), the same netlist as an array mapped to flip-flops; Ram and Fifo are marked
+// library code (their uses, stitching).
+//
+// As in this repo's other Filament designs (../../../../toolchains/filament/README.md "Why the ring's timing isn't in
+// its types"), every signal is in the one-cycle interval ['G, 'G+1] of an invocation that recurs every cycle and
+// state is in ContPrev registers, so the timeline types check widths and structure, not timing. Reset
+// (ContPrev[W, 1]) and an image start clear control state (CtlReg); RAMs and data registers (DataReg) aren't reset,
+// as SV's, except that Filament's registers all have a reset: ContPrev[W, 0] resets to 'x, which synthesis drops but
+// RTL simulation sees (a reset clobbers RAM contents). No register resets to 1, so idle_o is held complemented.
+// BEGIN-COMPONENT
+import "primitives/core.fil";
+import "common.fil";
+
+// BEGIN-CORE
+// in >= V.
+comp AtLeast[W, V]<'G: 1>(in: ['G, 'G+1] W) -> (out: ['G, 'G+1] 1) where W > 0 {
+   value := new Const[W, V]<'G>();
+   ge := new Gte[W]<'G>(in, value.out);
+   out = ge.out;
+}
+
+// The value v (signed) clamped to 0-255.
+comp Saturate<'G: 1>(v: ['G, 'G+1] 32) -> (out: ['G, 'G+1] 8) {
+   neg := new Select[32, 31]<'G>(v);
+   max := new Const[32, 255]<'G>();
+   big := new Gt[32]<'G>(v, max.out);  // (Or negative.)
+   low := new Slice[32, 7, 0]<'G>(v);
+   zero := new Const[8, 0]<'G>();
+   ones := new Const[8, 255]<'G>();
+   high := new Mux[8]<'G>(big.out, ones.out, low.out);
+   s := new Mux[8]<'G>(neg.out, zero.out, high.out);
+   out = s.out;
+}
+
+// x * C (in 1/4096ths), rounded down.
+comp Scale[C]<'G: 1>(x: ['G, 'G+1] 32) -> (out: ['G, 'G+1] 32) {
+   c := new Const[32, C]<'G>();
+   p := new MultComb[32]<'G>(x, c.out);
+   twelve := new Const[32, 12]<'G>();
+   s := new ArithShiftRight[32]<'G>(p.out, twelve.out);
+   out = s.out;
+}
+
+// A block buffer: a RAM of 2^B 64-sample blocks, each sample written at its position in the block that the write
+// count has reached, and read out in order (raster order; for 4:2:0 chroma, an MCU's pixels in turn) through an
+// output stage: the RAM's registered read and a skid register, which keeps a sample offered but not taken.
+// BEGIN-STITCH
+comp OutputBuffer[B, CHROMA]<'G: 1>(
+   flush: ['G, 'G+1] 1,      // (An image start.)
+   upsample: ['G, 'G+1] 1,   // 4:2:0 chroma read order (and levels in pixels).
+   push: ['G, 'G+1] 1,
+   push_idx: ['G, 'G+1] 6,   // The sample's position in its block.
+   push_data: ['G, 'G+1] 32,
+   pop: ['G, 'G+1] 1,
+) -> (
+   data: ['G, 'G+1] 32,      // The next sample (or, if there's none, the RAM's last read).
+   level: ['G, 'G+1] 32,     // Samples written and not yet popped (4:2:0 chroma: pixels, four per sample).
+) where B > 1, CHROMA < 2 {
+   // END-STITCH
+   one := new Const[1, 1]<'G>();
+   zero := new Const[1, 0]<'G>();
+
+   // The level: 32 bits, as the original's, since after an image's last pixel a 4:2:0 chroma level grows unbounded.
+   one32 := new Const[32, 1]<'G>();
+   four := new Const[32, 4]<'G>();
+   zero32 := new Const[32, 0]<'G>();
+   pixels := new Mux[32]<'G>(upsample, four.out, one32.out);
+   added := new Mux[32]<'G>(push, pixels.out, zero32.out);
+   popped := new And[1]<'G>(pop, valid.out);
+   removed := new ZeroExtend[1, 32]<'G>(popped.out);
+   plus := new Add[32]<'G>(lvl.out, added.out);
+   lvl_next := new Sub[32]<'G>(plus.out, removed.out);
+   changed := new Or[1]<'G>(push, popped.out);
+   lvl := new CtlReg[32]<'G>(flush, changed.out, lvl_next.out);
+
+   // A read is taken (the address advances) when there's a sample to read and the output stage is free or being
+   // popped. (Original: a chroma buffer reads while its level counts more than one sample, including the one in its
+   // output stage; the Y buffer while its write count is ahead of its reads.)
+   wr_ptr := new Count[B+6]<'G>(flush, push);
+   rd_ptr := new Count[B+6]<'G>(flush, advance.out);
+   bundle read_ok: ['G, 'G+1] 1;
+   if CHROMA == 1 {
+      several := new Gt[32]<'G>(lvl.out, one32.out);
+      read_ok = several.out;
+   } else {
+      unread := new Neq[B+6]<'G>(wr_ptr.out, rd_ptr.out);
+      read_ok = unread.out;
+   }
+   not_valid := new Not[1]<'G>(valid.out);
+   free := new Or[1]<'G>(not_valid.out, pop);
+   advance := new And[1]<'G>(read_ok, free.out);
+
+   // 4:2:0 chroma: pixel p of an MCU (in Y block p[7:6], row p[5:3], column p[2:0]) reads row {p[7], p[5:4]} and
+   // column {p[6], p[2:1]} of the chroma block in slot mcu, which advances every 256 pixels. up_addr holds the next
+   // read's position. (Original: a flush doesn't clear it, so an image's first read can use the last's.)
+   pix := new Count[8]<'G>(flush, advance.out);
+   mcu_end := new Is[8, 255]<'G>(pix.out);
+   next_mcu := new And[1]<'G>(advance.out, mcu_end.out);
+   mcu := new Count[B]<'G>(flush, next_mcu.out);
+   one8 := new Const[8, 1]<'G>();
+   p := new Add[8]<'G>(pix.out, one8.out);
+   p7 := new Select[8, 7]<'G>(p.out);
+   p6 := new Select[8, 6]<'G>(p.out);
+   p54 := new Slice[8, 5, 4]<'G>(p.out);
+   p21 := new Slice[8, 2, 1]<'G>(p.out);
+   row := new Concat[1, 2]<'G>(p7.out, p54.out);
+   col := new Concat[1, 2]<'G>(p6.out, p21.out);
+   chroma_pos := new Concat[3, 3]<'G>(row.out, col.out);
+   up_addr := new CtlReg[6]<'G>(zero.out, advance.out, chroma_pos.out);
+
+   // The RAM: written whenever a sample comes (a flush doesn't stop it), and read every cycle, registered.
+   // (Original: the read isn't held, and a pop with no sample shows it.)
+   wr_blk := new Slice[B+6, B+5, 6]<'G>(wr_ptr.out);
+   wr_addr := new Concat[B, 6]<'G>(wr_blk.out, push_idx);
+   up_rd_addr := new Concat[B, 6]<'G>(mcu.out, up_addr.out);
+   rd_addr := new Mux[B+6]<'G>(upsample, up_rd_addr.out, rd_ptr.out);
+   // BEGIN-STITCH
+   ram := new Ram[32, B+6]<'G>(push, wr_addr.out, push_data, rd_addr.out);
+   // END-STITCH
+   rd_data := new ContPrev[32, 0]<'G>(ram.out);
+
+   // The output stage: the sample read (if a read was taken), or the skid register's, which takes a read sample
+   // that isn't popped and holds it until it is.
+   rd_valid := new CtlReg[1]<'G>(flush, one.out, advance.out);
+   not_pop := new Not[1]<'G>(pop);
+   kept := new And[1]<'G>(valid.out, not_pop.out);
+   skid := new CtlReg[1]<'G>(flush, one.out, kept.out);
+   not_skid := new Not[1]<'G>(skid.out);
+   fresh := new And[1]<'G>(rd_valid.out, not_skid.out);
+   catch := new And[1]<'G>(fresh.out, not_pop.out);
+   skid_data := new DataReg[32]<'G>(catch.out, rd_data.prev);
+   valid := new Or[1]<'G>(rd_valid.out, skid.out);
+   offered := new Mux[32]<'G>(skid.out, skid_data.out, rd_data.prev);
+   // BEGIN-STITCH
+   data = offered.out;
+   level = lvl.out;
+   // END-STITCH
+}
+
+// A FIFO of 2^K W-bit values (pushes when full are dropped), its head readable even when empty. Its storage is a Ram,
+// written except during a flush, as SV's (also not during reset, which Filament's code can't see, but a reset clobbers
+// the Ram anyway).
+// BEGIN-LIBRARY
+comp Fifo[W, K]<'G: 1>(
+   flush: ['G, 'G+1] 1,
+   push: ['G, 'G+1] 1,
+   in: ['G, 'G+1] W,
+   pop: ['G, 'G+1] 1,
+) -> (
+   valid: ['G, 'G+1] 1,
+   head: ['G, 'G+1] W,
+) where W > 0, K > 0 {
+   let N = pow2(K);
+   full := new Is[K+1, N]<'G>(count.out);
+   not_full := new Not[1]<'G>(full.out);
+   pushed := new And[1]<'G>(push, not_full.out);
+   empty := new Is[K+1, 0]<'G>(count.out);
+   not_empty := new Not[1]<'G>(empty.out);
+   popped := new And[1]<'G>(pop, not_empty.out);
+   wr_ptr := new Count[K]<'G>(flush, pushed.out);
+   rd_ptr := new Count[K]<'G>(flush, popped.out);
+   one := new Const[K+1, 1]<'G>();
+   up := new Add[K+1]<'G>(count.out, one.out);
+   down := new Sub[K+1]<'G>(count.out, one.out);
+   next := new Mux[K+1]<'G>(pushed.out, up.out, down.out);
+   changed := new Xor[1]<'G>(pushed.out, popped.out);
+   count := new CtlReg[K+1]<'G>(flush, changed.out, next.out);
+   not_flush := new Not[1]<'G>(flush);
+   write := new And[1]<'G>(pushed.out, not_flush.out);
+   valid = not_empty.out;
+   head = mem.out;
+   // END-LIBRARY
+   // BEGIN-STITCH
+   mem := new Ram[W, K]<'G>(write.out, wr_ptr.out, in, rd_ptr.out);
+   // END-STITCH
+}
+
+// BEGIN-STITCH
+comp JpegOutput<'G: 1>(
+   img_start_i: ['G, 'G+1] 1,
+   img_width_i: ['G, 'G+1] 16,
+   img_height_i: ['G, 'G+1] 16,
+   img_mode_i: ['G, 'G+1] 2,
+   inport_valid_i: ['G, 'G+1] 1,
+   inport_data_i: ['G, 'G+1] 32,
+   inport_idx_i: ['G, 'G+1] 6,
+   inport_id_i: ['G, 'G+1] 32,
+   outport_accept_i: ['G, 'G+1] 1,
+) -> (
+   inport_accept_o: ['G, 'G+1] 1,
+   outport_valid_o: ['G, 'G+1] 1,
+   outport_width_o: ['G, 'G+1] 16,
+   outport_height_o: ['G, 'G+1] 16,
+   outport_pixel_x_o: ['G, 'G+1] 16,
+   outport_pixel_y_o: ['G, 'G+1] 16,
+   outport_pixel_r_o: ['G, 'G+1] 8,
+   outport_pixel_g_o: ['G, 'G+1] 8,
+   outport_pixel_b_o: ['G, 'G+1] 8,
+   idle_o: ['G, 'G+1] 1,
+) {
+   // END-STITCH
+   // Modes: 0 monochrome, 1 4:4:4, 2 4:2:0, 3 unsupported. A block id: its kind in bits 31:30 (0 Y, 1 Cb, 2 Cr, 3
+   // end of image: the blocks after an image's last), its position in blocks, y in 29:16 and x in 15:0.
+   zero := new Const[1, 0]<'G>();
+   mono := new Is[2, 0]<'G>(img_mode_i);
+   ycc444 := new Is[2, 1]<'G>(img_mode_i);
+   upsample := new Is[2, 2]<'G>(img_mode_i);
+
+   // Samples go to their kind's buffer, end-of-image blocks' to all three; each Y block's id, with its first sample,
+   // to the FIFO.
+   in_kind := new Slice[32, 31, 30]<'G>(inport_id_i);
+   in_y := new Is[2, 0]<'G>(in_kind.out);
+   in_cb := new Is[2, 1]<'G>(in_kind.out);
+   in_cr := new Is[2, 2]<'G>(in_kind.out);
+   in_eoi := new Is[2, 3]<'G>(in_kind.out);
+   to_y := new Or[1]<'G>(in_y.out, in_eoi.out);
+   to_cb := new Or[1]<'G>(in_cb.out, in_eoi.out);
+   to_cr := new Or[1]<'G>(in_cr.out, in_eoi.out);
+   push_y := new And[1]<'G>(inport_valid_i, to_y.out);
+   push_cb := new And[1]<'G>(inport_valid_i, to_cb.out);
+   push_cr := new And[1]<'G>(inport_valid_i, to_cr.out);
+   first := new Is[6, 0]<'G>(inport_idx_i);
+   push_id := new And[1]<'G>(push_y.out, first.out);
+
+   // BEGIN-STITCH
+   y := new OutputBuffer[3, 0]<'G>(img_start_i, zero.out, push_y.out, inport_idx_i, inport_data_i, pop.out);
+   cb := new OutputBuffer[2, 1]<'G>(img_start_i, upsample.out, push_cb.out, inport_idx_i, inport_data_i, pop.out);
+   cr := new OutputBuffer[2, 1]<'G>(img_start_i, upsample.out, push_cr.out, inport_idx_i, inport_data_i, pop.out);
+   ids := new Fifo[32, 3]<'G>(img_start_i, push_id.out, inport_id_i, pop_id.out);  // The oldest Y block's: being output.
+   // END-STITCH
+
+   // Blocks are taken while there's room for two more Y blocks and a chroma block's worth of 4:2:0 pixels, and
+   // always once idle. (Original: the Cr level stands for both chroma buffers'.)
+   y_max := new Const[32, 384]<'G>();
+   cr_max := new Const[32, 128]<'G>();
+   y_room := new Lte[32]<'G>(y.level, y_max.out);
+   cr_room := new Lte[32]<'G>(cr.level, cr_max.out);
+   room := new And[1]<'G>(y_room.out, cr_room.out);
+   accept := new Or[1]<'G>(room.out, idle.out);
+
+   // Read-out: a block's 64 pixels (pix), one per cycle that the output register is free, from when it's buffered
+   // (4:2:0: its whole MCU, for the first of the MCU's four Y blocks, counted by quad). (Original: an unsupported
+   // mode waits as 4:2:0 does.)
+   not_valid := new Not[1]<'G>(valid.out);
+   out_free := new Or[1]<'G>(not_valid.out, outport_accept_i);
+   pop := new And[1]<'G>(active.out, out_free.out);
+   block_end := new Is[6, 63]<'G>(pix.out);
+   pop_id := new And[1]<'G>(pop.out, block_end.out);
+   pix := new Count[6]<'G>(img_start_i, pop.out);
+   next_quad := new And[1]<'G>(pop_id.out, upsample.out);
+   quad := new Count[2]<'G>(img_start_i, next_quad.out);
+   y64 := new AtLeast[32, 64]<'G>(y.level);
+   cb64 := new AtLeast[32, 64]<'G>(cb.level);
+   cr64 := new AtLeast[32, 64]<'G>(cr.level);
+   y256 := new AtLeast[32, 256]<'G>(y.level);
+   cb256 := new AtLeast[32, 256]<'G>(cb.level);
+   cr256 := new AtLeast[32, 256]<'G>(cr.level);
+   y_cb64 := new And[1]<'G>(y64.out, cb64.out);
+   all64 := new And[1]<'G>(y_cb64.out, cr64.out);
+   y_cb256 := new And[1]<'G>(y256.out, cb256.out);
+   all256 := new And[1]<'G>(y_cb256.out, cr256.out);
+   first_quad := new Is[2, 0]<'G>(quad.out);
+   later_quad := new Not[1]<'G>(first_quad.out);
+   mcu_ready := new Or[1]<'G>(later_quad.out, all256.out);
+   color_ready := new Mux[1]<'G>(ycc444.out, all64.out, mcu_ready.out);
+   ready := new Mux[1]<'G>(mono.out, y64.out, color_ready.out);
+   not_active := new Not[1]<'G>(active.out);
+   activate := new And[1]<'G>(not_active.out, ready.out);  // (Or deactivate after a block's last pixel.)
+   active_change := new Or[1]<'G>(not_active.out, pop_id.out);
+   active := new CtlReg[1]<'G>(img_start_i, active_change.out, activate.out);
+
+   // Color conversion (JFIF YCbCr to RGB, coefficients in 1/4096ths; samples are centered on 0), saturated.
+   c128 := new Const[32, 128]<'G>();
+   luma := new Add[32]<'G>(c128.out, y.data);
+   cr_r := new Scale[5743]<'G>(cr.data);   // 1.402 Cr
+   cb_g := new Scale[1410]<'G>(cb.data);   // 0.34414 Cb
+   cr_g := new Scale[2925]<'G>(cr.data);   // 0.71414 Cr
+   cb_b := new Scale[7258]<'G>(cb.data);   // 1.772 Cb
+   r := new Add[32]<'G>(luma.out, cr_r.out);
+   g_cb := new Sub[32]<'G>(luma.out, cb_g.out);
+   g := new Sub[32]<'G>(g_cb.out, cr_g.out);
+   b := new Add[32]<'G>(luma.out, cb_b.out);
+   r_mono := new Mux[32]<'G>(mono.out, luma.out, r.out);
+   g_mono := new Mux[32]<'G>(mono.out, luma.out, g.out);
+   b_mono := new Mux[32]<'G>(mono.out, luma.out, b.out);
+   r_sat := new Saturate<'G>(r_mono.out);
+   g_sat := new Saturate<'G>(g_mono.out);
+   b_sat := new Saturate<'G>(b_mono.out);
+
+   // The output pixel, registered as it's popped (at its block's position x 8, plus its column and row), valid
+   // unless it's an end-of-image block's.
+   kind := new Slice[32, 31, 30]<'G>(ids.head);
+   eoi := new Is[2, 3]<'G>(kind.out);
+   not_eoi := new Not[1]<'G>(eoi.out);
+   shown := new And[1]<'G>(active.out, not_eoi.out);
+   valid := new CtlReg[1]<'G>(zero.out, out_free.out, shown.out);
+   blk_x := new Slice[32, 12, 0]<'G>(ids.head);
+   blk_y := new Slice[32, 28, 16]<'G>(ids.head);
+   col := new Slice[6, 2, 0]<'G>(pix.out);
+   row := new Slice[6, 5, 3]<'G>(pix.out);
+   x := new Concat[13, 3]<'G>(blk_x.out, col.out);
+   y_pos := new Concat[13, 3]<'G>(blk_y.out, row.out);
+   pixel_x := new DataReg[16]<'G>(pop.out, x.out);
+   pixel_y := new DataReg[16]<'G>(pop.out, y_pos.out);
+   pixel_r := new DataReg[8]<'G>(pop.out, r_sat.out);
+   pixel_g := new DataReg[8]<'G>(pop.out, g_sat.out);
+   pixel_b := new DataReg[8]<'G>(pop.out, b_sat.out);
+
+   // Idle from reset, and from when an end-of-image block is the oldest, until the next image (held complemented,
+   // busy).
+   eoi_head := new And[1]<'G>(ids.valid, eoi.out);
+   busy_change := new Or[1]<'G>(img_start_i, eoi_head.out);
+   busy := new CtlReg[1]<'G>(zero.out, busy_change.out, img_start_i);
+   idle := new Not[1]<'G>(busy.out);
+   // BEGIN-STITCH
+   inport_accept_o = accept.out;
+   outport_valid_o = valid.out;
+   outport_width_o = img_width_i;
+   outport_height_o = img_height_i;
+   outport_pixel_x_o = pixel_x.out;
+   outport_pixel_y_o = pixel_y.out;
+   outport_pixel_r_o = pixel_r.out;
+   outport_pixel_g_o = pixel_g.out;
+   outport_pixel_b_o = pixel_b.out;
+   idle_o = idle.out;
+   // END-STITCH
+}
+// END-CORE
+// END-COMPONENT

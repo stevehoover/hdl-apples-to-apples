@@ -1,0 +1,165 @@
+// core_jpeg's 2-D IDCT, jpeg_idct (../../../jpeg-idct2d/SPEC.md), in Spade. Dequantized coefficients arrive one at a
+// time, by position in their 8x8 block, and each block's 64 results leave in column-major order with the block's id:
+//
+//   coefficients -> block_buffer (4 blocks)  -> idct (rows)    -> block_buffer (2 blocks, read by column)
+//                -> idct (columns)           -> results, with the block's id from a FIFO of eight
+//
+// As in the SystemVerilog design: one generic block_buffer entity serves as both the input buffer and the transpose
+// buffer (its block count, read direction and sparseness are const generics, its value width a type parameter), and
+// idct is the jpeg-idct design's (idct_1d.spade), instantiated for rows and for columns. The id FIFO is inline.
+// Reset (and an image start) clears only control state: valids, pointers, states and the written-coefficient bits.
+// The jpeg-idct2d design's (../../../jpeg-idct2d/spade/), copied as a team reuses its own modules: a sub-block of
+// jpeg_core here, so it's `pub` without `no_mangle`, its interface and its outputs' wiring are stitching (METRICS.md
+// "Code tiers"), and the block id's type is a type parameter (the decoder's is a struct) instead of uint<32>.
+
+// BEGIN-COMPONENT
+use std::mem::clocked_memory;
+use std::mem::read_memory;
+use std::array::unfold;
+use lib::idct_1d::idct;
+
+// BEGIN-CORE
+enum ReadState { Idle, Setup, Active }
+
+// A value's line (its row; TRANSPOSE: its column) and its index in the line, from its row-major position.
+fn line_index(transpose: bool, pos: uint<6>) -> (uint<3>, uint<3>) {
+    let (row, col): (uint<3>, uint<3>) = (trunc(pos >> 3), trunc(pos));
+    if transpose { (col, row) } else { (row, col) }
+}
+
+// Blocks of 64 values, written one at a time by row-major position and read four per cycle, a row (TRANSPOSE: a
+// column) every eight cycles, in the order idct takes them (index 0-7): even-numbered values of the line at indexes
+// 0, 2, 5 and 7, odd-numbered at 1, 3, 4 and 6. BLOCKS blocks (a power of 2) are written and read in turn: a block is
+// complete at `last`, and its read-out (two cycles after it's complete and `out_ready`, then 64 cycles) frees it.
+// With SPARSE, values not written since the block was last read out read as 0. Returns whether a value is accepted
+// (the block being written isn't complete) and the read-out: valid, index and the four values.
+// BEGIN-STITCH
+entity block_buffer<#uint BLOCKS, #bool TRANSPOSE, #bool SPARSE, #uint W>(
+    clk: clock,
+    rst: bool,
+    flush: bool,
+    write: Option<(uint<6>, int<W>)>,
+    last: bool,
+    out_ready: bool,
+) -> (bool, bool, uint<3>, [int<W>; 4]) {
+    // END-STITCH
+    let clear = rst || flush;
+
+    // Blocks complete and not yet read out, and the blocks being written and read.
+    decl complete, wr_blk, rd_blk, state, rd_pos;
+    let blocks = unfold(0, fn |b| b +. 1);
+    let accept = !complete[wr_blk];
+    let active = match state { ReadState::Active => true, _ => false };
+    let reading = match state { ReadState::Idle => false, _ => true };
+    let wr_done = last && accept;
+    let rd_done = active && rd_pos == 63;
+    reg(clk) complete: [bool; BLOCKS] reset(clear: [false; BLOCKS]) = complete.zip(blocks).map(fn |(c, b)|
+        if rd_done && b == rd_blk { false } else if wr_done && b == wr_blk { true } else { c });
+    reg(clk) wr_blk: uint<{uint::bits_for(BLOCKS - 1)}> reset(clear: 0) = if wr_done { wr_blk +. 1 } else { wr_blk };
+    reg(clk) rd_blk reset(clear: 0) = if rd_done { rd_blk +. 1 } else { rd_blk };
+    reg(clk) state reset(clear: ReadState::Idle) = match state {
+        ReadState::Idle => if complete[rd_blk] && out_ready { ReadState::Setup } else { state },
+        ReadState::Setup => ReadState::Active,
+        ReadState::Active => if rd_pos == 63 { ReadState::Idle } else { state },
+    };
+    reg(clk) rd_pos: uint<6> reset(clear: 0) = if active { rd_pos +. 1 } else { rd_pos };
+
+    // Bank k holds values 2k and 2k+1 of each line, at their block, line and which of the pair they are, so that a
+    // cycle reads one from each; read (while reading a block) a cycle ahead: in Setup the first position, then each
+    // next one. Read-out position p (line p / 8, index p % 8) takes bank k's value 2k + odd.
+    let wr = write.is_some() && accept;
+    let (wr_pos, value) = write.unwrap_or_undef();
+    let (wr_line, wr_index) = line_index(TRANSPOSE, wr_pos);
+    let wr_bank: uint<2> = trunc(wr_index >> 1);
+    let wr_odd: uint<1> = trunc(wr_index);
+    let wr_addr = wr_blk `concat` wr_line `concat` wr_odd;
+    let rd_next = rd_pos +. zext(active.to_uint());
+    let rd_line: uint<3> = trunc(rd_next >> 3);
+    let rd_odd: uint<1> = trunc(rd_next ^ (rd_next >> 2));
+    let rd_addr = rd_blk `concat` rd_line `concat` rd_odd;
+    let m0: Memory<int<W>, {BLOCKS * 16}> = inst clocked_memory(clk, [(wr && wr_bank == 0, wr_addr, value)]);
+    let m1: Memory<int<W>, {BLOCKS * 16}> = inst clocked_memory(clk, [(wr && wr_bank == 1, wr_addr, value)]);
+    let m2: Memory<int<W>, {BLOCKS * 16}> = inst clocked_memory(clk, [(wr && wr_bank == 2, wr_addr, value)]);
+    let m3: Memory<int<W>, {BLOCKS * 16}> = inst clocked_memory(clk, [(wr && wr_bank == 3, wr_addr, value)]);
+    let rd = [
+        inst read_memory(m0, rd_addr), inst read_memory(m1, rd_addr),
+        inst read_memory(m2, rd_addr), inst read_memory(m3, rd_addr),
+    ];
+    reg(clk) rd_data = if reading { rd } else { rd_data };
+
+    let out = gen if SPARSE {
+        // Which values each block has had written since its last read-out, read alongside the banks.
+        let positions = unfold(0, fn |p| p +. 1);
+        let wr_at = wr_blk `concat` wr_line `concat` wr_index;
+        reg(clk) written: [bool; {BLOCKS * 64}] reset(clear: default()) = written.zip(positions).map(
+            fn |(w, p)| if wr && p == wr_at { true } else if rd_done && trunc(p >> 6) == rd_blk { false } else { w });
+        let banks: [uint<2>; 4] = [0, 1, 2, 3];
+        let rd_written = banks.map(fn |k| written[rd_blk `concat` rd_line `concat` k `concat` rd_odd]);
+        reg(clk) rd_written_q = if reading { rd_written } else { rd_written_q };
+        rd_data.zip(rd_written_q).map(fn |(d, w)| if w { d } else { 0 })
+    } else {
+        rd_data
+    };
+    (accept, active, trunc(rd_pos), out)
+    // END-CORE
+}
+
+// BEGIN-CORE
+// BEGIN-STITCH
+pub entity jpeg_idct<Id>(
+    clk_i: clock,
+    rst_i: bool,
+    img_start_i: bool,      // Empties the IDCT (held for an image's header).
+    img_end_i: bool,        // (Unused, as in the original.)
+    inport_valid_i: bool,   // A coefficient, written only if inport_accept_o.
+    inport_data_i: int<16>,
+    inport_idx_i: uint<6>,  // Its position in the block, row-major.
+    inport_eob_i: bool,     // Ends the block (with or without a coefficient), if inport_accept_o.
+    inport_id_i: Id,        // The block's id, taken at its end.
+    outport_accept_i: bool, // The consumer has space for a block: checked before each block's read-out.
+    inport_accept_o: inv bool,
+    outport_valid_o: inv bool,
+    outport_data_o: inv int<32>,
+    outport_idx_o: inv uint<6>, // Of the result, row-major (results leave column by column).
+    outport_id_o: inv Id,
+) {
+    // END-STITCH
+    // The pipeline: coefficients to rows to columns.
+    // BEGIN-STITCH
+    let coef = if inport_valid_i { Some((inport_idx_i, inport_data_i)) } else { None };
+    let (accept, row_valid, row_idx, row_data) = inst block_buffer::$<BLOCKS: 4, TRANSPOSE: false, SPARSE: true, W: _>(
+        clk_i, rst_i, img_start_i, coef, inport_eob_i, outport_accept_i,
+    );
+    let xs = inst idct::$<W: _, SHIFT: 11, TRANSPOSE: false>(clk_i, rst_i, img_start_i, row_valid, row_idx, row_data);
+    let x_last = match xs { Some((63, _)) => true, _ => false };
+    let (_, col_valid, col_idx, col_data) = inst block_buffer::$<BLOCKS: 2, TRANSPOSE: true, SPARSE: false, W: _>(
+        clk_i, rst_i, img_start_i, xs, x_last, true,  // (Never full: it drains as fast as it fills.)
+    );
+    let out = inst idct::$<W: _, SHIFT: 15, TRANSPOSE: true>(clk_i, rst_i, img_start_i, col_valid, col_idx, col_data);
+    let (out_idx, out_data) = out.unwrap_or_undef();
+    // END-STITCH
+
+    // Block ids, from each block's end of input to its last result: a FIFO of eight (pointers with a wrap bit). Ends
+    // of blocks the input buffer doesn't accept are pushed too, as in the original; when it's empty, its output is
+    // whatever its read pointer addresses. (Hand-built on the clocked_memory primitive: std::mem::fifo is dual-clock,
+    // its pointers synchronized across domains, and full one entry early.)
+    // BEGIN-LIBRARY
+    let clear = rst_i || img_start_i;
+    decl id_wr, id_rd;
+    let push = !clear && inport_eob_i && id_wr != id_rd ^ 8;
+    let pop = out.is_some() && out_idx == 63 && id_wr != id_rd;
+    reg(clk_i) id_wr: uint<4> reset(clear: 0) = if push { id_wr +. 1 } else { id_wr };
+    reg(clk_i) id_rd: uint<4> reset(clear: 0) = if pop { id_rd +. 1 } else { id_rd };
+    let ids: Memory<Id, 8> = inst clocked_memory(clk_i, [(push, trunc(id_wr), inport_id_i)]);
+    set outport_id_o = inst read_memory(ids, trunc(id_rd));
+    // END-LIBRARY
+
+    // BEGIN-STITCH
+    set inport_accept_o = accept;
+    set outport_valid_o = out.is_some();
+    set outport_data_o = out_data;
+    set outport_idx_o = out_idx;
+    // END-STITCH
+    // END-CORE
+}
+// END-COMPONENT

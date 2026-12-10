@@ -1,0 +1,10 @@
+# codegen_main options (read by toolchains/xls/build.sh). One pipeline stage without I/O flops: each proc activation
+# is one cycle, the original's registers being the procs' state, reset (all of it) on rst_i (synchronous, active
+# high). The generated module is jpeg_idct_xls; adapter.sv, named jpeg_idct, gives it the original's ports and
+# provides the channels' FIFO module.
+--pipeline_stages=1
+--flop_inputs=false
+--flop_outputs=false
+--delay_model=unit
+--reset=rst_i
+--module_name=jpeg_idct_xls

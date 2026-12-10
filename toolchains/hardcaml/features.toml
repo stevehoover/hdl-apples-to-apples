@@ -1,0 +1,218 @@
+name = "Hardcaml"
+kind = "embedded"
+host = "OCaml"
+paradigms = ["generator", "functional"]
+replication = ["host-loop"]
+links = { home = "https://github.com/janestreet/hardcaml", docs = "https://github.com/janestreet/hardcaml/tree/master/docs" }
+
+[features.payload-generic]
+level = 1
+how = "module Make (Config : sig val n : int end) (Payload : Interface.S) = struct ... end"
+note = """An OCaml functor over any interface (record of signals with derived plumbing); nested in the ring's \
+Packet, the payload gets mux2/reg/wires for free. The payload must be wrapped as an Interface (a 16-bit vector \
+becomes { data : 'a [@bits 16] }). Same generated Verilog as the base."""
+evidence = "designs/ring/hardcaml@generic/ring.ml"
+
+[features.timing-abstraction]
+level = 1
+how = "Signal.pipeline spec ~n d"
+note = "Library delay lines (pipeline, reg_fb); logic placement in cycles is manual."
+evidence = "https://github.com/janestreet/hardcaml/blob/master/docs/sequential_logic.md"
+
+[features.flow-control]
+level = 1
+how = "'a With_valid.t = { valid; value }"
+note = """The core library pairs data with valid (With_valid, and its interface wrappers); there's no ready/valid \
+handshake type in core Hardcaml, and the ring uses plain valid/ready arrays."""
+evidence = "https://github.com/janestreet/hardcaml/blob/master/kernel/with_valid.mli"
+
+[features.declarations]
+level = 2
+how = "let pkt = Packet.Of_signal.mux2 up ring_pkt.(u) i.in_pkt.(s)"
+note = """Signals are OCaml values bound at their definition, widths derived from operands (including reg). Feedback \
+needs a wire declared up front with an explicit width (wire 1), and constants take explicit widths; there's no \
+backward width inference."""
+evidence = "designs/ring/hardcaml/ring.ml"
+
+[features.metaprogramming]
+level = 2
+note = "Elaboration is an OCaml program (functors, higher-order functions, I/O) constructing the circuit."
+evidence = "designs/ring/hardcaml@generic/ring.ml"
+
+[features.type-safety]
+level = 2
+how = "uresize x w; sresize x w"
+note = """Operators and wire assignments require equal widths (elaboration exceptions), with explicit resizes. \
+Vectors carry no signedness (operators choose it: <: vs <+), and all signals share one OCaml type, so \
+interface records are the only type-level structure."""
+evidence = "https://github.com/janestreet/hardcaml/blob/master/docs/combinational_logic.md"
+
+[features.implicit-clock]
+level = 0
+how = "reg (Reg_spec.create ~clock ~clear ()) d"
+note = "Every register takes a Reg_spec naming its clock and clear/reset (specs are shared values, but always passed)."
+evidence = "designs/ring/hardcaml/ring.ml"
+
+[features.clock-gating]
+level = 0
+how = "reg spec ~enable x"
+note = """Enables are per-register arguments; no clock-gate primitive. Reg_spec.override ~global_enable gives a spec \
+(the clock domain description) an enable, nearly a clock-enable domain, but it's undocumented beyond its \
+signature (v0.17.1); torn, so 0."""
+evidence = "https://github.com/janestreet/hardcaml/blob/v0.17/src/reg_spec.mli"
+
+[features.native-sim]
+level = 2
+how = "Cyclesim.create circuit; hardcaml_waveterm"
+note = "A cycle simulator for Hardcaml circuits in OCaml (no Verilog tool), with expect-test waveforms."
+evidence = "https://github.com/janestreet/hardcaml/blob/master/docs/simulation.md"
+
+[learning]
+base = "OCaml"
+base_relation = "embedded"
+vocabulary = { base = 55, new = 87 }
+grammar = { base = 27, new = 0 }
+grammar_items = []
+concepts.base = [
+  "let bindings, curried functions, closures and higher-order functions",
+  "Labelled and optional arguments (~clock, ?enable)",
+  "Records and variants, with pattern matching",
+  "Polymorphic types ('a t) and type inference",
+  "Modules and signatures (struct, sig, local opens)",
+  "Functors: modules parameterized by modules",
+  "Lists and arrays with Base/Core combinators (init, map, fold)",
+  "ppx preprocessing ([@@deriving ...], let%... extensions) and the dune/opam build",
+]
+concepts.new = [
+  "Elaboration: an OCaml program builds a netlist graph of Signal.t values at run time, then converts it to RTL; host control flow is generation, not hardware",
+  "One signal type for all widths: widths are checked at elaboration (exceptions with backtraces), and signedness is chosen per operator (<: vs <+), not carried by the signal",
+  "Registers from a Reg_spec (clock, synchronous clear vs asynchronous reset) with optional enables; one spec per reset policy",
+  "Wires for feedback and forward references: declared with a width, assigned once with <==",
+  "Interfaces: polymorphic records of signals ('a t) with derived plumbing (Of_signal.mux2/reg/wires/assign) and port naming ([@rtlprefix])",
+  "Circuits: Circuit.With_interface turns a function from input to output interfaces into a circuit for RTL generation and Cyclesim",
+  "The Always DSL: procedural if_/switch/<-- over Variables, compiled to muxes and registers (for state machines)",
+]
+days_scratch = 15
+days_base = 4
+note = """From OCaml, about 4 days: the model is simple (build a graph of signals), the operator naming is regular \
+and the docs are good; practice goes to elaboration-time width exceptions, Reg_spec subtleties (clear vs reset, \
+feedback through wires) and the Always DSL. From scratch, about 15: OCaml dominates (modules and functors, \
+labelled arguments, Base/Core and ppx conventions, dune/opam), though its subset is smaller and stricter than \
+Clash's Haskell."""
+counting = """Method: toolchains/chisel/features.toml (an embedded DSL), with Jane Street's Base/Core as the \
+standard library. Hardcaml's operators are new names in OCaml, so they count as new vocabulary, but OCaml's \
+grammar fixes their precedence (by first character) and the Always DSL is OCaml lists and functions, so there's no \
+new grammar. Excluded throughout: Cyclesim, Bits and waveterm (simulation), delimiters ( ) [ ] { } [| |] , : (part \
+of the rules that use them), and labelled-argument and record-field names of library functions and types (~clock, \
+~enable, write_address, ...), learned with the function. vocabulary.base (55): 16 of OCaml's reserved words (let \
+in open module struct end sig val type fun match with if then else of; not rec, and, function, functor, include, \
+begin, mutable, ...); the symbols = -> | ~ ? ' _ . (; sequencing is grammar, like other semicolons), the \
+[@...]/[@@...] attribute and %-extension markers; 14 operators on elaboration-time values (+ - * / % <> < <= > >= \
+&& || |> @@); and 15 Base/Core names (List.init map mapi fold nth_exn length, Array.init map to_list of_list, \
+Int.ceil_log2 pow, and the sexp_of/compare/enumerate derivers for state enums). vocabulary.new (87), from hardcaml \
+and ppx_hardcaml v0.17.1: [@@deriving hardcaml] [@bits] [@length] [@rtlname] [@rtlprefix] Of_signal.mux \
+Of_signal.mux2 Of_signal.reg Of_signal.wires Of_signal.assign input output Circuit.With_interface create_exn \
+Rtl.print Rtl.output Verilog; of_int of_string zero one ones vdd gnd width Enum; wire <== reg reg_fb pipeline \
+Reg_spec.create memory multiport_memory ram_wbr ram_rbw Write_port Read_port; mux mux2 binary_to_onehot Always.if_ \
+elif when_ switch <-- Variable.reg Variable.wire value Always.compile; +: -: *: *+ &: |: ^: ~: &&: ||: ==: <>: <: \
+<=: >: >=: <+ <=+ >+ >=+ (and their integer-operand forms ==:. etc., counted once) @: concat_msb select .:[] bit \
+msb lsb uresize sresize log_shift sll srl sra repeat reduce; With_valid (and its Wrap.Make). For context, Signal, \
+Reg_spec, Always, Interface.S, Circuit, Rtl and ppx_hardcaml have 270 value names (OCaml #show; Signal alone 158). \
+grammar.base (27): let bindings (top-level and let/in, with parameters), fun lambdas, application by \
+juxtaposition, labelled and optional arguments (~x:e, ?(x = d), punning), infix operators (precedence and \
+associativity by first character, once), prefix operators (~:), module definitions (struct/end), qualified names \
+and field access (M.x, r.f), functor application F (X), local modules (let module ... in), open/open! and local \
+opens, type definitions (parameterized records 'a t, variants), records (construction, punning, {r with ...}, \
+type-directed field disambiguation), patterns (tuples, wildcards, constructors), match, tuples, if/then/else, \
+sequencing and unit, arrays ([| |], a.(i)), lists, type annotations, locally abstract types (type v), extended \
+indexing operators (x.:[hi, lo]), attributes and extension nodes, integer literals (with 0b), string literals, and \
+let/in, struct/end and parentheses as the scoping rule."""
+sources = [
+  "https://github.com/janestreet/hardcaml/blob/v0.17.1/src/signal.mli",
+  "https://github.com/janestreet/hardcaml/blob/v0.17.1/src/interface_intf.ml",
+  "https://github.com/janestreet/hardcaml/blob/v0.17.1/ppx/src/ppx_hardcaml_zero.ml",
+  "https://github.com/janestreet/hardcaml/tree/v0.17.1/docs",
+  "toolchains/hardcaml/README.md",
+]
+
+[ecosystem]
+codegen = [
+  { option = "Rtl.print Verilog (vs Vhdl)", effect = "Verilog-2001 netlist on stdout; v0.17.1 has only Verilog and VHDL (later versions add basic SystemVerilog)", used = true },
+  { option = "Rtl.output ~output_mode:(In_directory d | To_file f)", effect = "One file per circuit (with ~database, also instantiated sub-circuits) instead of stdout", used = false },
+  { option = "let%hw / let%hw_var (ppx_hardcaml), Signal.(--), Scope.naming", effect = "Names internal signals (scope-prefixed) instead of the default `_<uid>` (e.g. `_68`, `reg [15:0] _60`)", used = false },
+  { option = "Scope.create ~flatten_design ~naming_scheme, Hierarchy.In_scope", effect = "Keeps sub-designs as separate Verilog modules (or flattens them with Full_path names)", used = false },
+  { option = "Circuit.Config (normalize_uids, default true)", effect = "Renumbers uids from 1, so `_N` names are stable across builds", used = true },
+  { option = "Signal.set_comment, Rtl_attribute", effect = "Per-signal `/* comment */` or Verilog attributes (e.g. keep, ram_style) in the output", used = false },
+]
+codegen_note = """There are few output options: users print Verilog with Rtl.print/Rtl.output and get readable names \
+by naming signals in the source (let%hw, the idiom in Hardcaml's current docs) and keeping hierarchy with Scope. \
+The repo's designs name nothing internal, so their output is mostly `_N` nets (names preserved 25% ring, 27% \
+riscv), which is a design-code choice rather than a flag. Generated line counts are inflated by Hardcaml's fixed \
+Verilog-95 port style (each port listed in the header and again declared), which no option changes. No flag change \
+is needed for fair metrics. If the designs adopted let%hw, names-preserved figures would reflect idiomatic naming."""
+
+[ecosystem.source-mapping]
+level = 0
+how = "None: no locations in the RTL (Caller_id stack capture only feeds exception messages)"
+note = """Rtl output has no file/line comments, attributes or directives; Caller_id (HARDCAML_DEBUG) records where \
+signals were created but only for error reports."""
+evidence = "tools/opam/hardcaml/lib/hardcaml/caller_id.mli; tools/opam/hardcaml/lib/hardcaml/rtl_verilog_of_ast.ml; build/ring/hardcaml/gen/ring.v"
+
+[ecosystem.debug]
+level = 1
+how = "Port and interface names; let%hw/Scope names and Hierarchy; Cyclesim with hardcaml_waveterm (expect-test and interactive terminal waveforms), Vcd.wrap"
+note = """Names survive where the source names signals (let%hw is one keyword per binding, with a scope in hand); \
+unnamed nets are `_N`, as in this repo's designs. Waveterm shows Cyclesim waveforms with display rules (e.g. enum \
+names), but it's a waveform viewer for named signals, not a source-level debugger."""
+evidence = "https://github.com/janestreet/hardcaml/blob/master/docs/naming.md; https://github.com/janestreet/hardcaml/blob/master/docs/waveforms.md; https://github.com/janestreet/hardcaml_waveterm"
+
+[ecosystem.verification]
+level = 2
+how = "Cyclesim (plus hardcaml_c/hardcaml_verilator backends), hardcaml_step_testbench, ppx_expect waveform tests; Assertions/Property (LTL, CTL); hardcaml_verify (SAT equivalence, NuSMV model checking)"
+note = """OCaml testbenches and expect tests are the main flow, with assertions checked in simulation and \
+hardcaml_verify for combinational equivalence (SAT) and sequential model checking (via NuSMV). Cyclesim coverage \
+(mux, register, ...) is in the v0.18 previews, not v0.17.1."""
+evidence = "https://github.com/janestreet/hardcaml_verify; tools/opam/hardcaml/lib/hardcaml/property.mli; https://github.com/janestreet/hardcaml/blob/master/docs/coverage.md"
+
+[ecosystem.editor]
+level = 2
+how = "ocaml-lsp-server (VS Code OCaml Platform, and any LSP editor) or Merlin, with dune"
+note = """Host-language support: types on hover, errors, completion and navigation, ppx_hardcaml-aware through dune. \
+No Hardcaml-specific editor support (none on the VS Code Marketplace)."""
+evidence = "https://github.com/ocaml/ocaml-lsp"
+
+[ecosystem.errors]
+level = 1
+how = "OCaml type errors (file:line:col); elaboration errors as exceptions with S-expressions and an OCaml backtrace"
+note = """OCaml type errors are precise and located; hardware errors (width mismatches, unassigned wires) are runtime \
+exceptions like `("[==:] got inputs of different widths" ...)` whose backtrace includes the user's line, and \
+Caller_id can add each signal's construction site. Located, not explained."""
+evidence = "toolchains/hardcaml/README.md; tools/opam/hardcaml/lib/hardcaml/caller_id.mli"
+
+[ecosystem.libraries]
+level = 1
+how = "hardcaml (Fifo, Async_fifo, Ram, multiport_memory, Always state machines, With_valid); hardcaml_circuits (arbiters, dividers, CORDIC, LFSRs, pipelined adders and muxes, sorting networks, fast FIFO); hardcaml_axi, hardcaml_handshake, hardcaml_fixed_point, hardcaml_xilinx; hardcaml_zprize"
+note = """A standard library of components and bus types, plus Jane Street's open accelerators (ZPrize MSM/NTT). No \
+open processor or SoC generators beyond community projects."""
+evidence = "https://github.com/janestreet/hardcaml_circuits; https://github.com/janestreet/hardcaml_axi; https://github.com/fyquah/hardcaml_zprize"
+
+[ecosystem.docs]
+level = 1
+how = "docs/ on GitHub (63 pages: tutorial chapters and ~25 worked examples), odoc API docs on ocaml.org, hardcaml_template_project"
+note = """The GitHub docs are thorough, but they track the v0.18 preview branch: they use APIs the v0.17.1 opam release \
+lacks (Signal.of_unsigned_int, coverage). The docs at v0.17.1 are ~20 pages. Between 1 and 2, so the lower."""
+evidence = "https://github.com/janestreet/hardcaml/tree/master/docs; https://github.com/janestreet/hardcaml/tree/v0.17.1/docs; https://ocaml.org/p/hardcaml/latest"
+
+[ecosystem.maintenance]
+level = 1
+how = "Jane Street (used in production); developed internally, published as periodic source drops"
+note = """Organization-backed, with a v0.18 preview drop every ~2 months (latest 2026-11-03), but the last opam release \
+is v0.17.1 (2025-10), the GitHub history is bulk syncs (5 commits in the past year, ~6 contributors), and the \
+community is small. Between 1 and 2, so the lower."""
+evidence = "gh api repos/janestreet/hardcaml (tags, commits since 2025-11-29, contributors)"
+
+[ecosystem.generated-code]
+level = 0
+how = "One flat Verilog-95-style module: port names kept, every internal net `_N` (even the clock, aliased to _33), word-level operators split into single-op assign chains"
+note = "Nothing internal is named in these designs (the riscv's only identifiers besides keywords are its ports, gnd and vdd): registers are `reg [15:0] _60`, the load shifter is a chain of `_404 = _400 ? _403 : _7` muxes, and sign extension doubles `_423 = {_422, _422}` up to 32 bits. Size is small (3.3-3.6x), so it badly understates the problem. Naming signals in the source (let%hw, Scope hierarchy) is Hardcaml's documented idiom and would lift it to about 1; no output flag does."
+evidence = "build/ring/hardcaml/gen/ring.v, build/riscv/hardcaml/gen/riscv.v"

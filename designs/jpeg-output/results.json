@@ -1,0 +1,1696 @@
+[
+ {
+  "hdl": "amaranth",
+  "sources": [
+   "jpeg_output.py"
+  ],
+  "code": {
+   "total": {
+    "lines": 159,
+    "chars": 5444,
+    "tokens": 2073
+   },
+   "core": {
+    "lines": 116,
+    "chars": 4130,
+    "tokens": 1611
+   },
+   "component": {
+    "lines": 149,
+    "chars": 5105,
+    "tokens": 1958
+   },
+   "stitch": {
+    "lines": 23,
+    "chars": 770,
+    "tokens": 267
+   },
+   "library": null
+  },
+  "build_s": 0.67,
+  "version": "Amaranth 0.5.10",
+  "generated": {
+   "lines": 2358,
+   "chars": 39587,
+   "tokens": 22638
+  },
+  "verilate_s": 19.09,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 5,
+   "dialect": "Verilog",
+   "source_mapping": [
+    "src attributes"
+   ],
+   "lint_warnings": 130,
+   "rtl_cells_raw": 1433,
+   "rtl_named_wires_raw": 370,
+   "rtl_cells_opt": 1229,
+   "rtl_named_wires_opt": 316,
+   "names_preserved_pct": 59,
+   "flop_bits": 453,
+   "reset_bits": 229,
+   "enable_bits": 350
+  },
+  "sky130_cells": 79130,
+  "sky130_area_um2": 1278359.798399,
+  "flops": 33187,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3766.056,
+  "power_mw": 230.5945,
+  "sky130_cg_cells": 78979,
+  "sky130_cg_area_um2": 945468.0288,
+  "flops_cg": 33187,
+  "clock_gates_cg": 1056,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 146.842,
+  "power_cg_mw": 42.5541,
+  "logic_depth": 40,
+  "ice40_luts": 2316
+ },
+ {
+  "hdl": "bluespec",
+  "sources": [
+   "JpegOutput.bsv"
+  ],
+  "code": {
+   "total": {
+    "lines": 257,
+    "chars": 6854,
+    "tokens": 2727
+   },
+   "core": {
+    "lines": 193,
+    "chars": 4899,
+    "tokens": 2064
+   },
+   "component": {
+    "lines": 248,
+    "chars": 6617,
+    "tokens": 2661
+   },
+   "stitch": {
+    "lines": 48,
+    "chars": 1248,
+    "tokens": 458
+   },
+   "library": {
+    "lines": 37,
+    "chars": 855,
+    "tokens": 345
+   }
+  },
+  "build_s": 0.91,
+  "version": "bsc 2026.07.1 (build 63665af1)",
+  "generated": {
+   "lines": 1165,
+   "chars": 37198,
+   "tokens": 14756
+  },
+  "verilate_s": 17.77,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 3,
+   "dialect": "Verilog",
+   "source_mapping": [],
+   "lint_warnings": 15,
+   "rtl_cells_raw": 522,
+   "rtl_named_wires_raw": 277,
+   "rtl_cells_opt": 288,
+   "rtl_named_wires_opt": 272,
+   "names_preserved_pct": 46,
+   "flop_bits": 693,
+   "reset_bits": 213,
+   "enable_bits": 591
+  },
+  "sky130_cells": 79293,
+  "sky130_area_um2": 1276669.427199,
+  "flops": 33187,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3888.948,
+  "power_mw": 234.8823,
+  "sky130_cg_cells": 78791,
+  "sky130_cg_area_um2": 943708.8416,
+  "flops_cg": 33187,
+  "clock_gates_cg": 1057,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 147.09,
+  "power_cg_mw": 42.6281,
+  "logic_depth": 41,
+  "ice40_luts": 2257
+ },
+ {
+  "hdl": "chisel",
+  "sources": [
+   "JpegOutput.scala"
+  ],
+  "code": {
+   "total": {
+    "lines": 135,
+    "chars": 4466,
+    "tokens": 1733
+   },
+   "core": {
+    "lines": 109,
+    "chars": 3414,
+    "tokens": 1416
+   },
+   "component": {
+    "lines": 131,
+    "chars": 4252,
+    "tokens": 1679
+   },
+   "stitch": {
+    "lines": 23,
+    "chars": 706,
+    "tokens": 245
+   },
+   "library": null
+  },
+  "build_s": 4.89,
+  "version": "Chisel 7.17.0",
+  "generated": {
+   "lines": 438,
+   "chars": 8905,
+   "tokens": 3878
+  },
+  "verilate_s": 16.45,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 7,
+   "dialect": "SystemVerilog",
+   "source_mapping": [],
+   "lint_warnings": 11,
+   "rtl_cells_raw": 369,
+   "rtl_named_wires_raw": 158,
+   "rtl_cells_opt": 203,
+   "rtl_named_wires_opt": 158,
+   "names_preserved_pct": 73,
+   "flop_bits": 33474,
+   "reset_bits": 226,
+   "enable_bits": 33369
+  },
+  "sky130_cells": 79092,
+  "sky130_area_um2": 1277047.289599,
+  "flops": 33187,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3868.15,
+  "power_mw": 245.1361,
+  "sky130_cg_cells": 78561,
+  "sky130_cg_area_um2": 944153.0176,
+  "flops_cg": 33187,
+  "clock_gates_cg": 1054,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 146.352,
+  "power_cg_mw": 43.6159,
+  "logic_depth": 42,
+  "ice40_luts": 2093
+ },
+ {
+  "hdl": "clash",
+  "sources": [
+   "JpegOutput.hs"
+  ],
+  "code": {
+   "total": {
+    "lines": 133,
+    "chars": 5098,
+    "tokens": 2033
+   },
+   "core": {
+    "lines": 93,
+    "chars": 3778,
+    "tokens": 1560
+   },
+   "component": {
+    "lines": 126,
+    "chars": 4781,
+    "tokens": 1941
+   },
+   "stitch": {
+    "lines": 13,
+    "chars": 456,
+    "tokens": 156
+   },
+   "library": {
+    "lines": 14,
+    "chars": 536,
+    "tokens": 215
+   }
+  },
+  "build_s": 12.47,
+  "version": "Clash 1.10.4, GHC 9.10.3",
+  "generated": {
+   "lines": 826,
+   "chars": 19551,
+   "tokens": 9881
+  },
+  "verilate_s": 18.95,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 1,
+   "dialect": "Verilog",
+   "source_mapping": [],
+   "lint_warnings": 60,
+   "rtl_cells_raw": 304,
+   "rtl_named_wires_raw": 298,
+   "rtl_cells_opt": 191,
+   "rtl_named_wires_opt": 253,
+   "names_preserved_pct": 39,
+   "flop_bits": 437,
+   "reset_bits": 213,
+   "enable_bits": 334
+  },
+  "sky130_cells": 80415,
+  "sky130_area_um2": 1276883.382399,
+  "flops": 33171,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3312.15,
+  "power_mw": 220.6372,
+  "sky130_cg_cells": 78846,
+  "sky130_cg_area_um2": 945347.9136,
+  "flops_cg": 33171,
+  "clock_gates_cg": 1056,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 180.649,
+  "power_cg_mw": 43.2505,
+  "logic_depth": 42,
+  "ice40_luts": 2292
+ },
+ {
+  "hdl": "dfhdl",
+  "sources": [
+   "JpegOutput.scala"
+  ],
+  "code": {
+   "total": {
+    "lines": 180,
+    "chars": 5211,
+    "tokens": 2213
+   },
+   "core": {
+    "lines": 159,
+    "chars": 4484,
+    "tokens": 1946
+   },
+   "component": {
+    "lines": 180,
+    "chars": 5211,
+    "tokens": 2213
+   },
+   "stitch": {
+    "lines": 36,
+    "chars": 807,
+    "tokens": 317
+   },
+   "library": {
+    "lines": 25,
+    "chars": 571,
+    "tokens": 255
+   }
+  },
+  "build_s": 19.5,
+  "version": "DFHDL 0.23.3",
+  "generated": {
+   "lines": 514,
+   "chars": 9935,
+   "tokens": 4172
+  },
+  "verilate_s": 15.94,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 4,
+   "dialect": "SystemVerilog",
+   "source_mapping": [],
+   "lint_warnings": 11,
+   "rtl_cells_raw": 472,
+   "rtl_named_wires_raw": 169,
+   "rtl_cells_opt": 195,
+   "rtl_named_wires_opt": 161,
+   "names_preserved_pct": 77,
+   "flop_bits": 33477,
+   "reset_bits": 229,
+   "enable_bits": 33374
+  },
+  "sky130_cells": 78931,
+  "sky130_area_um2": 1277541.513599,
+  "flops": 33190,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3728.281,
+  "power_mw": 237.2621,
+  "sky130_cg_cells": 78182,
+  "sky130_cg_area_um2": 944298.1568,
+  "flops_cg": 33190,
+  "clock_gates_cg": 1056,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 147.643,
+  "power_cg_mw": 41.272,
+  "logic_depth": 40,
+  "ice40_luts": 2179
+ },
+ {
+  "hdl": "filament",
+  "sources": [
+   "adapter.sv",
+   "jpeg_output.fil"
+  ],
+  "code": {
+   "total": {
+    "lines": 338,
+    "chars": 11103,
+    "tokens": 5321
+   },
+   "core": {
+    "lines": 287,
+    "chars": 9778,
+    "tokens": 4726
+   },
+   "component": {
+    "lines": 322,
+    "chars": 10620,
+    "tokens": 5147
+   },
+   "stitch": {
+    "lines": 19,
+    "chars": 724,
+    "tokens": 348
+   },
+   "library": {
+    "lines": 42,
+    "chars": 1137,
+    "tokens": 581
+   }
+  },
+  "build_s": 1.12,
+  "version": "Filament 3c17db5 (main), Z3 version 4.15.5 - 64 bit",
+  "generated": {
+   "lines": 30434,
+   "chars": 633841,
+   "tokens": 296111
+  },
+  "verilate_s": 94.49,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 93,
+   "dialect": "SystemVerilog",
+   "source_mapping": [],
+   "lint_warnings": 95,
+   "rtl_cells_raw": 9681,
+   "rtl_named_wires_raw": 127138,
+   "rtl_cells_opt": 4317,
+   "rtl_named_wires_opt": 121533,
+   "names_preserved_pct": 26,
+   "flop_bits": 33477,
+   "reset_bits": 205,
+   "enable_bits": 33375
+  },
+  "sky130_cells": 80633,
+  "sky130_area_um2": 1280045.164799,
+  "flops": 33187,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3277.231,
+  "power_mw": 220.8937,
+  "sky130_cg_cells": 78883,
+  "sky130_cg_area_um2": 948840.0128,
+  "flops_cg": 33187,
+  "clock_gates_cg": 1057,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 181.213,
+  "power_cg_mw": 43.8195,
+  "logic_depth": 41,
+  "ice40_luts": 31266
+ },
+ {
+  "hdl": "hardcaml",
+  "sources": [
+   "dune",
+   "dune-project",
+   "jpeg_output.ml"
+  ],
+  "code": {
+   "total": {
+    "lines": 180,
+    "chars": 5585,
+    "tokens": 2302
+   },
+   "core": {
+    "lines": 133,
+    "chars": 4700,
+    "tokens": 1893
+   },
+   "component": {
+    "lines": 172,
+    "chars": 5368,
+    "tokens": 2230
+   },
+   "stitch": {
+    "lines": 12,
+    "chars": 592,
+    "tokens": 218
+   },
+   "library": {
+    "lines": 18,
+    "chars": 665,
+    "tokens": 238
+   }
+  },
+  "build_s": 1.88,
+  "version": "Hardcaml v0.17.1 (OCaml 5.3.0)",
+  "generated": {
+   "lines": 1088,
+   "chars": 16248,
+   "tokens": 8111
+  },
+  "verilate_s": 20.51,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 1,
+   "dialect": "Verilog",
+   "source_mapping": [],
+   "lint_warnings": 15,
+   "rtl_cells_raw": 299,
+   "rtl_named_wires_raw": 419,
+   "rtl_cells_opt": 203,
+   "rtl_named_wires_opt": 359,
+   "names_preserved_pct": 20,
+   "flop_bits": 33477,
+   "reset_bits": 229,
+   "enable_bits": 33374
+  },
+  "sky130_cells": 78940,
+  "sky130_area_um2": 1278245.939199,
+  "flops": 33190,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3762.455,
+  "power_mw": 231.4485,
+  "sky130_cg_cells": 78459,
+  "sky130_cg_area_um2": 945075.152,
+  "flops_cg": 33190,
+  "clock_gates_cg": 1056,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 168.984,
+  "power_cg_mw": 43.6,
+  "logic_depth": 41,
+  "ice40_luts": 2147
+ },
+ {
+  "hdl": "kanagawa",
+  "sources": [
+   "adapter.sv",
+   "jpeg_output.k"
+  ],
+  "code": {
+   "total": {
+    "lines": 306,
+    "chars": 6119,
+    "tokens": 2311
+   },
+   "core": {
+    "lines": 250,
+    "chars": 4150,
+    "tokens": 1681
+   },
+   "component": {
+    "lines": 270,
+    "chars": 4547,
+    "tokens": 1801
+   },
+   "stitch": {
+    "lines": 19,
+    "chars": 565,
+    "tokens": 205
+   },
+   "library": {
+    "lines": 41,
+    "chars": 539,
+    "tokens": 208
+   }
+  },
+  "build_s": 3.15,
+  "version": "Kanagawa 1.4.0",
+  "generated": {
+   "lines": 35609,
+   "chars": 2061351,
+   "tokens": 709745
+  },
+  "verilate_s": 62.41,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 24,
+   "dialect": "SystemVerilog",
+   "source_mapping": [
+    "comment locators"
+   ],
+   "lint_warnings": 58,
+   "rtl_cells_raw": 7827,
+   "rtl_named_wires_raw": 15493,
+   "rtl_cells_opt": 6413,
+   "rtl_named_wires_opt": 15492,
+   "names_preserved_pct": 66,
+   "flop_bits": 33487,
+   "reset_bits": 6,
+   "enable_bits": 33477
+  },
+  "sky130_cells": 73908,
+  "sky130_area_um2": 1285923.302399,
+  "flops": 33196,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 289.623,
+  "power_mw": 230.0491,
+  "sky130_cg_cells": 74595,
+  "sky130_cg_area_um2": 971653.1424,
+  "flops_cg": 33196,
+  "clock_gates_cg": 1058,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 307.31,
+  "power_cg_mw": 77.5986,
+  "logic_depth": 39,
+  "ice40_luts": 30854
+ },
+ {
+  "hdl": "myhdl",
+  "sources": [
+   "jpeg_output.py"
+  ],
+  "code": {
+   "total": {
+    "lines": 219,
+    "chars": 6281,
+    "tokens": 2416
+   },
+   "core": {
+    "lines": 199,
+    "chars": 5256,
+    "tokens": 2072
+   },
+   "component": {
+    "lines": 211,
+    "chars": 5892,
+    "tokens": 2278
+   },
+   "stitch": {
+    "lines": 19,
+    "chars": 899,
+    "tokens": 349
+   },
+   "library": {
+    "lines": 32,
+    "chars": 739,
+    "tokens": 286
+   }
+  },
+  "build_s": 0.26,
+  "version": "MyHDL 0.11.52",
+  "generated": {
+   "lines": 536,
+   "chars": 13825,
+   "tokens": 5222
+  },
+  "verilate_s": 16.99,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 1,
+   "dialect": "Verilog",
+   "source_mapping": [],
+   "lint_warnings": 5,
+   "rtl_cells_raw": 421,
+   "rtl_named_wires_raw": 101,
+   "rtl_cells_opt": 196,
+   "rtl_named_wires_opt": 98,
+   "names_preserved_pct": 72,
+   "flop_bits": 33477,
+   "reset_bits": 229,
+   "enable_bits": 33374
+  },
+  "sky130_cells": 79044,
+  "sky130_area_um2": 1277482.707199,
+  "flops": 33190,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3817.391,
+  "power_mw": 233.5239,
+  "sky130_cg_cells": 78383,
+  "sky130_cg_area_um2": 945285.3536,
+  "flops_cg": 33190,
+  "clock_gates_cg": 1056,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 148.201,
+  "power_cg_mw": 42.6773,
+  "logic_depth": 42,
+  "ice40_luts": 2178
+ },
+ {
+  "hdl": "pipelinec",
+  "sources": [
+   "jpeg_output.c",
+   "pipelinec.args"
+  ],
+  "code": {
+   "total": {
+    "lines": 251,
+    "chars": 5326,
+    "tokens": 2245
+   },
+   "core": {
+    "lines": 211,
+    "chars": 4226,
+    "tokens": 1881
+   },
+   "component": {
+    "lines": 249,
+    "chars": 5309,
+    "tokens": 2240
+   },
+   "stitch": {
+    "lines": 14,
+    "chars": 686,
+    "tokens": 255
+   },
+   "library": {
+    "lines": 32,
+    "chars": 497,
+    "tokens": 217
+   }
+  },
+  "build_s": 206.11,
+  "version": "PipelineC 3354a75",
+  "generated": {
+   "lines": 74758,
+   "chars": 8170727,
+   "tokens": 3146922
+  },
+  "verilate_s": 477.93,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 97,
+   "dialect": "Verilog",
+   "source_mapping": [],
+   "lint_warnings": 596,
+   "rtl_cells_raw": 9842,
+   "rtl_named_wires_raw": 151266,
+   "rtl_cells_opt": 4429,
+   "rtl_named_wires_opt": 145346,
+   "names_preserved_pct": 67,
+   "flop_bits": 33477,
+   "reset_bits": 229,
+   "enable_bits": 33374
+  },
+  "sky130_cells": 74962,
+  "sky130_area_um2": 1280909.743999,
+  "flops": 33187,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 440.312,
+  "power_mw": 225.2606,
+  "sky130_cg_cells": 77068,
+  "sky130_cg_area_um2": 968463.8336,
+  "flops_cg": 33187,
+  "clock_gates_cg": 1056,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 788.217,
+  "power_cg_mw": 64.0125,
+  "logic_depth": 41,
+  "ice40_luts": 31144
+ },
+ {
+  "hdl": "pymtl3",
+  "sources": [
+   "adapter.sv",
+   "jpeg_output.py"
+  ],
+  "code": {
+   "total": {
+    "lines": 281,
+    "chars": 6383,
+    "tokens": 2744
+   },
+   "core": {
+    "lines": 229,
+    "chars": 4848,
+    "tokens": 2201
+   },
+   "component": {
+    "lines": 256,
+    "chars": 5655,
+    "tokens": 2499
+   },
+   "stitch": {
+    "lines": 30,
+    "chars": 747,
+    "tokens": 322
+   },
+   "library": {
+    "lines": 34,
+    "chars": 651,
+    "tokens": 274
+   }
+  },
+  "build_s": 0.24,
+  "version": "PyMTL3 3.1.17",
+  "generated": {
+   "lines": 565,
+   "chars": 12828,
+   "tokens": 5793
+  },
+  "verilate_s": 19.2,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 6,
+   "dialect": "SystemVerilog",
+   "source_mapping": [
+    "comment locators"
+   ],
+   "lint_warnings": 21,
+   "rtl_cells_raw": 342,
+   "rtl_named_wires_raw": 219,
+   "rtl_cells_opt": 189,
+   "rtl_named_wires_opt": 218,
+   "names_preserved_pct": 94,
+   "flop_bits": 33477,
+   "reset_bits": 229,
+   "enable_bits": 33374
+  },
+  "sky130_cells": 80191,
+  "sky130_area_um2": 1275567.119999,
+  "flops": 33190,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3272.484,
+  "power_mw": 222.3227,
+  "sky130_cg_cells": 78586,
+  "sky130_cg_area_um2": 944174.288,
+  "flops_cg": 33190,
+  "clock_gates_cg": 1056,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 181.302,
+  "power_cg_mw": 44.9768,
+  "logic_depth": 42,
+  "ice40_luts": 2112
+ },
+ {
+  "hdl": "pyrope",
+  "sources": [
+   "jpeg_output.prp"
+  ],
+  "code": {
+   "total": {
+    "lines": 143,
+    "chars": 4427,
+    "tokens": 1907
+   },
+   "core": {
+    "lines": 134,
+    "chars": 3857,
+    "tokens": 1673
+   },
+   "component": {
+    "lines": 143,
+    "chars": 4427,
+    "tokens": 1907
+   },
+   "stitch": {
+    "lines": 10,
+    "chars": 736,
+    "tokens": 288
+   },
+   "library": {
+    "lines": 24,
+    "chars": 491,
+    "tokens": 220
+   }
+  },
+  "build_s": 0.09,
+  "version": "LiveHD c28a3f533 (2026-11-27)",
+  "generated": {
+   "lines": 956,
+   "chars": 19900,
+   "tokens": 9085
+  },
+  "verilate_s": 19.62,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 6,
+   "dialect": "SystemVerilog",
+   "source_mapping": [],
+   "lint_warnings": 22,
+   "rtl_cells_raw": 417,
+   "rtl_named_wires_raw": 326,
+   "rtl_cells_opt": 272,
+   "rtl_named_wires_opt": 320,
+   "names_preserved_pct": 72,
+   "flop_bits": 453,
+   "reset_bits": 229,
+   "enable_bits": 351
+  },
+  "sky130_cells": 79478,
+  "sky130_area_um2": 1273095.999999,
+  "flops": 33448,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 163.832,
+  "power_mw": 203.3445,
+  "sky130_cg_cells": 80060,
+  "sky130_cg_area_um2": 959257.504,
+  "flops_cg": 33448,
+  "clock_gates_cg": 1057,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 163.646,
+  "power_cg_mw": 43.1751,
+  "logic_depth": 45,
+  "ice40_luts": 2638
+ },
+ {
+  "hdl": "rohd",
+  "sources": [
+   "jpeg_output.dart",
+   "pubspec.yaml"
+  ],
+  "code": {
+   "total": {
+    "lines": 192,
+    "chars": 7135,
+    "tokens": 2611
+   },
+   "core": {
+    "lines": 149,
+    "chars": 5377,
+    "tokens": 2028
+   },
+   "component": {
+    "lines": 179,
+    "chars": 6736,
+    "tokens": 2480
+   },
+   "stitch": {
+    "lines": 23,
+    "chars": 1115,
+    "tokens": 384
+   },
+   "library": {
+    "lines": 40,
+    "chars": 1358,
+    "tokens": 496
+   }
+  },
+  "build_s": 2.81,
+  "version": "ROHD 0.7.6, Dart 3.14.1",
+  "generated": {
+   "lines": 3574,
+   "chars": 65748,
+   "tokens": 30782
+  },
+  "verilate_s": 42.27,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 4,
+   "dialect": "SystemVerilog",
+   "source_mapping": [],
+   "lint_warnings": 26,
+   "rtl_cells_raw": 6535,
+   "rtl_named_wires_raw": 1213,
+   "rtl_cells_opt": 4312,
+   "rtl_named_wires_opt": 1204,
+   "names_preserved_pct": 39,
+   "flop_bits": 33477,
+   "reset_bits": 229,
+   "enable_bits": 33374
+  },
+  "sky130_cells": 80190,
+  "sky130_area_um2": 1276150.179199,
+  "flops": 33187,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3283.903,
+  "power_mw": 221.9326,
+  "sky130_cg_cells": 78676,
+  "sky130_cg_area_um2": 945007.5872,
+  "flops_cg": 33187,
+  "clock_gates_cg": 1056,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 147.776,
+  "power_cg_mw": 43.4334,
+  "logic_depth": 42,
+  "ice40_luts": 31050
+ },
+ {
+  "hdl": "silice",
+  "sources": [
+   "jpeg_output.framework.v",
+   "jpeg_output.si"
+  ],
+  "code": {
+   "total": {
+    "lines": 200,
+    "chars": 5453,
+    "tokens": 2345
+   },
+   "core": {
+    "lines": 175,
+    "chars": 4222,
+    "tokens": 1913
+   },
+   "component": {
+    "lines": 191,
+    "chars": 4879,
+    "tokens": 2119
+   },
+   "stitch": {
+    "lines": 26,
+    "chars": 1087,
+    "tokens": 385
+   },
+   "library": {
+    "lines": 32,
+    "chars": 506,
+    "tokens": 239
+   }
+  },
+  "build_s": 0.11,
+  "version": "Silice 1.0.11 '620487d'",
+  "generated": {
+   "lines": 915,
+   "chars": 22510,
+   "tokens": 9444
+  },
+  "verilate_s": 18.94,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 9,
+   "dialect": "Verilog",
+   "source_mapping": [],
+   "lint_warnings": 21,
+   "rtl_cells_raw": 437,
+   "rtl_named_wires_raw": 264,
+   "rtl_cells_opt": 208,
+   "rtl_named_wires_opt": 222,
+   "names_preserved_pct": 75,
+   "flop_bits": 33477,
+   "reset_bits": 229,
+   "enable_bits": 33374
+  },
+  "sky130_cells": 80265,
+  "sky130_area_um2": 1275991.276799,
+  "flops": 33190,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3392.421,
+  "power_mw": 222.3359,
+  "sky130_cg_cells": 78638,
+  "sky130_cg_area_um2": 945316.6336,
+  "flops_cg": 33190,
+  "clock_gates_cg": 1056,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 147.361,
+  "power_cg_mw": 42.5042,
+  "logic_depth": 41,
+  "ice40_luts": 2175
+ },
+ {
+  "hdl": "spade",
+  "sources": [
+   "src/main.spade",
+   "swim.toml"
+  ],
+  "code": {
+   "total": {
+    "lines": 154,
+    "chars": 5098,
+    "tokens": 2120
+   },
+   "core": {
+    "lines": 114,
+    "chars": 4189,
+    "tokens": 1779
+   },
+   "component": {
+    "lines": 151,
+    "chars": 4993,
+    "tokens": 2079
+   },
+   "stitch": {
+    "lines": 22,
+    "chars": 664,
+    "tokens": 270
+   },
+   "library": {
+    "lines": 12,
+    "chars": 585,
+    "tokens": 239
+   }
+  },
+  "build_s": 1.34,
+  "version": "Spade v0.20.0, swim v0.20.0-r337-11300ab",
+  "generated": {
+   "lines": 1751,
+   "chars": 38453,
+   "tokens": 19966
+  },
+  "verilate_s": 20.57,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 30,
+   "dialect": "SystemVerilog",
+   "source_mapping": [
+    "src attributes"
+   ],
+   "lint_warnings": 26,
+   "rtl_cells_raw": 320,
+   "rtl_named_wires_raw": 1112,
+   "rtl_cells_opt": 193,
+   "rtl_named_wires_opt": 1025,
+   "names_preserved_pct": 82,
+   "flop_bits": 33477,
+   "reset_bits": 229,
+   "enable_bits": 33374
+  },
+  "sky130_cells": 80342,
+  "sky130_area_um2": 1276899.647999,
+  "flops": 33190,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3288.712,
+  "power_mw": 221.514,
+  "sky130_cg_cells": 78920,
+  "sky130_cg_area_um2": 945685.7376,
+  "flops_cg": 33190,
+  "clock_gates_cg": 1056,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 172.684,
+  "power_cg_mw": 42.1049,
+  "logic_depth": 40,
+  "ice40_luts": 2181
+ },
+ {
+  "hdl": "spinalhdl",
+  "sources": [
+   "JpegOutput.scala"
+  ],
+  "code": {
+   "total": {
+    "lines": 146,
+    "chars": 4658,
+    "tokens": 1811
+   },
+   "core": {
+    "lines": 119,
+    "chars": 3714,
+    "tokens": 1514
+   },
+   "component": {
+    "lines": 142,
+    "chars": 4466,
+    "tokens": 1762
+   },
+   "stitch": {
+    "lines": 29,
+    "chars": 795,
+    "tokens": 279
+   }
+  },
+  "build_s": 5.56,
+  "version": "SpinalHDL 1.15.1",
+  "generated": {
+   "lines": 729,
+   "chars": 19924,
+   "tokens": 7529
+  },
+  "verilate_s": 17.77,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 4,
+   "dialect": "Verilog",
+   "source_mapping": [
+    "comment locators"
+   ],
+   "lint_warnings": 28,
+   "rtl_cells_raw": 415,
+   "rtl_named_wires_raw": 243,
+   "rtl_cells_opt": 191,
+   "rtl_named_wires_opt": 237,
+   "names_preserved_pct": 71,
+   "flop_bits": 451,
+   "reset_bits": 227,
+   "enable_bits": 348
+  },
+  "sky130_cells": 80539,
+  "sky130_area_um2": 1276097.628799,
+  "flops": 33188,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3347.265,
+  "power_mw": 221.0266,
+  "sky130_cg_cells": 78602,
+  "sky130_cg_area_um2": 945030.1088,
+  "flops_cg": 33188,
+  "clock_gates_cg": 1055,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 146.624,
+  "power_cg_mw": 43.6149,
+  "logic_depth": 43,
+  "ice40_luts": 2240
+ },
+ {
+  "hdl": "systemverilog",
+  "sources": [
+   "jpeg_output.sv"
+  ],
+  "code": {
+   "total": {
+    "lines": 189,
+    "chars": 5285,
+    "tokens": 2160
+   },
+   "core": {
+    "lines": 170,
+    "chars": 4700,
+    "tokens": 1967
+   },
+   "component": {
+    "lines": 189,
+    "chars": 5285,
+    "tokens": 2160
+   },
+   "stitch": {
+    "lines": 26,
+    "chars": 1174,
+    "tokens": 433
+   },
+   "library": {
+    "lines": 28,
+    "chars": 569,
+    "tokens": 232
+   }
+  },
+  "build_s": 0.01,
+  "version": "SystemVerilog (IEEE 1800-2017)",
+  "generated": {
+   "lines": 189,
+   "chars": 5285,
+   "tokens": 2160
+  },
+  "verilate_s": 18.18,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 3,
+   "dialect": "SystemVerilog",
+   "source_mapping": [],
+   "lint_warnings": 4,
+   "rtl_cells_raw": 361,
+   "rtl_named_wires_raw": 129,
+   "rtl_cells_opt": 190,
+   "rtl_named_wires_opt": 126,
+   "names_preserved_pct": 100,
+   "flop_bits": 33477,
+   "reset_bits": 229,
+   "enable_bits": 33374
+  },
+  "sky130_cells": 79418,
+  "sky130_area_um2": 1278109.558399,
+  "flops": 33190,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3684.651,
+  "power_mw": 237.7357,
+  "sky130_cg_cells": 78771,
+  "sky130_cg_area_um2": 945545.6032,
+  "flops_cg": 33190,
+  "clock_gates_cg": 1056,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 147.762,
+  "power_cg_mw": 42.1674,
+  "logic_depth": 41,
+  "ice40_luts": 2177
+ },
+ {
+  "hdl": "tl-verilog",
+  "sources": [
+   "fifo.tlv",
+   "jpeg_output.tlv"
+  ],
+  "code": {
+   "total": {
+    "lines": 135,
+    "chars": 4470,
+    "tokens": 2195
+   },
+   "core": {
+    "lines": 96,
+    "chars": 3509,
+    "tokens": 1818
+   },
+   "component": {
+    "lines": 99,
+    "chars": 3553,
+    "tokens": 1839
+   },
+   "stitch": {
+    "lines": 17,
+    "chars": 621,
+    "tokens": 310
+   },
+   "library": {
+    "lines": 19,
+    "chars": 516,
+    "tokens": 274
+   }
+  },
+  "build_s": 2.57,
+  "version": "sandpiper-saas 1.1.1, SandPiper(TM) 1.14-2022/10/10-beta-Pro",
+  "generated": {
+   "lines": 403,
+   "chars": 18314,
+   "tokens": 8490
+  },
+  "verilate_s": 76.69,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 1,
+   "dialect": "SystemVerilog",
+   "source_mapping": [
+    "line directives"
+   ],
+   "lint_warnings": 5,
+   "rtl_cells_raw": 5442,
+   "rtl_named_wires_raw": 1220,
+   "rtl_cells_opt": 5343,
+   "rtl_named_wires_opt": 1174,
+   "names_preserved_pct": 100,
+   "flop_bits": 453,
+   "reset_bits": 229,
+   "enable_bits": 346
+  },
+  "sky130_cells": 79126,
+  "sky130_area_um2": 1278727.651199,
+  "flops": 33190,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3696.568,
+  "power_mw": 237.7513,
+  "sky130_cg_cells": 78413,
+  "sky130_cg_area_um2": 945957.248,
+  "flops_cg": 33190,
+  "clock_gates_cg": 1055,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 147.961,
+  "power_cg_mw": 43.6711,
+  "logic_depth": 41,
+  "ice40_luts": 31119
+ },
+ {
+  "hdl": "veryl",
+  "sources": [
+   "Veryl.toml",
+   "src/jpeg_output.veryl"
+  ],
+  "code": {
+   "total": {
+    "lines": 307,
+    "chars": 5170,
+    "tokens": 2162
+   },
+   "core": {
+    "lines": 271,
+    "chars": 4296,
+    "tokens": 1872
+   },
+   "component": {
+    "lines": 298,
+    "chars": 4989,
+    "tokens": 2100
+   },
+   "stitch": {
+    "lines": 85,
+    "chars": 1295,
+    "tokens": 522
+   },
+   "library": null
+  },
+  "build_s": 0.26,
+  "version": "veryl 0.22.1 (8521c8c 2026-11-04)",
+  "generated": {
+   "lines": 773,
+   "chars": 17280,
+   "tokens": 6399
+  },
+  "verilate_s": 19.3,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 5,
+   "dialect": "SystemVerilog",
+   "source_mapping": [
+    "source maps"
+   ],
+   "lint_warnings": 20,
+   "rtl_cells_raw": 478,
+   "rtl_named_wires_raw": 172,
+   "rtl_cells_opt": 210,
+   "rtl_named_wires_opt": 169,
+   "names_preserved_pct": 98,
+   "flop_bits": 33477,
+   "reset_bits": 229,
+   "enable_bits": 33374
+  },
+  "sky130_cells": 78726,
+  "sky130_area_um2": 1278387.324799,
+  "flops": 33190,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3845.237,
+  "power_mw": 232.2834,
+  "sky130_cg_cells": 78701,
+  "sky130_cg_area_um2": 945600.656,
+  "flops_cg": 33190,
+  "clock_gates_cg": 1056,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 147.359,
+  "power_cg_mw": 42.4047,
+  "logic_depth": 40,
+  "ice40_luts": 2181
+ },
+ {
+  "hdl": "vhdl",
+  "sources": [
+   "jpeg_output.vhd"
+  ],
+  "code": {
+   "total": {
+    "lines": 290,
+    "chars": 7728,
+    "tokens": 2932
+   },
+   "core": {
+    "lines": 259,
+    "chars": 6770,
+    "tokens": 2612
+   },
+   "component": {
+    "lines": 290,
+    "chars": 7728,
+    "tokens": 2932
+   },
+   "stitch": {
+    "lines": 37,
+    "chars": 1452,
+    "tokens": 518
+   },
+   "library": {
+    "lines": 42,
+    "chars": 779,
+    "tokens": 311
+   }
+  },
+  "build_s": 0.08,
+  "version": "GHDL 7.0.0-dev (6.0.0.r795.gcaeeb5f29.dirty) [Dunoon edition]",
+  "generated": {
+   "lines": 1388,
+   "chars": 56118,
+   "tokens": 21246
+  },
+  "verilate_s": 19.51,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 4,
+   "dialect": "Verilog",
+   "source_mapping": [
+    "src attributes"
+   ],
+   "lint_warnings": 17,
+   "rtl_cells_raw": 1359,
+   "rtl_named_wires_raw": 556,
+   "rtl_cells_opt": 1239,
+   "rtl_named_wires_opt": 466,
+   "names_preserved_pct": 79,
+   "flop_bits": 33477,
+   "reset_bits": 205,
+   "enable_bits": 33374
+  },
+  "sky130_cells": 80591,
+  "sky130_area_um2": 1277033.526399,
+  "flops": 33187,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 3291.675,
+  "power_mw": 221.8363,
+  "sky130_cg_cells": 78657,
+  "sky130_cg_area_um2": 945365.4304,
+  "flops_cg": 33187,
+  "clock_gates_cg": 1056,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 147.575,
+  "power_cg_mw": 44.4409,
+  "logic_depth": 41,
+  "ice40_luts": 31097
+ },
+ {
+  "hdl": "xls",
+  "sources": [
+   "adapter.sv",
+   "codegen.flags",
+   "jpeg_output.x"
+  ],
+  "code": {
+   "total": {
+    "lines": 201,
+    "chars": 6269,
+    "tokens": 2675
+   },
+   "core": {
+    "lines": 129,
+    "chars": 4416,
+    "tokens": 2026
+   },
+   "component": {
+    "lines": 174,
+    "chars": 5302,
+    "tokens": 2333
+   },
+   "stitch": {
+    "lines": 12,
+    "chars": 747,
+    "tokens": 309
+   },
+   "library": {
+    "lines": 16,
+    "chars": 430,
+    "tokens": 220
+   }
+  },
+  "build_s": 0.95,
+  "version": "XLS v0.0.0-11261-g6081a2aec",
+  "generated": {
+   "lines": 848,
+   "chars": 52375,
+   "tokens": 25796
+  },
+  "verilate_s": 40.71,
+  "sim": "PASS",
+  "tb_metrics": {
+   "images": 5,
+   "pixels": 7296,
+   "p2_images": 31,
+   "p2_pixels": 10848,
+   "p2_resets": 1,
+   "cycles": 60000
+  },
+  "verilog": {
+   "modules": 1,
+   "dialect": "SystemVerilog",
+   "source_mapping": [
+    "line directives"
+   ],
+   "lint_warnings": 1,
+   "rtl_cells_raw": 3666,
+   "rtl_named_wires_raw": 350,
+   "rtl_cells_opt": 2383,
+   "rtl_named_wires_opt": 341,
+   "names_preserved_pct": 44,
+   "flop_bits": 33477,
+   "reset_bits": 33477,
+   "enable_bits": 33375
+  },
+  "sky130_cells": 175845,
+  "sky130_area_um2": 1368969.199999,
+  "flops": 33187,
+  "clock_gates": 0,
+  "gate_sim": "PASS",
+  "critical_path_ns": 625.485,
+  "power_mw": 195.0117,
+  "sky130_cg_cells": 110013,
+  "sky130_cg_area_um2": 1179652.6304,
+  "flops_cg": 33187,
+  "clock_gates_cg": 1057,
+  "gate_sim_cg": "PASS",
+  "critical_path_cg_ns": 619.697,
+  "power_cg_mw": 80.9988,
+  "logic_depth": 39,
+  "ice40_luts": 31071
+ }
+]

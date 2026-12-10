@@ -1,0 +1,189 @@
+// core_jpeg's 1-D IDCT, idct_1d: the jpeg-idct design's (../../../jpeg-idct/veryl/src/jpeg_idct_xy.veryl, whose
+// header describes it), copied as a team reuses its own modules: here a sub-block of jpeg_idct (jpeg_idct.veryl),
+// which instantiates it for rows and for columns, so its host wrappers (jpeg_idct_x, jpeg_idct_y) aren't needed. Only
+// the code-tier markers differ: its interface is stitching here (METRICS.md "Code tiers").
+// BEGIN-COMPONENT
+// BEGIN-CORE
+// BEGIN-STITCH
+module idct_1d #(
+    param INPUT_WIDTH: u32 = 16,
+    param OUT_SHIFT  : u32 = 11,
+    param TRANSPOSE  : bit = 0 ,
+) (
+    clk_i          : input  clock                        ,
+    rst_i          : input  reset                        ,
+    img_start_i    : input  logic                        , // Restarts the output index.
+    inport_valid_i : input  logic                        ,
+    inport_data_i  : input  signed logic<INPUT_WIDTH> [4],
+    inport_idx_i   : input  logic       <3>              , // Of the row's eight input cycles.
+    outport_valid_o: output logic                        ,
+    outport_data_o : output logic       <32>             ,
+    outport_idx_o  : output logic       <6>              ,
+) {
+    // END-STITCH
+    type Word = signed logic<32>;
+    const C1  : Word             = 4017; // cos(k pi/16) 4096
+    const C2  : Word             = 3784;
+    const C3  : Word             = 3406;
+    const C4  : Word             = 2896;
+    const C5  : Word             = 2276;
+    const C6  : Word             = 1567;
+    const C7  : Word             = 799;
+
+    // Stage 0: the five multipliers' operands, selected by the input index (i0: inputs 0 and 4's sum, then difference).
+    var x : Word [4];
+    var i0: Word    ;
+    var a : Word [5];
+    var b : Word [5];
+    always_comb {
+        for k in 0..4 {
+            x[k] = inport_data_i[k]; // (Sign-extended.)
+        }
+    }
+    always_ff {
+        case inport_idx_i {
+            0: {
+                i0     = x[0] + x[2];
+                a[0:1] = '{x[1], x[3]};
+                b[0:1] = '{C2, C6};
+            }
+            1: {
+                a = '{x[0], x[3], x[2], x[1], i0};
+                b = '{C1, C7, C5, C3, C4};
+            }
+            2   : i0 = x[0] - x[2];
+            3, 4: {
+                a[0:3] = '{x[0], x[3], x[2], x[1]};
+                b[0:3] = '{C7, C1, C3, C5};
+            }
+            5: {
+                a[0:1] = '{x[1], x[3]};
+                b[0:1] = '{C6, C2};
+                a[4]   = i0;
+                b[4]   = C4;
+            }
+            default: {}
+        }
+    }
+
+    // Stages 1 and 2: the products, registered twice.
+    var mul_q: Word [5];
+    var mul  : Word [5];
+    always_ff {
+        for k in 0..5 {
+            mul_q[k] = a[k] * b[k];
+        }
+        mul = mul_q;
+    }
+
+    // Each input cycle's valid and index, along stages 0-3.
+    var stg_valid: logic<4>   ;
+    var stg_idx  : logic<4, 3>;
+    always_ff {
+        if_reset {
+            stg_valid = 0;
+        } else {
+            stg_valid = {stg_valid[2:0], inport_valid_i};
+        }
+    }
+    always_ff {
+        stg_idx = {stg_idx[2:0], inport_idx_i};
+    }
+
+    // Stage 3: the butterflies, sequenced by stage 2's index (registers reused: t0 holds s0, then t0, then s4; t3 holds
+    // s3, t3, then s2; t4 holds s1 last; s5 and s6 end scaled by 1/sqrt(2) as 181/256).
+    var s5  : Word;
+    var s6  : Word;
+    var s7  : Word;
+    var t0  : Word;
+    var t1  : Word;
+    var t2  : Word;
+    var t3  : Word;
+    var t4  : Word;
+    var t5  : Word;
+    var t6  : Word;
+    var t7  : Word;
+    var t6_5: Word;
+    var t5_6: Word;
+    always_ff {
+        case stg_idx[2] {
+            0: t3 = mul[0] + mul[1];
+            1: {
+                s7 = mul[0] + mul[1];
+                s6 = mul[2] + mul[3];
+                t0 = mul[4];
+            }
+            2: {
+                t0 = t0 + t3;
+                t3 = t0 - t3;
+                t7 = s6 + s7;
+            }
+            3: t4 = mul[0] - mul[1] + mul[2] - mul[3];
+            4: {
+                t0 = mul[0] - mul[1];
+                s5 = mul[2] - mul[3];
+            }
+            5: {
+                t3 = mul[0] - mul[1];
+                t4 = mul[4];
+                t5 = t0 - s5;
+                t6 = s7 - s6;
+            }
+            6: {
+                t1   = t4 + t3;
+                t2   = t4 - t3;
+                t6_5 = t6 - t5;
+                t5_6 = t5 + t6;
+            }
+            default: {
+                s5 = t6_5 * 181 / 256;
+                s6 = t5_6 * 181 / 256;
+            }
+        }
+    }
+
+    // Stage 4: the results, by stage 3's index (result 7 held in res7 until the previous row's has been read).
+    var res : Word [8];
+    var res7: Word    ;
+    always_ff {
+        if stg_valid[3] {
+            case stg_idx[3] {
+                3: {
+                    res[0] = (t0 + t7) >>> OUT_SHIFT;
+                    res7   = (t0 - t7) >>> OUT_SHIFT;
+                    res[3] = (t3 + t4) >>> OUT_SHIFT;
+                    res[4] = (t3 - t4) >>> OUT_SHIFT;
+                }
+                6: res[7] = res7;
+                7: {
+                    res[1] = (t1 + s6) >>> OUT_SHIFT;
+                    res[6] = (t1 - s6) >>> OUT_SHIFT;
+                    res[2] = (t2 + s5) >>> OUT_SHIFT;
+                    res[5] = (t2 - s5) >>> OUT_SHIFT;
+                }
+                default: {}
+            }
+        }
+    }
+
+    // Read-out: eight results per row, seven cycles after its stage 3, in order; the index runs on across rows.
+    var out_valid: logic<7>;
+    var ptr      : logic<6>;
+    always_ff {
+        if_reset {
+            out_valid = 0;
+            ptr       = 0;
+        } else if img_start_i {
+            out_valid = 0;
+            ptr       = 0;
+        } else {
+            out_valid =  {out_valid[5:0], stg_valid[3]};
+            ptr       += outport_valid_o;
+        }
+    }
+    assign outport_valid_o = out_valid[6];
+    assign outport_data_o  = res[ptr[2:0]];
+    assign outport_idx_o   = if TRANSPOSE ? {ptr[2:0], ptr[5:3]} : ptr;
+}
+// END-CORE
+// END-COMPONENT

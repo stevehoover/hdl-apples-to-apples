@@ -1,0 +1,85 @@
+[undefined]
+mutation = "ring.py line 31: `exits = valid & ...` -> `exits = vaild & ...`"
+bug_line = 31
+stage = "compiler"
+cites = "source"
+reported_line = 31
+level = 3
+message = """
+  File "/tmp/diag/amaranth/undefined/src/ring.py", line 31, in elaborate
+    exits = vaild & (pkt.dest == i)
+            ^^^^^
+NameError: name 'vaild' is not defined. Did you mean: 'valid'?
+"""
+note = "Python's own NameError, raised when verilog.convert() runs elaborate(); the last frame of a 4-frame traceback (two in Amaranth). Instant."
+
+[width]
+mutation = "ring.py line 36: `ring_pkt[i].eq(pkt)` -> `ring_pkt[i].eq(pkt.data)` (packets are copied whole: the 16-bit data is assigned to the 18-bit packet register, so its 2-bit dest gets data[1:0])"
+bug_line = 36
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "Legal by Amaranth's semantics: .eq() zero-extends or truncates to the target's shape, here with no warning. The generated Verilog makes the extension explicit (`\\$signal$26 <= { 2'h0, pkt[17:2] };`), so Verilator -Wall reports nothing new (34 warnings, as for the unmutated design). Amaranth's src attributes would have cited ring.py:36."
+
+[syntax]
+mutation = "ring.py line 30: `valid = ring_valid[up] | self.inp[i].valid` over-indented by 4 spaces"
+bug_line = 30
+stage = "compiler"
+cites = "source"
+reported_line = 30
+level = 3
+message = """
+  File "/tmp/diag/amaranth/syntax/src/ring.py", line 30
+    valid = ring_valid[up] | self.inp[i].valid
+IndentationError: unexpected indent
+"""
+note = "Python's parser, before any Amaranth code runs. Instant."
+
+[paren]
+mutation = "ring.py line 31: `exits = valid & (pkt.dest == i)` -> `exits = valid & (pkt.dest == i` (closing paren removed)"
+bug_line = 31
+stage = "compiler"
+cites = "source"
+reported_line = 31
+level = 3
+message = """
+  File "/tmp/diag2/amaranth/paren/src/ring.py", line 31
+    exits = valid & (pkt.dest == i
+                    ^
+SyntaxError: '(' was never closed
+"""
+note = "Python's parser, pointing at the unclosed paren, before any Amaranth code runs. Instant."
+
+[multiple]
+mutation = "ring.py line 35 (inserted): `self.inp[i].ready.eq(~ring_valid[up]),` duplicated in the same m.d.comb list and edited to `self.inp[i].ready.eq(~self.inp[i].valid),`"
+bug_line = 35
+stage = "lint"
+cites = "generated"
+level = 1
+message = """
+%Warning-UNUSEDSIGNAL: /tmp/diag2/amaranth/multiple/out/gen/ring.v:75:8: Signal is not used: '$1'
+                                                                       : ... note: In instance 'ring_dut.ring'
+   75 |   wire \\$1 ;
+      |        ^~~
+"""
+note = "Legal by Amaranth's semantics: within a domain, the last .eq() to a signal wins, silently. The generated Verilog keeps only the second assignment (`assign inp__0__ready = ~ (* src = \"ring.py:35\" *) inp__0__valid;`) and computes the first into an anonymous wire, `$1` (`assign \\$1 = ~ (* src = \"ring.py:34\" *) ring_valid[3];`), now unused: Verilator's only new warnings are 4 UNUSEDSIGNALs on `$1`, `$4`, `$7`, `$10` (one per stop), among the 24 UNUSEDSIGNALs the unmutated design already has (38 warnings vs 34), at the wires' declarations, which carry no src attribute. Borderline between 1 and 0: a side effect of the bug, unrecognizable as a conflicting assignment. Yosys check passes."
+
+[loop]
+mutation = "ring.py line 36: `m.d.sync += [ring_valid[i].eq(valid & ~exits), ring_pkt[i].eq(pkt)]` -> `m.d.comb += [...]` (the ring registers become combinational, so each stop reads the upstream stop's current-cycle valid and packet)"
+bug_line = 36
+stage = "compiler"
+cites = "source"
+reported_line = 36
+level = 3
+message = """
+amaranth.hdl._nir.CombinationalCycle: Combinational cycle detected, path:
+  /tmp/diag2/amaranth/loop/src/ring.py:25: signal ring_valid bit 3
+  /tmp/diag2/amaranth/loop/src/ring.py:36: cell AssignmentList bit 3
+  /tmp/diag2/amaranth/loop/src/ring.py:36: operator & bit 0
+  /tmp/diag2/amaranth/loop/src/ring.py:30: operator | bit 0
+  /tmp/diag2/amaranth/loop/src/ring.py:25: signal ring_valid bit 2
+  /tmp/diag2/amaranth/loop/src/ring.py:36: cell AssignmentList bit 2
+  /tmp/diag2/amaranth/loop/src/ring.py:36: operator & bit 0
+"""
+note = "Amaranth's netlist builder (check_comb_cycles, in verilog.convert()) rejects it, listing the whole cycle around all 4 stops (16 path entries) with source lines: the assignment (36), the `valid` expression (30) and the declaration (25). The path's first entry is the declaration, line 25, but the bug's line recurs throughout. At the end of an 8-frame traceback (7 in Amaranth). Instant."

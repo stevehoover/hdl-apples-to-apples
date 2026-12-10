@@ -1,0 +1,57 @@
+// The ring (../../SPEC.md) in Spade, with a separate valid bit instead of Option.
+// Question: is the base version's ~37% sky130 area cost (vs SystemVerilog) due to Option, whose None payload Spade
+// emits as 'x (which Yosys/ABC don't exploit)? Here the packet is registered unconditionally, beside a valid bit.
+
+// BEGIN-COMPONENT
+// BEGIN-CORE
+struct Packet {
+    dest: uint<2>,
+    data: uint<16>,
+}
+
+// One stop, given its index, the (valid, packet) from upstream and from the local input. The ring has priority.
+// Returns ((in_ready, (exits, data)), (valid, packet) for the next stop).
+fn stop(index: uint<2>, up: (bool, Packet), input: (bool, Packet)) -> ((bool, (bool, uint<16>)), (bool, Packet)) {
+    let (up_valid, up_pkt) = up;
+    let (in_valid, in_pkt) = input;
+    let pkt = if up_valid { up_pkt } else { in_pkt };
+    let valid = up_valid || in_valid;
+    let exits = valid && pkt.dest == index;
+    ((!up_valid, (exits, pkt.data)), (valid && !exits, pkt))
+}
+// END-CORE
+
+entity ring(clk: clock, rst: bool, inputs: [(bool, Packet); 4]) -> ([bool; 4], [(bool, uint<16>); 4]) {
+    // BEGIN-CORE
+    decl next_valid, next_pkt;
+    // Written by each stop, for the next.
+    reg(clk) ring_valid: [bool; 4] reset(rst: [false; 4]) = next_valid;
+    reg(clk) ring_pkt: [Packet; 4] = next_pkt;
+    let ring = ring_valid.zip(ring_pkt);
+    let up = ring.shift_front(ring.last());  // up[i] = ring[i-1]
+    let (stops, next) = [0, 1, 2, 3].zip(up).zip(inputs).map(fn |((i, u), input)| stop(i, u, input)).unzip();
+    let (next_valid, next_pkt) = next.unzip();
+    // END-CORE
+    stops.unzip()
+}
+// END-COMPONENT
+
+// The testbench's module: no_mangle(all) keeps its and its ports' names; outputs are inv ports.
+#[no_mangle(all)]
+entity ring_dut(
+    clk: clock,
+    r#reset: bool,
+    in_valid: [bool; 4],
+    in_dest: [uint<2>; 4],
+    in_data: [uint<16>; 4],
+    in_ready: inv [bool; 4],
+    out_valid: inv [bool; 4],
+    out_data: inv [uint<16>; 4],
+) {
+    let inputs = in_valid.zip(in_dest).zip(in_data).map(fn |((v, dest), data)| (v, Packet$(dest, data)));
+    let (ready, outputs) = inst ring(clk, r#reset, inputs);
+    let (valid, data) = outputs.unzip();
+    set in_ready = ready;
+    set out_valid = valid;
+    set out_data = data;
+}

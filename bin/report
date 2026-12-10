@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Usage: bin/report. Generates build/report/ (CSV data, SVG charts, site/index.html) from recorded results.
+# Needs `bin/install report`.
+source "$(dirname "$0")/env"
+exec python "$A2A_ROOT/flow/report.py" "$@"

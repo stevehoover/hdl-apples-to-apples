@@ -1,0 +1,241 @@
+name = "Chisel"
+kind = "embedded"
+host = "Scala"
+paradigms = ["generator", "rtl"]
+replication = ["host-loop"]
+links = { home = "https://www.chisel-lang.org", repo = "https://github.com/chipsalliance/chisel" }
+
+[features.payload-generic]
+level = 1
+how = "class Ring[T <: Data](n: Int, gen: T)"
+note = """A Scala type parameter bounded by Data, plus a `gen` value (the Chisel type) to build ports and registers \
+from; Scala infers T at the call site, but the component declares it. Same generated SV as the base."""
+evidence = "designs/ring/chisel@generic/Ring.scala"
+
+[features.timing-abstraction]
+level = 1
+how = "Pipe(valid, bits, latency), ShiftRegister(x, n), RegNext(x)"
+note = "chisel3.util delays values by n cycles; which logic goes in which cycle is still written by hand."
+evidence = "https://github.com/chipsalliance/chisel/blob/main/src/main/scala/chisel3/util/Pipe.scala"
+
+[features.flow-control]
+level = 1
+how = "Flipped(Decoupled(new Packet)), Valid(UInt(w.W))"
+note = """Standard DecoupledIO/IrrevocableIO/Valid bundles (and Queue, Arbiter) pair data with valid/ready; the \
+handshake logic itself (`in.ready := !up`) is ordinary code."""
+evidence = "designs/ring/chisel/Ring.scala"
+
+[features.declarations]
+level = 2
+how = "val pkt = Mux(...); val r = RegNext(pkt)"
+note = """Combinational values and RegNext/RegInit are Scala vals at their definition with inferred types and widths \
+(Wire(UInt()) also infers its width). State that feeds back, like the ring's registers, is declared first \
+(Reg(Vec(n, new Packet))) and driven with :=."""
+evidence = "designs/ring/chisel/Ring.scala"
+
+[features.metaprogramming]
+level = 2
+note = "Elaboration is a Scala program (loops, collections, classes, I/O) constructing the circuit."
+evidence = "designs/ring/chisel/Ring.scala"
+
+[features.type-safety]
+level = 1
+note = """UInt/SInt/Bool/Bundle mismatches are Scala or elaboration errors, but := silently truncates or \
+zero-extends to the sink's width (tested: 8-bit into a 4-bit output gives `assign y = a[3:0]`), and + truncates by default."""
+evidence = "https://www.chisel-lang.org/docs/explanations/width-inference"
+
+[features.implicit-clock]
+level = 1
+how = "class Ring extends Module (implicit clock, reset); withClockAndReset(...)"
+note = "A Module's registers use its implicit clock and reset unless overridden (RawModule has none)."
+evidence = "https://www.chisel-lang.org/docs/explanations/multi-clock"
+
+[features.clock-gating]
+level = 1
+how = "withClock(gate) { RegNext(pkt) }; chisel3.util.circt.ClockGate(clock, en); RegEnable(x, en)"
+note = """Clock is a type, withClock scopes registers to any clock, and chisel3.util.circt.ClockGate is a clock-gate \
+intrinsic. But firtool lowers the intrinsic to an instance of an undefined EICG_wrapper module (the Rocket Chip \
+convention: the flow supplies it), so the variant's gate is an ExtModule with inline Verilog instead."""
+evidence = "designs/ring/chisel@low-power/Ring.scala"
+
+[features.native-sim]
+level = 1
+how = "ChiselSim (simulate(new Ring) { dut => ... })"
+note = """Scala testbenches drive the generated SV in Verilator or VCS; chiseltest, whose default backend was the \
+treadle FIRRTL interpreter, is archived and doesn't track current Chisel."""
+evidence = "https://www.chisel-lang.org/docs/explanations/testing"
+
+[learning]
+base = "Scala"
+base_relation = "embedded"
+vocabulary = { base = 59, new = 62 }
+grammar = { base = 25, new = 3 }
+grammar_items = [
+  "when (c) { ... } .elsewhen (c) { ... } .otherwise { ... }: a chain of conditional blocks",
+  "switch (x) { is (v) { ... } ... }: is blocks nested in a switch block",
+  'Hardware literals: a value, a type method and an optional width (5.U(8.W), "hFF".U, true.B, -1.S)',
+]
+concepts.base = [
+  "Classes with constructor parameters, and inheritance from library classes (Module, Bundle)",
+  "Singleton and companion objects (apply factories, the App entry point)",
+  "Immutable vals and expression-oriented code (blocks and if as values)",
+  "Closures and higher-order functions",
+  "Generic classes with bounded type parameters ([T <: Data])",
+  "Collections (Seq, ranges) transformed with higher-order combinators (fill, tabulate, map, zip, reduce)",
+  "Case classes and pattern matching (parameter records)",
+  "Static typing with local type inference, and reading type errors",
+  "Implicit conversions and extension methods, as consumed (5.U, 8.W)",
+  "Operators as methods, which libraries overload",
+  "Packages and the build (sbt or scala-cli, the compiler plugin)",
+]
+concepts.new = [
+  "Elaboration: Scala runs once to build the circuit; Scala values (Int, if, for) vs hardware values (UInt, when)",
+  "Chisel types vs hardware: UInt(8.W) or a Bundle is a type until Wire/Reg/IO binds it (gen parameters, chiselTypeOf)",
+  "Last-connect semantics of := within when blocks",
+  "Implicit clock and reset of a Module (withClock/withReset override; RawModule has none)",
+  "Width inference, with := silently truncating to the sink",
+  "Bundles and directions: Input/Output/Flipped, bulk connection",
+  "Initialization checking: every wire must be driven (DontCare opts out)",
+]
+days_scratch = 12
+days_base = 4
+note = """From Scala, about 4 days: the docs and the Bootcamp cover the API well; practice goes to the \
+type-vs-hardware distinction, last-connect, silent truncation and elaboration/firtool errors. From scratch, about \
+12: the Scala subset (classes, closures and combinators, generics, the implicits behind 5.U) and its compile \
+errors dominate, but the Bootcamp teaches it alongside Chisel, and Chisel avoids SystemVerilog's \
+blocking/nonblocking and x-propagation traps."""
+counting = """Shared method for embedded DSLs and language subsets (the reference other files cite; for standalone \
+HDLs and those extending or imitating another, see toolchains/systemverilog/features.toml). Base: the \
+host-language subset that idiomatic designs at the productive bar use (module and interface classes, parameters, \
+elaboration-time loops and conditionals, collections of signals, type-generic modules, the main that emits \
+Verilog), judged from the DSL's docs and tutorials and this repo's designs. vocabulary.base: the subset's reserved \
+words, symbols with a meaning to learn (operators, and reserved symbols such as Scala's => or Python's :) and \
+standard-library names (types, functions, methods, special names); delimiters (parentheses, brackets, braces, \
+commas, the member-access dot, quotes) aren't counted. grammar.base: the subset's rules at features.toml's \
+granularity: each statement, declaration and definition form, each expression form (all binary infix operators' \
+precedence as one), each literal family, member access as one, and the scoping rule as one; lexical rules \
+(identifiers, comments) aren't counted. concepts.base: the host concepts the subset relies on, at the granularity \
+of a language tutorial's sections, leaving out what is vocabulary or grammar (for loops, keyword arguments). \
+vocabulary.new, by the bounding rule: the names and operator symbols of the core API for single-clock \
+synthesizable RTL (modules and ports, types and literals, wires, registers and memories, conditionals and muxes, \
+connect/compare/bit operators, the standard ready/valid types and their fields, Verilog emission), including \
+argument names that must be passed (e.g. width:, reset_less=), and excluding simulation/test, black boxes, \
+multi-clock, assertions/printing, component libraries, higher-level abstractions (e.g. pipeline builders), and \
+host operators overloaded with their usual meaning (& | ^ + - !, counted in base); an embedded DSL adds no \
+reserved words. grammar.new: only the forms the DSL imposes beyond the host's grammar and the DSL's vocabulary: \
+statement-block forms whose parts must appear together (chains and nestings such as when/.elsewhen/.otherwise), \
+host forms the DSL repurposes as declarations or definitions (decorated functions as processes, class-body \
+annotations as ports), and literal families it composes (5.U(8.W)); an overloaded operator or a library call in \
+an ordinary host expression (x := y, Mux(c, a, b), m.d.sync += x.eq(y)), however much meaning it carries, is \
+vocabulary only. Chisel, from chisel3._ and chisel3.util: vocabulary.new (62): Module IO Input Output Flipped \
+Bundle Vec VecInit; UInt SInt Bool .U .S .B .W ChiselEnum Value DontCare; Wire WireDefault Reg RegInit RegNext \
+RegEnable Mem SyncReadMem read write; when elsewhen otherwise switch is Mux MuxCase MuxLookup; := <> === =/= +& +% \
+## x(i)/x(hi, lo) (apply as bit extraction) Cat Fill asUInt asSInt asBool pad andR orR xorR log2Ceil; Decoupled \
+Valid valid ready bits fire; ChiselStage emitSystemVerilog. grammar.new (3): grammar_items; the rest of Chisel's \
+surface (IO(new Bundle { ... }), MuxLookup(k, d)(Seq(v -> x)), ChiselEnum objects) is Scala grammar. Base, Scala \
+2.13 (40 reserved words): vocabulary.base (59): reserved words (15): import class extends object val def new if \
+else for yield match case true false; reserved symbols (6): = : => <- _ <:; operators (20): + - * / % == != < <= > \
+>= && || ! & | ^ ~ << >>; library (18): Int Boolean String Seq Array fill tabulate until to map zip zipWithIndex \
+reduce foldLeft max require App (with its args) -> (pairs). grammar.base (25): import clauses (selectors, wildcard \
+pkg._); class definitions (constructor parameters, extends, body); object definitions; val definitions (several \
+names, tuple patterns); def definitions; parameter clauses (typed, with defaults); multiple parameter and argument \
+lists (f(a)(b)); type parameters and arguments, with bounds ([T <: Data], Valid[T]); named arguments; instance \
+creation (new C(args)); anonymous subclasses (new Bundle { ... }); application (f(x), and x(i) as apply); member \
+selection (a.b.c); infix operations (precedence by first character, including alphanumeric methods such as 0 \
+until n); prefix operators; function literals (x => e); placeholder syntax (_ + 1); if/else expressions; match \
+expressions; for loops with generators; for/yield comprehensions; tuples; braces as the scoping rule (with \
+newline-separated statements and a block's last expression as its value); numeric literals; string literals."""
+sources = [
+  "https://www.chisel-lang.org/docs",
+  "https://www.chisel-lang.org/api/latest/",
+  "https://www.chisel-lang.org/docs/explanations/chisel-type-vs-scala-type",
+  "https://github.com/freechipsproject/chisel-bootcamp",
+  "https://docs.scala-lang.org/tour/tour-of-scala.html",
+  "https://scala-lang.org/files/archive/spec/2.13/01-lexical-syntax.html",
+]
+
+[ecosystem]
+codegen = [
+  { option = "firtool -disable-all-randomization", effect = "Drops the `ifdef RANDOMIZE register/memory initialization blocks (riscv's Riscv.sv: 311 -> 226 code lines)", used = true },
+  { option = "firtool -strip-debug-info", effect = "Drops the `// Riscv.scala:L:C` locator comments (on 133 of riscv's lines); comments only, so no change to code-line counts", used = false },
+  { option = "firtool -default-layer-specialization=enable", effect = "Inlines (empty here) verification-layer code instead of emitting verification/*.sv bind files and filelist.f; output otherwise identical", used = true },
+  { option = "firtool --lowering-options=disallowLocalVariables", effect = "Spills the `automatic` temporaries firtool puts inside always blocks (25 in riscv) into named wires (Riscv.sv: 226 -> 213 code lines); other style flags: disallowPackedArrays, locationInfoStyle, omitVersionComment, emittedLineLength", used = false },
+  { option = "firtool --preserve-values=named|all, -O=debug", effect = "Keeps named intermediate wires (riscv Riscv.sv: 226 -> 265 code lines with named or -O=debug, 516 with all) for waveform debug", used = false },
+  { option = "firtool --preserve-aggregate=vec|all", effect = "Emits Vecs/Bundles as SV arrays/structs rather than flattened scalars (riscv Riscv.sv: 226 -> 233 code lines)", used = false },
+  { option = "firtool --emit-hgldd --hgldd-output-dir", effect = "Writes HGLDD JSON (signal-to-Scala-source maps) beside the SV, for Verdi or Tywaves; SV unchanged", used = false },
+]
+codegen_note = """The repo's options are exactly the official chisel-template's except that it omits \
+-default-layer-specialization=enable, which removes the verification/ bind files that build.sh deletes by hand. A \
+user feeding synthesis would choose the same. For fair metrics: keep -disable-all-randomization (simulation-only \
+code under `ifdef, as for SpinalHDL's enum strings), add -default-layer-specialization=enable, and consider \
+dropping -strip-debug-info. The locators are comments, so they don't change code-line counts, and the flow's \
+Source mapping column would then show the comment locators Chisel emits by default (the flow's \
+`\\w\\.\\w+:\\d+` pattern matches `Riscv.scala:12:7`)."""
+
+[ecosystem.source-mapping]
+level = 1
+how = "firtool `// Ring.scala:25:7` locator comments (default); --emit-hgldd source maps"
+note = """Every declaration and assignment carries a Scala file:line:col comment unless stripped. firtool's HGLDD \
+output is a real source map, but only Synopsys Verdi and the Tywaves research viewer read it; simulator and lint \
+messages still cite the .sv. Between 1 and 2, so the lower."""
+evidence = "https://www.chisel-lang.org/docs/explanations/source-locators; firtool --help (1.162.0: --emit-hgldd, --lowering-options locationInfoStyle); toolchains/chisel/README.md"
+
+[ecosystem.debug]
+level = 1
+how = "Compiler-plugin naming of vals (io_in_0_bits_dest, ex_bits_rs1Val); suggestName; ChiselSim VCD/FST"
+note = """Scala val names and bundle paths survive into the SV and waveforms (names preserved: 100% ring, 57% riscv), \
+and module hierarchy is kept. Source-level viewers exist only as research: Tywaves (Chisel types in a Surfer fork) \
+needs forks of Chisel, firtool and Surfer (last updated 2024), and hgdb is dormant and predates CIRCT."""
+evidence = "https://www.chisel-lang.org/docs/explanations/naming; https://github.com/rameloni/tywaves-chisel; https://github.com/Kuree/hgdb; designs/riscv/results.json"
+
+[ecosystem.verification]
+level = 2
+how = "ChiselSim (svsim: Verilator/VCS, ScalaTest), chisel3 assert/assume/cover, chisel3.ltl properties, verification layers"
+note = """Scala testbenches through ChiselSim, plus assertions, covers and LTL sequences/properties emitted as SVA \
+in verification layers. Formal proofs need an external SVA tool (SymbiYosys, a commercial formal tool); chiseltest's \
+formal backend is archived with chiseltest."""
+evidence = "https://www.chisel-lang.org/docs/explanations/testing; https://www.chisel-lang.org/api/latest/chisel3/ltl/index.html; https://www.chisel-lang.org/docs/explanations/layers"
+
+[ecosystem.editor]
+level = 2
+how = "Scala's Metals (VS Code, Vim, Emacs) or IntelliJ's Scala plugin; scala-cli setup-ide for //> using projects"
+note = """Full Scala IDE support (diagnostics, completion, navigation, type info) via the host language; no \
+Chisel-specific views (Marketplace extensions are 2018-era syntax highlighters)."""
+evidence = "https://scalameta.org/metals/; https://marketplace.visualstudio.com/items?itemName=aaronduino.chisel"
+
+[ecosystem.errors]
+level = 1
+how = "scalac type errors; Chisel/firtool errors with file:line:col and a caret snippet, then a JVM stack trace"
+note = """Errors cite the Scala source (tested: `sink "w" not fully initialized` at E.scala:8:15 with the line \
+and a caret), and some carry hints (ExpectedHardwareException suggests wrapping in Wire/IO); but scalac 2.13 \
+messages and the trailing JVM traces are not explanatory, and := truncation passes silently. Between 1 and 2, \
+so the lower."""
+evidence = "https://www.chisel-lang.org/docs/explanations/warnings; toolchains/chisel/README.md"
+
+[ecosystem.libraries]
+level = 2
+how = "chisel3.util (Queue, Arbiter, Decoupled, Pipe, LFSR); Rocket Chip, Chipyard, BOOM, Diplomacy, TileLink"
+note = """Beyond the standard library, the largest open hardware-generator ecosystem: in-order and out-of-order \
+RISC-V cores, TileLink/AXI interconnects and NoCs, and whole SoC generators."""
+evidence = "https://github.com/chipsalliance/rocket-chip; https://github.com/ucb-bar/chipyard"
+
+[ecosystem.docs]
+level = 2
+how = "chisel-lang.org explanations and cookbooks, API docs, Chisel Bootcamp, migration guides"
+note = """Explanations, cookbooks and API docs track Chisel 7, and the Bootcamp (Jupyter) teaches Scala alongside. \
+Older tutorials and Stack Overflow answers target chisel3 3.x, chiseltest and the Scala FIRRTL compiler, which mislead."""
+evidence = "https://www.chisel-lang.org/docs; https://www.chisel-lang.org/docs/cookbooks; https://github.com/freechipsproject/chisel-bootcamp"
+
+[ecosystem.maintenance]
+level = 2
+how = "CHIPS Alliance (SiFive and others); Chisel plus CIRCT/firtool"
+note = """Chisel 7.17.0 (2026-11-18), about one minor release a month (12 in the past year); ~350 commits from 30 authors in the past year \
+(191 contributors overall). firtool (llvm/circt) had ~1,800 commits from 103 authors in the year (1.164.0 \
+2026-11-16)."""
+evidence = "gh api repos/chipsalliance/chisel (releases, commits since 2025-11-29); gh api repos/llvm/circt"
+
+[ecosystem.generated-code]
+level = 2
+how = "CIRCT firtool SV: a module per Chisel module plus memory modules; bundles and Vecs flattened to scalars (io_in_0_bits_dest), loops unrolled, _T/_GEN temporaries, a // file:line:col locator on each line"
+note = "Named vals survive with uniquifying suffixes (the ring's `wire exit_1 = valid_1 & pkt_1_dest == 2'h1` reads like the Scala) and registers keep their names (ex_bits_rs1Val), so it's reviewable beside the source. It isn't hand-written quality: bundles are flattened, the riscv's ALU becomes an indexed `_GEN_0` array, decode compares become `_readsRs1_WIRE_2`, temporaries are `automatic logic` inside always blocks, and opcodes are hex literals. Size is modest (1.5-3.6x) and agrees; --preserve-aggregate=all and --lowering-options=disallowLocalVariables would make it more idiomatic, but the temporaries keep it at 2."
+evidence = "build/ring/chisel/gen/Ring.sv, build/riscv/chisel/gen/Riscv.sv, build/riscv/chisel/gen/regs_32x32.sv"

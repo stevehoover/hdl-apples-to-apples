@@ -1,0 +1,212 @@
+# Re-review of CV32E40P bugs (recheck-2.txt) for the four later properties only:
+# sum-types, transaction-gating, hold-by-default, replication (see bugs/SPEC.md).
+
+[bug.47]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.83]
+prevented_by = []
+reduced_by = ["sum-types"]
+note = "For fcvt.w[u].fmt (FP to integer) the shared OP-FP preamble wrote the instruction's format into fpu_fmt_o (the destination FP format, meaningless for a float-to-int cast) and the arm left fpu_fmt2_o, the source format FPnew actually reads for casts, at its FP32 default. With a sum-typed decoded FP op, an F2I variant carries only a source format (and an integer format), so the format can't be written into a destination-format field it doesn't have, and constructing the variant requires its source format rather than inheriting a default. Reduced, not prevented: lowering the variant onto FPnew's flat fmt/fmt2 ports is still hand-written and could swap them."
+
+[bug.105]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.107]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.119]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.124]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.135]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.142]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.150]
+prevented_by = ["sum-types"]
+reduced_by = []
+note = "The compressed decoder produced an ebreak (instr_o = ebreak) and illegal_instr_o together for c.add x0, rs2, violating the next stage's one-hot unique case over the instruction flags. With a sum-typed decode result (Ebreak | Illegal | ...), a value is exactly one variant, so 'ebreak and illegal' is unrepresentable."
+
+[bug.158]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.160]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.170]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.185]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.190]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.227]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.362]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.404]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.424]
+prevented_by = []
+reduced_by = ["replication"]
+note = "The PULP_SECURE=0 generate branch of cv32e40p_cs_registers.sv was a hand-copied variant of the PULP_SECURE=1 exception-save logic, and its unique case choosing exception_pc lacked the csr_save_ex_i: exception_pc = pc_ex_i item the other copy had (the drift #143 also shows). Written once and parameterized by configuration, the shared case would exist in one place and couldn't diverge; reduced, since the configuration-specific differences must still be expressed."
+
+[bug.434]
+prevented_by = []
+reduced_by = ["transaction-gating"]
+note = "A div in ID squashed by a taken branch in EX still started the divider: the decoder's per-unit enables were each gated by the kill (deassert_we) by hand, and alu_en_o wasn't (a special case in the ID/EX register covered only some flush timings), so the killed instruction took one effect (starting a multicycle unit) while its others were suppressed. With all of an instruction's effects gated together by its validity, the squash would cancel the divider start along with the rest. Reduced, not prevented: the divider's start is still user logic that must sit under that validity."
+
+[bug.439]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.441]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.443]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.449]
+prevented_by = []
+reduced_by = ["hold-by-default"]
+note = "The replay flag instr_valid_irq_flush_q was loaded every cycle from instr_valid_irq_flush_n, whose always_comb default was 0, so it cleared after one cycle even when the instruction it re-validated was stalled in ID and hadn't been consumed; the fix holds it until id_valid. If registers hold unless assigned, the clear must be written explicitly with its condition, which puts 'clear when used' in view instead of an implicit every-cycle clear. Reduced, not prevented: a designer can still explicitly clear it after one cycle."
+
+[bug.490]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.509]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.533]
+prevented_by = []
+reduced_by = ["transaction-gating"]
+note = "Illegal instructions (and ecall/ebreak, which trap rather than retire) incremented minstret: the retire event (inst_ret = id_valid & is_decoding) lacked the illegal/ecall/ebreak exclusions that the instruction's other effects (register write, etc.) had by hand, so a trapping instruction took one effect, the counter update. With an instruction's register, CSR and counter updates gated together by its commit condition, the counter couldn't count an instruction whose other effects were suppressed. Reduced, not prevented: deciding that a trapping instruction doesn't retire is still the designer's predicate."
+
+[bug.563]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.629]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.652]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.722]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.724]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.726]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.728]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.730]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.741]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.756]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.840]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.870]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.877]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.887]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.889]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.901]
+prevented_by = []
+reduced_by = []
+note = ""

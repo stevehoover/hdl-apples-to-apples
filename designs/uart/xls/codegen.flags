@@ -1,0 +1,8 @@
+# codegen_main options (read by toolchains/xls/build.sh). The spec's timing: one pipeline stage (each proc activation
+# is one cycle, the UART's registers being its state) and no I/O flops (outputs are state; tx_ready and rx_valid are
+# the receive predicates).
+--pipeline_stages=1
+--flop_inputs=false
+--flop_outputs=false
+--delay_model=unit
+--reset=reset

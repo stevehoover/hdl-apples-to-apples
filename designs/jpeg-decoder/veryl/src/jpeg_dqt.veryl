@@ -1,0 +1,113 @@
+// core_jpeg's jpeg_dqt: the quantization tables (DQT segments' bodies, written into a 4 x 64-byte RAM) and a
+// two-stage pipeline that dequantizes each coefficient (times its table's entry, read from the RAM in the first
+// stage) and moves it from zig-zag order to its row-major position in the block.
+// BEGIN-COMPONENT
+// BEGIN-CORE
+// BEGIN-STITCH
+module jpeg_dqt (
+    clk_i             : input  clock    ,
+    rst_i             : input  reset    ,
+    img_start_i       : input  logic    , // Drops the coefficients in flight.
+    img_dqt_table_y_i : input  logic<2> ,
+    img_dqt_table_cb_i: input  logic<2> ,
+    img_dqt_table_cr_i: input  logic<2> ,
+    cfg_valid_i       : input  logic    , // A DQT segment's body: per table, its number then 64 entries.
+    cfg_data_i        : input  logic<8> ,
+    cfg_last_i        : input  logic    ,
+    inport_valid_i    : input  logic    , // A coefficient.
+    inport_data_i     : input  logic<16>,
+    inport_idx_i      : input  logic<6> , // Its position in zig-zag order.
+    inport_id_i       : input  logic<32>, // Its block's id (kind in [31:30]).
+    inport_eob_i      : input  logic    , // The block ends (with or without a coefficient).
+    outport_accept_i  : input  logic    , // The IDCT can take a block.
+    inport_blk_space_o: output logic    , // A block may start: the IDCT can take it and no block end is in flight.
+    outport_valid_o   : output logic    ,
+    outport_data_o    : output logic<16>,
+    outport_idx_o     : output logic<6> , // Row-major.
+    outport_id_o      : output logic<32>,
+    outport_eob_o     : output logic    ,
+) {
+    // END-STITCH
+    // Zig-zag order (T.81 Figure 5): the k-th coefficient's row-major position is ZIGZAG[k]. The scan runs along the
+    // anti-diagonals (row + column = d), down-left on odd ones and up-right on even ones.
+    function zigzag () -> logic<64, 6> {
+        var z: logic<64, 6>;
+        var k: u32         ;
+        k = 0;
+        for d in 0..15 {
+            for i in 0..8 {
+                if d >= i && d - i <= 7 {
+                    z[k] =  (if d % 2 == 1 ? i * 8 + d - i : (d - i) * 8 + i) as 6;
+                    k    += 1;
+                }
+            }
+        }
+        return z;
+    }
+    const ZIGZAG: logic<64, 6> = zigzag();
+
+    // The tables: a segment's bytes are numbered from its first table's number (0xFF), as the original does, so that a
+    // second table in the same segment overwrites the first's.
+    var dqt      : logic<8> [256];
+    var cfg_idx  : logic<8>      ;
+    var cfg_table: logic<2>      ;
+    always_ff {
+        if_reset {
+            cfg_idx = 8'hff;
+        } else if cfg_valid_i {
+            cfg_idx = if cfg_last_i ? 8'hff : cfg_idx + 1;
+        }
+    }
+    always_ff {
+        if cfg_valid_i && cfg_idx == 8'hff {
+            cfg_table = cfg_data_i[1:0];
+        }
+        if cfg_valid_i && cfg_idx != 8'hff {
+            dqt[{cfg_table, cfg_idx[5:0]}] = cfg_data_i;
+        }
+    }
+
+    // Stage 1: the coefficient, and its table's entry (by its block's kind: Y, Cb or Cr; end-of-image blocks use table
+    // 0) read from the RAM.
+    let table_sel: logic<2> = case inport_id_i[31:30] {
+        0      : img_dqt_table_y_i,
+        1      : img_dqt_table_cb_i,
+        2      : img_dqt_table_cr_i,
+        default: 0,
+    };
+    var valid1: logic    ;
+    var data1 : logic<16>;
+    var idx1  : logic<6> ;
+    var id1   : logic<32>;
+    var entry1: logic<8> ;
+    var eob   : logic<2> ; // Per stage.
+    always_ff {
+        if_reset {
+            valid1          = 0;
+            outport_valid_o = 0;
+            eob             = 0;
+        } else {
+            valid1          = inport_valid_i && !img_start_i;
+            outport_valid_o = valid1 && !img_start_i;
+            eob             = {eob[0], inport_eob_i};
+        }
+    }
+    always_ff {
+        if inport_valid_i {
+            data1  = inport_data_i;
+            idx1   = inport_idx_i;
+            id1    = inport_id_i;
+            entry1 = dqt[{table_sel, inport_idx_i}];
+        }
+        // Stage 2: the dequantized coefficient at its position.
+        if valid1 {
+            outport_data_o = data1 * entry1;
+            outport_idx_o  = ZIGZAG[idx1];
+            outport_id_o   = id1;
+        }
+    }
+    assign outport_eob_o      = eob[1];
+    assign inport_blk_space_o = outport_accept_i && eob == 0;
+    // END-CORE
+}
+// END-COMPONENT

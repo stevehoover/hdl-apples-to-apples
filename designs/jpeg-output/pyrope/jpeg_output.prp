@@ -1,0 +1,215 @@
+// core_jpeg's jpeg_output (../SPEC.md) in Pyrope: the decoder's output stage. The 2-D IDCT's samples (each block's 64
+// in column order, with the block's id: its kind and position) are written by position into three block buffers, Y,
+// Cb and Cr (`buffer`: a RAM, a level count and a one-sample output stage), and each Y block's id into a FIFO
+// (`fifo`). Once a block is buffered in all three (4:2:0: a whole MCU), its pixels are read out one per cycle in
+// raster order (in 4:2:0, each chroma sample for a 2x2 of pixels), converted to RGB and registered as the output,
+// with their coordinates from the id. The buffer's header and the calls are the stitching, the FIFO (header included)
+// library code; calls return named tuples, so the sub-blocks' outputs are read as fields (`y_buf.level`). Behavior
+// is the original's, quirks included (noted "Original:"); reset clears only control state.
+
+// BEGIN-COMPONENT
+// BEGIN-CORE
+enum Mode:U2 = (Monochrome, Ycbcr444, Ycbcr420, Unsupported)
+enum Kind:U2 = (Y, Cb, Cr, Eoi)  // A block id's bits 31:30 (Eoi: the blocks after an image's last), y 29:16, x 15:0.
+
+// A block buffer: a RAM of BLOCKS 64-sample blocks, each sample written at its position in the block that the write
+// count has reached, and read out in order (raster order; for 4:2:0 chroma, an MCU's pixels in turn) through an
+// output stage: the RAM's registered read and a skid register, which keeps a sample offered but not taken.
+// BEGIN-STITCH
+mod buffer<BLOCKS, CHROMA>(flush:Bool, upsample:Bool, push:Bool, push_idx:U6, push_data:U32, pop:Bool)
+    -> (data:U32@[0], reg level:U32@[0] = 0) {
+// END-STITCH
+  // `data`: the next sample (or, if there's none, the RAM's last read). `level`: samples written and not yet popped
+  // (4:2:0 chroma: pixels, four per sample), 32 bits as the original's, since after an image's last pixel a 4:2:0
+  // chroma level grows unbounded. `upsample`: 4:2:0 chroma read order and levels.
+  comptime const AW = std.clog2(BLOCKS * 64)
+  reg ram:[BLOCKS * 64]U32:[ordering="old"] = nil
+  reg wr_ptr:Unsigned(bits=AW) = 0
+  reg rd_ptr:Unsigned(bits=AW) = 0
+  reg rd_data:U32 = nil
+  reg skid_data:U32 = nil
+  reg rd_valid:Bool = false
+  reg skid:Bool = false
+  const valid = rd_valid or skid
+
+  if flush {
+    level = 0
+  } elif push or (pop and valid) {
+    const added = if not push { 0 } elif upsample { 4 } else { 1 }
+    wrap level = level + added - U1(pop and valid)
+  }
+
+  // A read is taken (the address advances) when there's a sample to read and the output stage is free or being
+  // popped. (Original: a chroma buffer reads while its level counts more than one sample, including the one in its
+  // output stage; the Y buffer while its write count is ahead of its reads.)
+  const read_ok = if CHROMA { level > 1 } else { wr_ptr != rd_ptr }
+  const advance = read_ok and (not valid or pop)
+
+  // 4:2:0 chroma: pixel p of an MCU (in Y block p[7:6], row p[5:3], column p[2:0]) reads row {p[7], p[5:4]} and
+  // column {p[6], p[2:1]} of the chroma block in slot `mcu`, which advances every 256 pixels. up_addr holds the next
+  // read's position. (Original: a flush doesn't clear it, so an image's first read can use the last's.)
+  comb chroma_pos(p:U8) -> (pos:U6) { pos = (p#[1..<3], p#[6], p#[4..<6], p#[7])#[..] }
+  reg pix:U8 = 0
+  reg mcu:Unsigned(bits=AW - 6) = 0
+  reg up_addr:U6 = 0
+  if flush {
+    wr_ptr = 0
+    rd_ptr = 0
+    pix = 0
+    mcu = 0
+  } else {
+    if push { wrap wr_ptr += 1 }
+    if advance {
+      wrap rd_ptr += 1
+      wrap pix += 1
+      if pix == 255 { wrap mcu += 1 }
+    }
+  }
+  if advance { up_addr = chroma_pos(p=(pix + 1)#[0..<8]) }
+
+  // The RAM: written whenever a sample comes (a flush doesn't stop it), and read every cycle, registered. (Original:
+  // the read isn't held, and a pop with no sample shows it.)
+  if push { ram[(wr_ptr >> 6) * 64 + push_idx] = push_data }
+  rd_data = ram[if upsample { mcu * 64 + up_addr } else { rd_ptr }]
+
+  // The output stage: the sample read (if a read was taken), or the skid register's, which takes a read sample that
+  // isn't popped and holds it until it is.
+  if flush {
+    rd_valid = false
+    skid = false
+  } else {
+    rd_valid = advance
+    skid = valid and not pop
+  }
+  if rd_valid and not skid and not pop { skid_data = rd_data }
+  data = if skid { skid_data } else { rd_data }
+}
+
+// A FIFO of DEPTH values of type T (pushes when full are dropped), its head readable even when empty. Hand-built:
+// Pyrope's `std` has no FIFO (only builtins such as `std.clog2`).
+// BEGIN-LIBRARY
+mod fifo<T, DEPTH>(flush:Bool, push:Bool, din:T, pop:Bool) -> (valid:Bool@[0], dout:T@[0]) {
+  reg mem:[DEPTH]T:[ordering="old"] = nil
+  reg wr_ptr:Unsigned(bits=std.clog2(DEPTH)) = 0
+  reg rd_ptr:Unsigned(bits=std.clog2(DEPTH)) = 0
+  reg count:Unsigned(bits=std.clog2(DEPTH) + 1) = 0
+  valid = count != 0
+  dout = mem[rd_ptr]
+  const pushed = push and count != DEPTH
+  const popped = pop and valid
+  if flush {
+    wr_ptr = 0
+    rd_ptr = 0
+    count = 0
+  } else {
+    if pushed {
+      mem[wr_ptr] = din
+      wrap wr_ptr += 1
+    }
+    if popped { wrap rd_ptr += 1 }
+    if pushed != popped {
+      if pushed { wrap count += 1 } else { wrap count -= 1 }
+    }
+  }
+}
+// END-LIBRARY
+
+// Color conversion's saturation to a byte.
+comb saturate(v) -> (s:U8) {
+  if v < 0 { s = 0 } elif v > 255 { s = 255 } else { s = v#[0..<8] }
+}
+// END-CORE
+
+pub mod jpeg_output(clk_i:Clock, rst_i:Reset, img_start_i:Bool, img_end_i:Bool, img_width_i:U16, img_height_i:U16,
+    img_mode_i:Mode, inport_valid_i:Bool, inport_data_i:U32, inport_idx_i:U6, inport_id_i:U32, outport_accept_i:Bool)
+    -> (inport_accept_o:Bool@[0], reg outport_valid_o:Bool@[0] = false, outport_width_o:U16@[0],
+        outport_height_o:U16@[0], reg outport_pixel_x_o:U16@[0] = nil, reg outport_pixel_y_o:U16@[0] = nil,
+        reg outport_pixel_r_o:U8@[0] = nil, reg outport_pixel_g_o:U8@[0] = nil, reg outport_pixel_b_o:U8@[0] = nil,
+        reg idle_o:Bool@[0] = true) {
+  // BEGIN-CORE
+  // Samples go to their kind's buffer, end-of-image blocks' to all three; each Y block's id, with its first sample,
+  // to the FIFO.
+  const in_kind:Kind = inport_id_i#[30..<32]
+  const push_y = inport_valid_i and (in_kind == Kind.Y or in_kind == Kind.Eoi)
+  const push_cb = inport_valid_i and (in_kind == Kind.Cb or in_kind == Kind.Eoi)
+  const push_cr = inport_valid_i and (in_kind == Kind.Cr or in_kind == Kind.Eoi)
+  const upsample = img_mode_i == Mode.Ycbcr420
+
+  // Read-out: a block's 64 pixels (pix), one per cycle that the output register is free, from when it's buffered
+  // (4:2:0: its whole MCU, for the first of the MCU's four Y blocks, counted by quad).
+  reg active:Bool = false
+  reg pix:U6 = 0
+  reg quad:U2 = 0
+  const pop = active and (not outport_valid_o or outport_accept_i)
+
+  // (The children's clock and reset are passed by name: declared ones end the implicit forwarding,
+  // toolchains/pyrope/README.md. The FIFO holds ids as U32, not as a tuple of their fields as SV's struct: a
+  // tuple-typed register array can't be scalarized, same README.)
+  // BEGIN-STITCH
+  const y_buf = buffer<BLOCKS=8, CHROMA=false>(clock=clk_i, reset=rst_i, flush=img_start_i, upsample=false,
+    push=push_y, push_idx=inport_idx_i, push_data=inport_data_i, pop)
+  const cb_buf = buffer<BLOCKS=4, CHROMA=true>(clock=clk_i, reset=rst_i, flush=img_start_i, upsample, push=push_cb,
+    push_idx=inport_idx_i, push_data=inport_data_i, pop)
+  const cr_buf = buffer<BLOCKS=4, CHROMA=true>(clock=clk_i, reset=rst_i, flush=img_start_i, upsample, push=push_cr,
+    push_idx=inport_idx_i, push_data=inport_data_i, pop)
+  const ids = fifo<T=U32, DEPTH=8>(clock=clk_i, reset=rst_i, flush=img_start_i, push=push_y and inport_idx_i == 0,
+    din=inport_id_i, pop=pop and pix == 63)  // (The oldest Y block's id: the one being output.)
+  // END-STITCH
+  const id_kind:Kind = ids.dout#[30..<32]
+
+  // Blocks are taken while there's room for two more Y blocks and a chroma block's worth of 4:2:0 pixels, and always
+  // once idle. (Original: the Cr level stands for both chroma buffers'.)
+  inport_accept_o = (y_buf.level <= 384 and cr_buf.level <= 128) or idle_o
+
+  // (Original: an unsupported mode waits as 4:2:0 does.)
+  if img_start_i {
+    active = false
+    pix = 0
+    quad = 0
+  } elif not active {
+    match img_mode_i {
+      == Mode.Monochrome { active = y_buf.level >= 64 }
+      == Mode.Ycbcr444 { active = y_buf.level >= 64 and cb_buf.level >= 64 and cr_buf.level >= 64 }
+      else { active = quad != 0 or (y_buf.level >= 256 and cb_buf.level >= 256 and cr_buf.level >= 256) }
+    }
+  } elif pop {
+    wrap pix += 1
+    if pix == 63 {
+      active = false
+      if upsample { wrap quad += 1 }
+    }
+  }
+
+  // Color conversion (JFIF YCbCr to RGB, coefficients in 1/4096ths; samples are centered on 0): R = Y + 1.402 Cr,
+  // G = Y - 0.34414 Cb - 0.71414 Cr, B = Y + 1.772 Cb.
+  const mono = img_mode_i == Mode.Monochrome
+  const luma = 128 + y_buf.data#sext[0..<32]
+  const cb_val = cb_buf.data#sext[0..<32]
+  const cr_val = cr_buf.data#sext[0..<32]
+  const r = if mono { luma } else { luma + ((cr_val * 5743) >> 12) }
+  const g = if mono { luma } else { luma - ((cb_val * 1410) >> 12) - ((cr_val * 2925) >> 12) }
+  const b = if mono { luma } else { luma + ((cb_val * 7258) >> 12) }
+
+  // The output pixel, registered as it's popped (at its block's position x 8, plus its column and row), valid
+  // unless it's an end-of-image block's.
+  if not outport_valid_o or outport_accept_i { outport_valid_o = active and id_kind != Kind.Eoi }
+  if pop {
+    outport_pixel_x_o = (pix#[0..<3], ids.dout#[0..<13])#[..]
+    outport_pixel_y_o = (pix#[3..<6], ids.dout#[16..<29])#[..]
+    outport_pixel_r_o = saturate(v=r)
+    outport_pixel_g_o = saturate(v=g)
+    outport_pixel_b_o = saturate(v=b)
+  }
+
+  // Idle from reset, and from when an end-of-image block is the oldest, until the next image.
+  if img_start_i {
+    idle_o = false
+  } elif ids.valid and id_kind == Kind.Eoi {
+    idle_o = true
+  }
+  // END-CORE
+
+  outport_width_o = img_width_i
+  outport_height_o = img_height_i
+}
+// END-COMPONENT

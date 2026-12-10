@@ -1,0 +1,68 @@
+// The ring (../SPEC.md) in Silice, generic over the payload (SPEC.md "Variants"): ports declared `auto` take
+// their width from the instantiating bindings (each instantiation specializes the unit), and `sameas` repeats it.
+// Silice values are bit vectors, so a payload with fields would be a `bitfield` view of one.
+// BEGIN-COMPONENT
+$$N  = 4
+// BEGIN-CORE
+$$DW = clog2(N)
+// END-CORE
+
+// A stop (index I, an instantiation parameter). The ring (up_*) has priority over the local input (in_*). The
+// registered outputs dn_* are the ring register feeding the next stop; output! ports are combinational.
+unit ring_stop(
+  input   uint1 up_valid, input uint$DW$ up_dest, input auto up_data,
+  input   uint1 in_valid, input uint$DW$ in_dest, input sameas(up_data) in_data,
+  output! uint1 in_ready,
+  output! uint1 out_valid, output! sameas(up_data) out_data,
+  output  uint1 dn_valid = 0, output uint$DW$ dn_dest = uninitialized, output sameas(up_data) dn_data = uninitialized
+) {
+  // BEGIN-CORE
+  always {
+    uint1    valid = up_valid | in_valid;
+    uint$DW$ dest  = up_valid ? up_dest : in_dest;
+    in_ready  = ~up_valid;
+    out_valid = valid & dest == $I$;
+    out_data  = up_valid ? up_data : in_data;
+    dn_valid  = valid & ~out_valid;
+    dn_dest   = dest;
+    dn_data   = out_data;
+  }
+  // END-CORE
+}
+
+// The ring. in_data/out_data hold N payloads of any (equal) width W, stop i's at [i*W, W].
+unit ring(
+  input   uint$N$ in_valid,  input uint$N*DW$ in_dest, input auto in_data,
+  output! uint$N$ in_ready,
+  output! uint$N$ out_valid, output! sameas(in_data) out_data
+) {
+// BEGIN-CORE
+$$W = widthof('in_data') // N
+$$for i = 0, N-1 do
+  uint1 valid_$i$ = uninitialized; uint$DW$ dest_$i$ = uninitialized; uint$W$ data_$i$ = uninitialized;
+$$end
+$$for i = 0, N-1 do
+$$  local up = (i + N - 1) % N
+  ring_stop stop_$i$<I=$i$>(
+    up_valid <: valid_$up$, up_dest <: dest_$up$, up_data <: data_$up$,
+    dn_valid :> valid_$i$,  dn_dest :> dest_$i$,  dn_data :> data_$i$,
+// END-CORE
+    in_valid <: in_valid[$i$,1], in_dest <: in_dest[$i*DW$,$DW$], in_data <: in_data[$i*W$,$W$],
+    in_ready :> in_ready[$i$,1], out_valid :> out_valid[$i$,1], out_data :> out_data[$i*W$,$W$]
+// BEGIN-CORE
+  );
+$$end
+// END-CORE
+}
+// END-COMPONENT
+
+// The testbench's module, carrying the spec's 16-bit data: the host framework (ring_dut.framework.v) makes main's
+// ports matching these pins its own.
+$$pin.in_valid = N pin.in_dest = N*DW pin.in_data = N*16 pin.in_ready = N pin.out_valid = N pin.out_data = N*16
+unit main(
+  input   uint$N$ in_valid,  input uint$N*DW$ in_dest, input uint$N*16$ in_data,
+  output! uint$N$ in_ready,
+  output! uint$N$ out_valid, output! uint$N*16$ out_data
+) {
+  ring r(<:auto:>);
+}

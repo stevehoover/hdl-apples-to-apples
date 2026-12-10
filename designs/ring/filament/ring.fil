@@ -1,0 +1,89 @@
+// The ring (../SPEC.md) in Filament. Every signal of the ring is valid in the same one-cycle interval ['G, 'G+1]
+// of an invocation that recurs every cycle (delay 1); the ring registers are ContPrev, whose output is the
+// previous cycle's input (see ../../../toolchains/filament/README.md on why the ring's timing isn't in its types).
+// BEGIN-COMPONENT
+import "primitives/core.fil";
+
+comp Ring[N, W]<'G: 1>(
+   in_valid[N]: ['G, 'G+1] 1,
+   in_dest[N]: ['G, 'G+1] log2(N),
+   in_data[N]: ['G, 'G+1] W,
+) -> (
+   in_ready[N]: ['G, 'G+1] 1,
+   out_valid[N]: ['G, 'G+1] 1,
+   out_data[N]: ['G, 'G+1] W,
+) where N > 1, W > 0 {
+   // BEGIN-CORE
+   let D = log2(N);
+   // The ring registers' outputs, written by each stop for the next.
+   bundle ring_valid[N]: ['G, 'G+1] 1;
+   bundle ring_dest[N]: ['G, 'G+1] D;
+   bundle ring_data[N]: ['G, 'G+1] W;
+   for i in 0..N {
+      let up = (i + N - 1) % N;
+      ready := new Not[1]<'G>(ring_valid{up});
+      valid := new Or[1]<'G>(ring_valid{up}, in_valid{i});
+      dest := new Mux[D]<'G>(ring_valid{up}, ring_dest{up}, in_dest{i});
+      data := new Mux[W]<'G>(ring_valid{up}, ring_data{up}, in_data{i});
+      here := new Const[D, i]<'G>();
+      at_dest := new Eq[D]<'G>(dest.out, here.out);
+      exits := new And[1]<'G>(valid.out, at_dest.out);
+      stays := new Not[1]<'G>(exits.out);
+      next_valid := new And[1]<'G>(valid.out, stays.out);
+      // ContPrev[W, SAFE]: SAFE=1 resets to 0, SAFE=0 to 'x (effectively no reset).
+      valid_reg := new ContPrev[1, 1]<'G>(next_valid.out);
+      dest_reg := new ContPrev[D, 0]<'G>(dest.out);
+      data_reg := new ContPrev[W, 0]<'G>(data.out);
+      ring_valid{i} = valid_reg.prev;
+      ring_dest{i} = dest_reg.prev;
+      ring_data{i} = data_reg.prev;
+      // END-CORE
+      in_ready{i} = ready.out;
+      out_valid{i} = exits.out;
+      out_data{i} = data.out;
+   // BEGIN-CORE
+   }
+   // END-CORE
+}
+
+// END-COMPONENT
+
+// The module: the top level can't have bundle ports, so pack each into one wire. The library's SplitWire and
+// ConcatBundle put element 0 in the MSBs, so stop i is element 3-i.
+#[toplevel]
+comp ring_dut<'G: 1>(
+   in_valid: ['G, 'G+1] 4,
+   in_dest: ['G, 'G+1] 8,
+   in_data: ['G, 'G+1] 64,
+) -> (
+   in_ready: ['G, 'G+1] 4,
+   out_valid: ['G, 'G+1] 4,
+   out_data: ['G, 'G+1] 64,
+) {
+   valid := new SplitWire[1, 4]<'G>(in_valid);
+   dest := new SplitWire[2, 4]<'G>(in_dest);
+   data := new SplitWire[16, 4]<'G>(in_data);
+   bundle stop_valid[4]: ['G, 'G+1] 1;
+   bundle stop_dest[4]: ['G, 'G+1] 2;
+   bundle stop_data[4]: ['G, 'G+1] 16;
+   for i in 0..4 {
+      stop_valid{i} = valid.out{3-i};
+      stop_dest{i} = dest.out{3-i};
+      stop_data{i} = data.out{3-i};
+   }
+   ring := new Ring[4, 16]<'G>(stop_valid{0..4}, stop_dest{0..4}, stop_data{0..4});
+   bundle ready[4]: ['G, 'G+1] 1;
+   bundle exit_valid[4]: ['G, 'G+1] 1;
+   bundle exit_data[4]: ['G, 'G+1] 16;
+   for i in 0..4 {
+      ready{i} = ring.in_ready{3-i};
+      exit_valid{i} = ring.out_valid{3-i};
+      exit_data{i} = ring.out_data{3-i};
+   }
+   ready_w := new ConcatBundle[1, 4]<'G>(ready{0..4});
+   valid_w := new ConcatBundle[1, 4]<'G>(exit_valid{0..4});
+   data_w := new ConcatBundle[16, 4]<'G>(exit_data{0..4});
+   in_ready = ready_w.out;
+   out_valid = valid_w.out;
+   out_data = data_w.out;
+}

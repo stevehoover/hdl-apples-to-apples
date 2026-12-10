@@ -1,0 +1,66 @@
+// The ring (../../SPEC.md) in Veryl, generic over the payload type T (monomorphized by the compiler).
+// BEGIN-COMPONENT
+module Ring::<T: type> #(
+    param N: u32 = 4,
+) (
+    clk      : input  clock               ,
+    rst      : input  reset               ,
+    in_valid : input  logic<N>            ,
+    in_dest  : input  logic<N, $clog2(N)> ,
+    in_data  : input  T<N>                ,
+    in_ready : output logic<N>            ,
+    out_valid: output logic<N>            ,
+    out_data : output T<N>                ,
+) {
+    // BEGIN-CORE
+    var ring_valid: logic<N>           ; // Written by each stop, for the next.
+    var ring_dest : logic<N, $clog2(N)>;
+    var ring_data : T<N>               ;
+
+    for i in 0..N :g_stop {
+        const UP   : u32              = (i + N - 1) % N;
+        let up   : logic            = ring_valid[UP];
+        let dest : logic<$clog2(N)> = if up ? ring_dest[UP] : in_dest[i];
+        let data : T                = if up ? ring_data[UP] : in_data[i];
+        let valid: logic            = up | in_valid[i];
+        let exits: logic            = valid & dest == i;
+        always_ff {
+            if_reset {
+                ring_valid[i] = 0;
+            } else {
+                ring_valid[i] = valid & ~exits;
+            }
+        }
+        always_ff (clk) {
+            ring_dest[i] = dest;
+            ring_data[i] = data;
+        }
+        assign in_ready[i]  = ~up;
+        // END-CORE
+        assign out_valid[i] = exits;
+        assign out_data[i]  = data;
+    // BEGIN-CORE
+    }
+    // END-CORE
+}
+// END-COMPONENT
+
+package Payload {
+    type Data = logic<16>;
+}
+
+// The spec's ring_dut: N=4, 16-bit payloads, with flat ports.
+module ring_dut (
+    clk      : input  clock    ,
+    r#reset  : input  reset    ,
+    in_valid : input  logic<4> ,
+    in_dest  : input  logic<8> ,
+    in_data  : input  logic<64>,
+    in_ready : output logic<4> ,
+    out_valid: output logic<4> ,
+    out_data : output logic<64>,
+) {
+    inst u: Ring::<Payload::Data> #(N: 4) (
+        clk, rst: r#reset, in_valid, in_dest, in_data, in_ready, out_valid, out_data,
+    );
+}

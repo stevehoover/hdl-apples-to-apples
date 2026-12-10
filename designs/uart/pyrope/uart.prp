@@ -1,0 +1,160 @@
+// The UART (../SPEC.md) in Pyrope: an enum-typed state register per direction, updated by a `match` on each tick,
+// and a FIFO `mod` instantiated for each direction (there's no standard library to take one from).
+
+// BEGIN-COMPONENT
+// BEGIN-CORE
+enum Tx = (Idle, Start, Data, Par, Stop)
+enum Rx = (Idle, Start, Data, Par, Stop)
+
+// An 8-entry FIFO. `push` is ignored when full and `pop` when empty; decisions use the state at the start of the
+// cycle (`dout` reads the memory before this cycle's write).
+mod fifo<T>(push:Bool, din:T, pop:Bool) -> (full:Bool@[0], empty:Bool@[0], dout:T@[0]) {
+  reg mem:[8]T = nil  // Synthesis adds an ungated copy of `rd` (toolchains/pyrope/README.md).
+  reg wr:U4 = 0  // With a wrap bit, to tell full from empty.
+  reg rd:U4 = 0
+  empty = wr == rd
+  full = wr == (rd ^ 8)
+  dout = mem[rd#[0..<3]]
+  if push and not full {
+    mem[wr#[0..<3]] = din
+    wrap wr = wr + 1
+  }
+  if pop and not empty { wrap rd = rd + 1 }
+}
+
+// The parity bit for data with only its low data bits set: even, their XOR; odd (parity 2), its complement.
+comb parity_bit(bits:U9, parity:U2) -> (p:Bool) {
+  p = (bits#^[..] == 1) != (parity == 2)
+}
+// END-CORE
+
+pub mod uart(divisor:U16, data_bits:U4, parity:U2, stop_bits:Bool, tx_valid:Bool, tx_data:U9, rxd:Bool, rx_ready:Bool)
+    -> (tx_ready:Bool@[0], reg txd:Bool@[0] = true, rx_valid:Bool@[0], rx_data:U9@[0], rx_parity_error:Bool@[0],
+        rx_framing_error:Bool@[0], reg rx_overrun:Bool@[1] = false) {
+  // BEGIN-CORE
+  reg prescaler:U16 = 0
+  const baud_tick = prescaler + 1 == divisor
+  if baud_tick { prescaler = 0 } else { wrap prescaler = prescaler + 1 }
+
+  // ==== Transmitter
+  wire tx_pop:Bool = nil
+  const txq = fifo<U9>(push=tx_valid, din=tx_data, pop=tx_pop)
+  tx_ready = not txq.full
+  reg tx_state:Tx = Tx.Idle
+  reg tx_ticks:U4 = nil  // Ticks into the current bit.
+  reg tx_bit:U4 = nil    // The data bit, or stop bit, being sent.
+  reg tx_shift:U9 = nil  // The data, shifted per data bit.
+  reg tx_par:Bool = nil
+  const tx_bit_done = tx_ticks == 15
+  // At a tick when idle or ending the last stop bit, the next frame starts, if there's one.
+  tx_pop = baud_tick and not txq.empty
+    and (tx_state == Tx.Idle or (tx_state == Tx.Stop and tx_bit_done and tx_bit == U4(stop_bits)))
+  if tx_pop {
+    tx_state = Tx.Start
+    tx_ticks = 0
+    tx_shift = txq.dout
+    tx_par = parity_bit(bits=txq.dout & ((1 << data_bits) - 1), parity)
+    txd = false
+  } elif baud_tick and tx_state != Tx.Idle {
+    wrap tx_ticks = tx_ticks + 1
+    if tx_bit_done {
+      match tx_state {
+        == Tx.Start {
+          tx_state = Tx.Data
+          tx_bit = 0
+          txd = tx_shift#[0] == 1
+        }
+        == Tx.Data {
+          if tx_bit + 1 != data_bits {
+            wrap tx_bit = tx_bit + 1
+            tx_shift = tx_shift >> 1
+            txd = tx_shift#[1] == 1
+          } elif parity != 0 {
+            tx_state = Tx.Par
+            txd = tx_par
+          } else {
+            tx_state = Tx.Stop
+            tx_bit = 0
+            txd = true
+          }
+        }
+        == Tx.Par {
+          tx_state = Tx.Stop
+          tx_bit = 0
+          txd = true
+        }
+        == Tx.Stop {
+          if tx_bit == U4(stop_bits) { tx_state = Tx.Idle } else { tx_bit = 1 }
+        }
+      }
+    }
+  }
+
+  // ==== Receiver
+  reg rxd1:Bool = true
+  reg line:Bool = true  // rxd, synchronized.
+  rxd1 = rxd
+  line = rxd1
+  reg rx_state:Rx = Rx.Idle
+  reg rx_sample:U4 = nil  // This tick's sample (0-15) of the current bit.
+  reg rx_bit:U4 = nil     // The data bit being received.
+  reg votes:U2 = nil      // Samples 7 and 8.
+  reg rx_byte:U9 = nil
+  reg rx_perr:Bool = nil
+  const value = votes == 3 or (votes != 0 and line)  // The majority of samples 7, 8 and 9 (at 9).
+  // At sample 9 of the first stop bit, the frame is complete.
+  const done = baud_tick and rx_state == Rx.Stop and rx_sample == 9
+  if baud_tick and rx_state == Rx.Idle {
+    if not line {
+      rx_state = Rx.Start
+      rx_sample = 1
+      rx_byte = 0
+      rx_perr = false
+    }
+  } elif baud_tick {
+    wrap rx_sample = rx_sample + 1
+    if rx_sample == 7 or rx_sample == 8 { votes = (votes#[1], U1(line))#[..] }
+    match rx_state {
+      == Rx.Start {
+        if rx_sample == 9 and value { rx_state = Rx.Idle }  // A glitch, not a start bit.
+        elif rx_sample == 15 {
+          rx_state = Rx.Data
+          rx_bit = 0
+        }
+      }
+      == Rx.Data {
+        if rx_sample == 9 { rx_byte#[rx_bit] = U1(value) }
+        elif rx_sample == 15 {
+          if rx_bit + 1 != data_bits { wrap rx_bit = rx_bit + 1 }
+          elif parity != 0 { rx_state = Rx.Par }
+          else { rx_state = Rx.Stop }
+        }
+      }
+      == Rx.Par {
+        if rx_sample == 9 { rx_perr = value != parity_bit(bits=rx_byte, parity) }
+        elif rx_sample == 15 { rx_state = Rx.Stop }
+      }
+      == Rx.Stop {
+        if rx_sample == 9 { rx_state = Rx.Idle }
+      }
+    }
+  }
+  // Entries are {framing_error, parity_error, data}.
+  const rxq = fifo<U11>(push=done, din=(rx_byte, U1(rx_perr), U1(not value))#[..], pop=rx_ready)
+  rx_overrun = done and rxq.full
+  rx_valid = not rxq.empty
+  // END-CORE
+  rx_data = rxq.dout#[0..<9]
+  rx_parity_error = rxq.dout#[9] == 1
+  rx_framing_error = rxq.dout#[10] == 1
+}
+// END-COMPONENT
+
+// The testbench's module. Its Clock and Reset ports replace the minted `clock`/`reset`, so it passes them on by name.
+pub mod uart_dut(clk:Clock, reset:Reset, divisor:U16, data_bits:U4, parity:U2, stop_bits:Bool, tx_valid:Bool,
+                 tx_data:U9, rxd:Bool, rx_ready:Bool)
+    -> (tx_ready:Bool@[0], txd:Bool@[0], rx_valid:Bool@[0], rx_data:U9@[0], rx_parity_error:Bool@[0],
+        rx_framing_error:Bool@[0], rx_overrun:Bool@[1]) {
+  (tx_ready, txd, rx_valid, rx_data, rx_parity_error, rx_framing_error, rx_overrun) =
+    uart(clock=clk, reset=reset, divisor, data_bits, parity, stop_bits, tx_valid, tx_data, rxd, rx_ready)
+}

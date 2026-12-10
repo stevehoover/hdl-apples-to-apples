@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Install toolchains into tools/ (gitignored; delete it to uninstall everything).
+# Usage: bin/install [toolchain...]   (default: all toolchains under toolchains/)
+# Installs are idempotent; each toolchain's install.sh pins its version(s).
+set -euo pipefail
+source "$(dirname "$0")/env"
+cd "$A2A_ROOT"
+names=("$@")
+[[ ${#names[@]} -gt 0 ]] || names=($(cd toolchains && ls */install.sh | xargs -n1 dirname))
+mkdir -p "$A2A_TOOLS/bin" "$A2A_TOOLS/logs"
+status=0
+for n in "${names[@]}"; do
+   [[ -f toolchains/$n/install.sh ]] || { echo "No toolchains/$n/install.sh" >&2; exit 1; }
+   echo "=== Installing $n (log: tools/logs/$n.log)"
+   start=$SECONDS
+   if bash "toolchains/$n/install.sh" > "$A2A_TOOLS/logs/$n.log" 2>&1; then
+      echo "    OK ($((SECONDS - start))s)"
+   else
+      echo "    FAILED ($((SECONDS - start))s); tail of log:"; tail -15 "$A2A_TOOLS/logs/$n.log" | sed 's/^/    /'
+      status=1
+   fi
+done
+exit $status

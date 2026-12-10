@@ -1,0 +1,105 @@
+[undefined]
+mutation = "Ring.scala line 31: `valid && !exit` -> `vaild && !exit`"
+bug_line = 31
+stage = "compiler"
+cites = "source"
+reported_line = 31
+level = 3
+message = """
+/tmp/diag/spinalhdl/undefined/src/Ring.scala:31: error: not found: value vaild
+    ringValid(i) := vaild && !exit
+                    ^
+1 error
+Compilation failed
+"""
+note = "scalac's error: exact line and column, naming the misspelled value (no did-you-mean suggestion in Scala 2.13). ~2 s (scala-cli, warm caches)."
+
+[width]
+mutation = "Ring.scala line 32: `ringPkt(i) := pkt` -> `ringPkt(i).dest := pkt.data; ringPkt(i).data := pkt.data` (dest forwarded from the 16-bit data)"
+bug_line = 32
+stage = "compiler"
+cites = "source"
+reported_line = 32
+level = 2
+message = """
+/tmp/diag/spinalhdl/width/src/Ring.scala:32: error: overloaded method := with alternatives:
+  (value: String)Unit <and>
+  (rangesValue: (Any, Any),_rangesValues: (Any, Any)*)Unit <and>
+  (that: spinal.core.UInt)(implicit loc: spinal.idslplugin.Location): Unit
+ cannot be applied to (spinal.core.Bits)
+    ringPkt(i).dest := pkt.data; ringPkt(i).data := pkt.data
+                    ^
+"""
+note = "Caught as a type error (data is Bits, dest UInt), not a width error, phrased as a failed overload resolution: located exactly, but the expected type is only implied by one of three alternatives. With the types made to agree (`pkt.data.asUInt`), it compiles and elaboration fails instead, after a SpinalHDL stack trace, with a clear and located error per stop: `WIDTH MISMATCH (2 bits <- 16 bits) on (toplevel/ringPkt_0_dest :  UInt[2 bits]) := (Bits -> UInt of 16 bits) at` / `at Ring.$anonfun$new$1(Ring.scala:32)`. ~3 s."
+
+[syntax]
+mutation = "Ring.scala line 37: the `}` closing the for loop removed"
+bug_line = 37
+stage = "compiler"
+cites = "source"
+reported_line = 39
+level = 3
+message = """
+/tmp/diag/spinalhdl/syntax/src/Ring.scala:39: error: Missing closing brace `}` assumed here
+}
+^
+1 error
+Compilation failed
+"""
+note = "scalac uses indentation to guess where the brace is missing: at the class's closing brace, 2 lines below the removed one (not at the end of the file). One error, no cascade. ~1 s."
+
+[paren]
+mutation = "Ring.scala line 29: `valid && pkt.dest === i` -> `valid && (pkt.dest === i` (harmless parentheses added, the closing `)` left out)"
+bug_line = 29
+stage = "compiler"
+cites = "source"
+reported_line = 30
+level = 3
+message = """
+/tmp/diag2/spinalhdl/paren/src/Ring.scala:30: error: ')' expected but '.' found.
+    io.in(i).ready := !ringValid(up)
+      ^
+/tmp/diag2/spinalhdl/paren/src/Ring.scala:34: error: ';' expected but '.' found.
+    io.out(i).valid := exit
+      ^
+2 errors
+"""
+note = "scalac reads on into the next line (`io` continues the expression) and reports the missing `)` there, 1 line below, with one follow-on error. ~2 s."
+
+[multiple]
+mutation = "Ring.scala line 31 (inserted): `io.in(i).ready := !valid` after `io.in(i).ready := !ringValid(up)`"
+bug_line = 31
+stage = "compiler"
+cites = "source"
+reported_line = 31
+level = 3
+message = """
+ASSIGNMENT OVERLAP: Signal (toplevel/io_in_0_ready : out Bool) assigned at
+    at Ring.$anonfun$new$1(Ring.scala:31)
+    at Ring.<init>(Ring.scala:25)
+    at Main$.$anonfun$new$2(Ring.scala:44)
+
+
+completely overlaps the previous assignment made at
+    at Ring.$anonfun$new$1(Ring.scala:30)
+"""
+note = "Scala accepts it; SpinalHDL's elaboration check (PhaseCheck_noLatchNoOverride) rejects a full reassignment in the same scope (partial overrides, as under a `when`, are legal), naming the signal and both lines, once per stop (4 errors). As for every elaboration error, it follows a ~30-line SpinalHDL stack trace and a restart \"with scala trace to help you to find the problem\". ~4 s."
+
+[loop]
+mutation = "Ring.scala line 23: `Vec.fill(n)(Reg(Bool()) init False)` -> `Vec.fill(n)(Bool())` (stops read the upstream stop's current-cycle valid, not its register)"
+bug_line = 23
+stage = "compiler"
+cites = "source"
+reported_line = 23
+level = 3
+message = """
+COMBINATORIAL LOOP :
+  Partial chain :
+    >>> (toplevel/ringValid_3 :  Bool) at Ring.$anonfun$ringValid$1(Ring.scala:23) >>>
+    >>> (toplevel/??? :  Bool) at Ring.$anonfun$new$1(Ring.scala:28) >>>
+    >>> (toplevel/ringValid_0 :  Bool) at Ring.$anonfun$ringValid$1(Ring.scala:23) >>>
+    >>> (toplevel/??? :  Bool) at Ring.$anonfun$new$1(Ring.scala:28) >>>
+    >>> (toplevel/ringValid_1 :  Bool) at Ring.$anonfun$ringValid$1(Ring.scala:23) >>>
+    >>> (toplevel/??? :  Bool) at Ring.$anonfun$new$1(Ring.scala:28) >>>
+"""
+note = "SpinalHDL's elaboration check (PhaseCheckCombinationalLoops) names the loop and each signal on it, with its source line: the `ringValid` wires at the bug's line, the unnamed `valid` (`???`) at line 28; then a \"Full chain\" of operators. After the usual ~30-line stack trace and restart. ~4 s."

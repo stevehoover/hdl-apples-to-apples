@@ -1,0 +1,208 @@
+// core_jpeg's 2-D IDCT, jpeg_idct (../SPEC.md), in Silice. Dequantized coefficients arrive one at a time, by
+// position in their 8x8 block, and each block's 64 results leave in column-major order with the block's id:
+//
+//   coefficients -> block_buffer (4 blocks)  -> idct_1d (rows)    -> block_buffer (2 blocks, read by column)
+//                -> idct_1d (columns)        -> results, with the block's id from a FIFO of eight
+//
+// One unit, block_buffer, specialized at instantiation (its data width from the binding, `auto`; block count, read
+// direction and whether unwritten values read as 0 as instantiation parameters, which the Lua preprocessor splices
+// and tests), serves as both the input buffer and the transpose buffer: four banks of Silice's simple dual-port
+// BRAM, so that a cycle reads four values of a row (or column) in the order idct_1d takes them. idct_1d is the
+// jpeg-idct design's unit (common/idct_1d.si), instantiated for rows and for columns. The id FIFO is inline: a few
+// lines of `main`, which is the component; the host framework (jpeg_idct.framework.v) makes its ports the module's,
+// under their own names, with clk_i and rst_i. Reset (and an image start) clears only control state: valids,
+// pointers, states and the input buffer's written-coefficient bits.
+
+// BEGIN-COMPONENT
+$include('common/idct_1d.si')
+
+// BEGIN-CORE
+// Blocks of 64 values, written one at a time by row-major position and read four per cycle, a row (or with
+// TRANSPOSE, a column) every eight cycles, in the order idct_1d takes them (out_idx_o 0-7): even-numbered values of
+// the row at indexes 0, 2, 5 and 7, odd-numbered at 1, 3, 4 and 6. BLOCKS blocks (a power of 2) are written and read
+// in turn: a block is complete at in_last_i, and its read-out (two cycles after it's complete and out_ready_i, then
+// 64 cycles) frees it. With SPARSE, values not written since the block was last read out read as 0.
+// BEGIN-STITCH
+unit block_buffer(
+  input   uint1 flush_i,
+  input   uint1 in_valid_i,                     // A value, written only if in_accept_o.
+  input   auto  in_data_i,
+  input   uint6 in_idx_i,
+  input   uint1 in_last_i,                      // Completes the block being written, if in_accept_o.
+  output! uint1 in_accept_o,                    // The block being written isn't complete.
+  input   uint1 out_ready_i,
+  output! uint1 out_valid_o,
+  output! sameas(in_data_i) out_data0_o, output! sameas(in_data_i) out_data1_o,
+  output! sameas(in_data_i) out_data2_o, output! sameas(in_data_i) out_data3_o,
+  output! uint3 out_idx_o
+) {
+  // END-STITCH
+  // Blocks complete and not yet read out, and the blocks being written and read.
+$$Idle, Setup, Active = 0, 1, 2
+$$B = clog2(BLOCKS)
+  uint2        state    = $Idle$;
+  uint$BLOCKS$ complete = 0;
+  uint$B$      wr_blk   = 0;
+  uint$B$      rd_blk   = 0;
+  uint6        rd_pos   = 0;
+  // Bank k holds values 2k and 2k+1 of each row (TRANSPOSE: of each column), so that a cycle reads one from each, at
+  // its address in the bank: its block, then its row (column) and which of the pair it is. (A Silice BRAM reads every
+  // cycle, having no read enable: while idle, its read register reloads the first position's value, unused.)
+$$for k = 0, 3 do
+  simple_dualport_bram int$widthof('in_data_i')$ bank$k$[$BLOCKS * 16$] = uninitialized;
+$$end
+$$if SPARSE == 1 then
+  // Which values each block has had written since its last read-out (block-major), read alongside the banks.
+  uint$BLOCKS * 64$ written    = 0;
+  uint4             rd_written = uninitialized;
+$$end
+
+  always {
+    // (With sequential semantics, all is computed from the registers' current values before they're updated, last.)
+    uint1 active  = state == $Active$;
+    uint1 rd_done = active & (rd_pos == 63);
+    uint6 rd_next = rd_pos + active;  // The banks are read a cycle ahead: in Setup the first position, then the next.
+    uint1 odd     = rd_next[0, 1] ^ rd_next[2, 1];
+    in_accept_o   = ~complete[wr_blk, 1];
+    out_valid_o   = active;
+    out_idx_o     = rd_pos[0, 3];
+
+$$-- The value bank k outputs at read-out position rd_next (row or column rd_next[3, 3], index rd_next[0, 3]).
+$$function value(k)
+$$  if TRANSPOSE == 1 then return '{2d' .. k .. ', odd, rd_next[3, 3]}' end
+$$  return '{rd_next[3, 3], 2d' .. k .. ', odd}'
+$$end
+$$if TRANSPOSE == 1 then
+    uint2 wr_bank   = in_idx_i[4, 2];
+    uint4 wr_offset = in_idx_i[0, 4];
+    uint4 rd_offset = {odd, rd_next[3, 3]};
+$$else
+    uint2 wr_bank   = in_idx_i[1, 2];
+    uint4 wr_offset = {in_idx_i[3, 3], in_idx_i[0, 1]};
+    uint4 rd_offset = {rd_next[3, 3], odd};
+$$end
+$$for k = 0, 3 do
+    bank$k$.addr0    = {rd_blk, rd_offset};
+    bank$k$.addr1    = {wr_blk, wr_offset};
+    bank$k$.wdata1   = in_data_i;
+    bank$k$.wenable1 = in_valid_i & in_accept_o & (wr_bank == $k$);
+$$if SPARSE == 1 then
+    out_data$k$_o    = rd_written[$k$, 1] ? bank$k$.rdata0 : 0;
+$$else
+    out_data$k$_o    = bank$k$.rdata0;
+$$end
+$$end
+
+$$if SPARSE == 1 then
+    if (state != $Idle$) {
+      rd_written = {written[{rd_blk, $value(3)$}, 1], written[{rd_blk, $value(2)$}, 1],
+                    written[{rd_blk, $value(1)$}, 1], written[{rd_blk, $value(0)$}, 1]};
+    }
+    if (flush_i) {
+      written = 0;
+    } else {
+      if (rd_done) { written[{rd_blk, 6d0}, 64] = 0; }
+      if (in_valid_i & in_accept_o) { written[{wr_blk, in_idx_i}, 1] = 1; }
+    }
+$$end
+
+    if (flush_i) {
+      state    = $Idle$;
+      complete = 0;
+      wr_blk   = 0;
+      rd_blk   = 0;
+      rd_pos   = 0;
+    } else {
+      switch (state) {
+        case $Idle$:   { if (complete[rd_blk, 1] & out_ready_i) { state = $Setup$; } }
+        case $Setup$:  { state = $Active$; }
+        case $Active$: {
+          rd_pos = rd_pos + 1;
+          if (rd_done) { state = $Idle$; }
+        }
+        default: { }
+      }
+      if (in_last_i & in_accept_o) {
+        complete[wr_blk, 1] = 1;
+        wr_blk = wr_blk + 1;
+      }
+      if (rd_done) {
+        complete[rd_blk, 1] = 0;
+        rd_blk = rd_blk + 1;
+      }
+    }
+  }
+}
+// END-CORE
+
+unit main(
+  input   uint1  img_start_i,       // Empties the IDCT (held for an image's header).
+  input   uint1  img_end_i,         // (Unused, as in the original.)
+  input   uint1  inport_valid_i,    // A coefficient, written only if inport_accept_o.
+  input   int16  inport_data_i,
+  input   uint6  inport_idx_i,      // Its position in the block, row-major.
+  input   uint1  inport_eob_i,      // Ends the block (with or without a coefficient), if inport_accept_o.
+  input   uint32 inport_id_i,       // The block's id, taken at its end.
+  input   uint1  outport_accept_i,  // The consumer has space for a block: checked before each block's read-out.
+  output! uint1  inport_accept_o,
+  output! uint1  outport_valid_o,
+  output! int32  outport_data_o,
+  output! uint6  outport_idx_o,     // Of the result, row-major (results leave column by column).
+  output! uint32 outport_id_o
+) {
+  // BEGIN-CORE
+  // The pipeline: coefficients to rows to columns.
+  // BEGIN-STITCH
+  uint1 row_valid = uninitialized;  int16 row_data0 = uninitialized;  int16 row_data1 = uninitialized;
+  int16 row_data2 = uninitialized;  int16 row_data3 = uninitialized;  uint3 row_idx   = uninitialized;
+  uint1 x_valid   = uninitialized;  int32 x_data    = uninitialized;  uint6 x_idx     = uninitialized;
+  uint1 col_valid = uninitialized;  int32 col_data0 = uninitialized;  int32 col_data1 = uninitialized;
+  int32 col_data2 = uninitialized;  int32 col_data3 = uninitialized;  uint3 col_idx   = uninitialized;
+  uint1 x_last <: x_valid & (x_idx == 63);
+  uint1 one <: 1;
+  block_buffer blocks<BLOCKS=4, TRANSPOSE=0, SPARSE=1>(
+    flush_i <: img_start_i, in_valid_i <: inport_valid_i, in_data_i <: inport_data_i, in_idx_i <: inport_idx_i,
+    in_last_i <: inport_eob_i, in_accept_o :> inport_accept_o, out_ready_i <: outport_accept_i,
+    out_valid_o :> row_valid, out_data0_o :> row_data0, out_data1_o :> row_data1, out_data2_o :> row_data2,
+    out_data3_o :> row_data3, out_idx_o :> row_idx);
+  idct_1d rows<SHIFT=11, TRANSPOSE=0>(
+    img_start_i <: img_start_i, inport_valid_i <: row_valid, inport_data0_i <: row_data0,
+    inport_data1_i <: row_data1, inport_data2_i <: row_data2, inport_data3_i <: row_data3, inport_idx_i <: row_idx,
+    outport_valid_o :> x_valid, outport_data_o :> x_data, outport_idx_o :> x_idx);
+  block_buffer transpose<BLOCKS=2, TRANSPOSE=1, SPARSE=0>(  // (Never full: it drains as fast as it fills.)
+    flush_i <: img_start_i, in_valid_i <: x_valid, in_data_i <: x_data, in_idx_i <: x_idx, in_last_i <: x_last,
+    out_ready_i <: one, out_valid_o :> col_valid, out_data0_o :> col_data0, out_data1_o :> col_data1,
+    out_data2_o :> col_data2, out_data3_o :> col_data3, out_idx_o :> col_idx);
+  idct_1d cols<SHIFT=15, TRANSPOSE=1>(
+    inport_valid_i <: col_valid, inport_data0_i <: col_data0, inport_data1_i <: col_data1,
+    inport_data2_i <: col_data2, inport_data3_i <: col_data3, inport_idx_i <: col_idx,
+    <:auto:>);  // (img_start_i and the outputs: main's, of the same names.)
+  // END-STITCH
+
+  // Block ids, from each block's end of input to its last result: a FIFO of eight (pointers with a wrap bit). Ends
+  // of blocks the input buffer doesn't accept are pushed too, as in the original; when it's empty, its output is
+  // whatever its read pointer addresses.
+  // BEGIN-LIBRARY
+  uint32 ids[8] = uninitialized;
+  uint4  id_wr  = 0;
+  uint4  id_rd  = 0;
+
+  always {
+    uint1 ids_full  = id_wr == (id_rd ^ 4b1000);
+    uint1 ids_empty = id_wr == id_rd;
+    outport_id_o = ids[id_rd[0, 3]];
+    if (img_start_i) {
+      id_wr = 0;
+      id_rd = 0;
+    } else {
+      if (inport_eob_i & ~ids_full) {
+        ids[id_wr[0, 3]] = inport_id_i;
+        id_wr = id_wr + 1;
+      }
+      if (outport_valid_o & (outport_idx_o == 63) & ~ids_empty) { id_rd = id_rd + 1; }
+    }
+  }
+  // END-LIBRARY
+  // END-CORE
+}
+// END-COMPONENT

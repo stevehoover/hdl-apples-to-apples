@@ -1,0 +1,293 @@
+// core_jpeg's jpeg_input (../SPEC.md) in Filament, a drop-in module: the component JpegInput, wrapped by adapter.sv,
+// since Filament names every component's clock and reset ports clk and reset.
+//
+// As in this repo's other Filament designs (../../../toolchains/filament/README.md "Why the ring's timing isn't in
+// its types"), every signal is in the one-cycle interval ['G, 'G+1] of an invocation that recurs every cycle, state
+// is in ContPrev registers (reset to 0 by the primitives' synchronous reset; eof and the mode, which reset to
+// nonzero values, are held complemented), and the logic is a netlist of primitives. The byte stream's sequencing is
+// data-dependent, so the timeline types check widths and structure here, not timing.
+// BEGIN-COMPONENT
+import "primitives/core.fil";
+
+// BEGIN-CORE
+// in == V.
+comp Is[W, V]<'G: 1>(in: ['G, 'G+1] W) -> (out: ['G, 'G+1] 1) where W > 0 {
+   value := new Const[W, V]<'G>();
+   eq := new Eq[W]<'G>(in, value.out);
+   out = eq.out;
+}
+
+// LO <= in <= HI.
+comp Within[W, LO, HI]<'G: 1>(in: ['G, 'G+1] W) -> (out: ['G, 'G+1] 1) where W > 0 {
+   lo := new Const[W, LO]<'G>();
+   hi := new Const[W, HI]<'G>();
+   above := new Gte[W]<'G>(in, lo.out);
+   below := new Lte[W]<'G>(in, hi.out);
+   both := new And[1]<'G>(above.out, below.out);
+   out = both.out;
+}
+
+// A register that loads in when en (0 after reset).
+comp Reg[W]<'G: 1>(en: ['G, 'G+1] 1, in: ['G, 'G+1] W) -> (out: ['G, 'G+1] W) where W > 0 {
+   r := new ContPrev[W, 1]<'G>(d.out);
+   d := new Mux[W]<'G>(en, in, r.prev);
+   out = r.prev;
+}
+
+// A frame header field: the low W bits of the byte b at index K of the SOF0 body (in_sof), or 0 on clear.
+comp Field[W, K]<'G: 1>(
+   in_sof: ['G, 'G+1] 1,
+   idx: ['G, 'G+1] 6,
+   b: ['G, 'G+1] 8,
+   clear: ['G, 'G+1] 1,
+) -> (
+   out: ['G, 'G+1] W,
+   load: ['G, 'G+1] 1,
+) where W > 0, W <= 8 {
+   at := new Is[6, K]<'G>(idx);
+   cap := new And[1]<'G>(in_sof, at.out);
+   en := new Or[1]<'G>(clear, cap.out);
+   low := new Slice[8, W-1, 0]<'G>(b);
+   zero := new Const[W, 0]<'G>();
+   value := new Mux[W]<'G>(clear, zero.out, low.out);
+   r := new Reg[W]<'G>(en.out, value.out);
+   out = r.out;
+   load = cap.out;
+}
+// END-CORE
+
+#[toplevel]
+comp JpegInput<'G: 1>(
+   inport_valid_i: ['G, 'G+1] 1,
+   inport_data_i: ['G, 'G+1] 32,
+   inport_strb_i: ['G, 'G+1] 4,
+   inport_last_i: ['G, 'G+1] 1,
+   dqt_cfg_accept_i: ['G, 'G+1] 1,
+   dht_cfg_accept_i: ['G, 'G+1] 1,
+   data_accept_i: ['G, 'G+1] 1,
+) -> (
+   inport_accept_o: ['G, 'G+1] 1,
+   img_start_o: ['G, 'G+1] 1,
+   img_end_o: ['G, 'G+1] 1,
+   img_width_o: ['G, 'G+1] 16,
+   img_height_o: ['G, 'G+1] 16,
+   img_mode_o: ['G, 'G+1] 2,
+   img_dqt_table_y_o: ['G, 'G+1] 2,
+   img_dqt_table_cb_o: ['G, 'G+1] 2,
+   img_dqt_table_cr_o: ['G, 'G+1] 2,
+   dqt_cfg_valid_o: ['G, 'G+1] 1,
+   dqt_cfg_data_o: ['G, 'G+1] 8,
+   dqt_cfg_last_o: ['G, 'G+1] 1,
+   dht_cfg_valid_o: ['G, 'G+1] 1,
+   dht_cfg_data_o: ['G, 'G+1] 8,
+   dht_cfg_last_o: ['G, 'G+1] 1,
+   data_valid_o: ['G, 'G+1] 1,
+   data_data_o: ['G, 'G+1] 8,
+   data_last_o: ['G, 'G+1] 1,
+) {
+   // BEGIN-CORE
+   one1 := new Const[1, 1]<'G>();
+   zero2 := new Const[2, 0]<'G>();
+   one2 := new Const[2, 1]<'G>();
+   zero3 := new Const[3, 0]<'G>();
+   one3 := new Const[3, 1]<'G>();
+   zero6 := new Const[6, 0]<'G>();
+   one6 := new Const[6, 1]<'G>();
+   zero8 := new Const[8, 0]<'G>();
+   one16 := new Const[16, 1]<'G>();
+   two16 := new Const[16, 2]<'G>();
+
+   // The byte: the word's byte_idx'th, if its strobe is set. A byte is taken when its stream accepts it.
+   byte_idx := new Reg[2]<'G>(take.out, byte_idx_next.out);
+   shift := new Concat[2, 3]<'G>(byte_idx.out, zero3.out);
+   word_byte := new ShiftRight[32, 5, 8]<'G>(inport_data_i, shift.out);
+   strobe := new ShiftRight[4, 2, 1]<'G>(inport_strb_i, byte_idx.out);
+   mask := new Extend[1, 8]<'G>(strobe.out);
+   b := new And[8]<'G>(word_byte.out, mask.out);
+   take := new And[1]<'G>(inport_valid_i, accept.out);
+   byte_inc := new Add[2]<'G>(byte_idx.out, one2.out);
+   byte_idx_next := new Mux[2]<'G>(inport_last_i, zero2.out, byte_inc.out);
+   prev_next := new Mux[8]<'G>(inport_last_i, zero8.out, b.out);
+   prev := new Reg[8]<'G>(take.out, prev_next.out);  // The byte before (0 after a word with last).
+
+   // Markers (FF xx), and those that start a segment: DQT, DHT, SOF0, SOS, and the skipped SOF2, DRI, RSTn, APPn
+   // and COM.
+   marker := new Is[8, 255]<'G>(prev.out);
+   is_soi := new Is[8, 216]<'G>(b.out);
+   is_eoi := new Is[8, 217]<'G>(b.out);
+   is_pad := new Is[8, 0]<'G>(b.out);
+   is_dqt := new Is[8, 219]<'G>(b.out);
+   is_dht := new Is[8, 196]<'G>(b.out);
+   is_sof0 := new Is[8, 192]<'G>(b.out);
+   is_sos := new Is[8, 218]<'G>(b.out);
+   is_sof2 := new Is[8, 194]<'G>(b.out);
+   is_dri := new Is[8, 221]<'G>(b.out);
+   is_rst := new Within[8, 208, 215]<'G>(b.out);
+   is_app := new Within[8, 224, 239]<'G>(b.out);
+   is_com := new Is[8, 254]<'G>(b.out);
+   soi := new And[1]<'G>(marker.out, is_soi.out);
+   eoi := new And[1]<'G>(marker.out, is_eoi.out);
+   pad := new And[1]<'G>(marker.out, is_pad.out);  // The 00 stuffed after an FF data byte.
+   sof0 := new And[1]<'G>(marker.out, is_sof0.out);
+   sos := new And[1]<'G>(marker.out, is_sos.out);
+   tables := new Or[1]<'G>(is_dqt.out, is_dht.out);
+   frame := new Or[1]<'G>(is_sof0.out, is_sos.out);
+   used := new Or[1]<'G>(tables.out, frame.out);
+   sof2_dri := new Or[1]<'G>(is_sof2.out, is_dri.out);
+   rst_app := new Or[1]<'G>(is_rst.out, is_app.out);
+   skipped_some := new Or[1]<'G>(sof2_dri.out, rst_app.out);
+   skipped := new Or[1]<'G>(skipped_some.out, is_com.out);
+   segment := new Or[1]<'G>(used.out, skipped.out);
+
+   // The parser's phase: 0 between images, 1 between segments, 2 and 3 a segment's length, 4 its body, 5 the
+   // entropy-coded data after SOS. Each step is to the next phase, or back to 1 at a body's end or to 0.
+   phase := new ContPrev[3, 1]<'G>(phase_next.out);
+   idle := new Is[3, 0]<'G>(phase.prev);
+   active := new Is[3, 1]<'G>(phase.prev);
+   len := new Within[3, 2, 3]<'G>(phase.prev);
+   body := new Is[3, 4]<'G>(phase.prev);
+   scan := new Is[3, 5]<'G>(phase.prev);
+   seg := new Reg[8]<'G>(seg_start.out, b.out);  // The segment's marker.
+   in_dqt_seg := new Is[8, 219]<'G>(seg.out);
+   in_dht_seg := new Is[8, 196]<'G>(seg.out);
+   in_sof_seg := new Is[8, 192]<'G>(seg.out);
+   in_sos_seg := new Is[8, 218]<'G>(seg.out);
+   in_dqt := new And[1]<'G>(body.out, in_dqt_seg.out);
+   in_dht := new And[1]<'G>(body.out, in_dht_seg.out);
+   in_sof := new And[1]<'G>(body.out, in_sof_seg.out);
+   length := new Reg[16]<'G>(count.out, length_next.out);  // The body's bytes left.
+   idx := new Reg[6]<'G>(count.out, idx_next.out);         // The body's bytes read.
+   short := new Lte[16]<'G>(length.out, one16.out);
+   body_take := new And[1]<'G>(body.out, take.out);
+   body_end := new And[1]<'G>(body_take.out, short.out);
+   start_image := new And[1]<'G>(idle.out, soi.out);
+   active_marker := new And[1]<'G>(active.out, marker.out);
+   seg_start := new And[1]<'G>(active_marker.out, segment.out);
+   len_byte := new And[1]<'G>(len.out, inport_valid_i);
+   scan_start := new And[1]<'G>(body_end.out, in_sos_seg.out);
+   step_from := new Or[1]<'G>(start_image.out, seg_start.out);
+   step_in := new Or[1]<'G>(len_byte.out, scan_start.out);
+   step := new Or[1]<'G>(step_from.out, step_in.out);
+   not_scan_start := new Not[1]<'G>(in_sos_seg.out);
+   segment_end := new And[1]<'G>(body_end.out, not_scan_start.out);
+   in_image := new Or[1]<'G>(active.out, scan.out);
+   image_end := new And[1]<'G>(in_image.out, eoi.out);
+   stream_end := new And[1]<'G>(take.out, inport_last_i);
+   to_idle := new Or[1]<'G>(image_end.out, stream_end.out);
+   phase_inc := new Add[3]<'G>(phase.prev, one3.out);
+   phase_step := new Mux[3]<'G>(step.out, phase_inc.out, phase.prev);
+   phase_back := new Mux[3]<'G>(segment_end.out, one3.out, phase_step.out);
+   phase_next := new Mux[3]<'G>(to_idle.out, zero3.out, phase_back.out);
+   // The length's bytes: the body's length is the low one less 2 (the original's: the high one is ignored).
+   b16 := new ZeroExtend[8, 16]<'G>(b.out);
+   body_length := new Sub[16]<'G>(b16.out, two16.out);
+   length_dec := new Sub[16]<'G>(length.out, one16.out);
+   count := new Or[1]<'G>(len.out, body_take.out);
+   length_next := new Mux[16]<'G>(len.out, body_length.out, length_dec.out);
+   idx_inc := new Add[6]<'G>(idx.out, one6.out);
+   idx_next := new Mux[6]<'G>(len.out, zero6.out, idx_inc.out);
+
+   // Handshakes: the input's accept is its current byte's stream's (stuffing is dropped), with the word's last byte.
+   scan_accept := new Or[1]<'G>(data_accept_i, pad.out);
+   accept_scan := new Mux[1]<'G>(scan.out, scan_accept.out, one1.out);
+   accept_dht := new Mux[1]<'G>(in_dht.out, dht_cfg_accept_i, accept_scan.out);
+   accept := new Mux[1]<'G>(in_dqt.out, dqt_cfg_accept_i, accept_dht.out);
+   word_end := new Is[2, 3]<'G>(byte_idx.out);
+   last_byte := new Or[1]<'G>(word_end.out, inport_last_i);
+   inport_accept := new And[1]<'G>(accept.out, last_byte.out);
+   dqt_valid := new And[1]<'G>(in_dqt.out, inport_valid_i);
+   dht_valid := new And[1]<'G>(in_dht.out, inport_valid_i);
+   length_one := new Is[16, 1]<'G>(length.out);
+   table_last := new Or[1]<'G>(inport_last_i, length_one.out);
+
+   // Entropy-coded data, a byte behind (so that EOI can mark the last), with the stuffing removed.
+   scan_valid := new ContPrev[1, 1]<'G>(scan_valid_next.out);
+   scan_load := new And[1]<'G>(inport_valid_i, data_accept_i);
+   scan_data := new Reg[8]<'G>(scan_load.out, b.out);
+   no_pad := new Not[1]<'G>(pad.out);
+   no_eoi := new Not[1]<'G>(eoi.out);
+   scan_byte := new And[1]<'G>(scan.out, no_pad.out);
+   scan_data_byte := new And[1]<'G>(scan_byte.out, no_eoi.out);
+   scan_held := new And[1]<'G>(scan.out, scan_valid.prev);
+   scan_valid_next := new Mux[1]<'G>(scan_load.out, scan_data_byte.out, scan_held.out);
+   scan_present := new And[1]<'G>(scan_valid.prev, inport_valid_i);
+   data_valid := new And[1]<'G>(scan_present.out, no_eoi.out);
+   data_last := new And[1]<'G>(scan_present.out, eoi.out);
+
+   // Image start and end. (opened: not eof.)
+   opened := new ContPrev[1, 1]<'G>(opened_next.out);
+   valid_eoi := new And[1]<'G>(inport_valid_i, eoi.out);
+   no_valid_eoi := new Not[1]<'G>(valid_eoi.out);
+   still_open := new And[1]<'G>(opened.prev, no_valid_eoi.out);
+   opened_next := new Or[1]<'G>(start_image.out, still_open.out);
+   closed := new Not[1]<'G>(opened.prev);
+   img_end := new Or[1]<'G>(closed.out, valid_eoi.out);
+   started := new ContPrev[1, 1]<'G>(started_next.out);
+   valid_sos := new And[1]<'G>(inport_valid_i, sos.out);
+   no_valid_sos := new Not[1]<'G>(valid_sos.out);
+   start_held := new Or[1]<'G>(started.prev, start_image.out);
+   started_next := new And[1]<'G>(no_valid_sos.out, start_held.out);
+
+   // The frame header (SOF0): fields by position, cleared by SOF0; the mode from the sampling factors at its end.
+   bundle dim[2]: ['G, 'G+1] 16;  // Height, width.
+   for d in 0..2 {
+      hi := new Field[8, 1+2*d]<'G>(in_sof.out, idx.out, b.out, sof0.out);
+      lo_clear := new Or[1]<'G>(sof0.out, hi.load);
+      lo := new Field[8, 2+2*d]<'G>(in_sof.out, idx.out, b.out, lo_clear.out);
+      both := new Concat[8, 8]<'G>(hi.out, lo.out);
+      dim{d} = both.out;
+   }
+   components := new Field[8, 5]<'G>(in_sof.out, idx.out, b.out, sof0.out);
+   bundle factor[3]: ['G, 'G+1] 8;  // Sampling factors: Y, Cb, Cr.
+   bundle table[3]: ['G, 'G+1] 2;   // Quantization tables.
+   for c in 0..3 {
+      f := new Field[8, 7+3*c]<'G>(in_sof.out, idx.out, b.out, sof0.out);
+      t := new Field[2, 8+3*c]<'G>(in_sof.out, idx.out, b.out, sof0.out);
+      factor{c} = f.out;
+      table{c} = t.out;
+   }
+   mono := new Is[8, 1]<'G>(components.out);
+   color := new Is[8, 3]<'G>(components.out);
+   y11 := new Is[8, 17]<'G>(factor{0});
+   y22 := new Is[8, 34]<'G>(factor{0});
+   cb11 := new Is[8, 17]<'G>(factor{1});
+   cr11 := new Is[8, 17]<'G>(factor{2});
+   chroma11 := new And[1]<'G>(cb11.out, cr11.out);
+   color_chroma11 := new And[1]<'G>(color.out, chroma11.out);
+   is444 := new And[1]<'G>(color_chroma11.out, y11.out);
+   is420 := new And[1]<'G>(color_chroma11.out, y22.out);
+   not420 := new Not[1]<'G>(is420.out);
+   not444 := new Not[1]<'G>(is444.out);
+   known_n := new Concat[1, 1]<'G>(not420.out, not444.out);  // The complement of 0, 1 or 2.
+   known_color := new Or[1]<'G>(is444.out, is420.out);
+   known := new Or[1]<'G>(mono.out, known_color.out);
+   sof_body_end := new And[1]<'G>(in_sof.out, body_end.out);
+   not_last := new Not[1]<'G>(inport_last_i);
+   sof_end := new And[1]<'G>(sof_body_end.out, not_last.out);
+   mode_set := new And[1]<'G>(sof_end.out, known.out);
+   mode_load := new Or[1]<'G>(sof0.out, mode_set.out);
+   mode_n_next := new Mux[2]<'G>(sof0.out, zero2.out, known_n.out);
+   mode_n := new Reg[2]<'G>(mode_load.out, mode_n_next.out);  // Complemented: 3 (unsupported) after reset.
+   mode := new Not[2]<'G>(mode_n.out);
+   // END-CORE
+
+   inport_accept_o = inport_accept.out;
+   img_start_o = started.prev;
+   img_end_o = img_end.out;
+   img_width_o = dim{1};
+   img_height_o = dim{0};
+   img_mode_o = mode.out;
+   img_dqt_table_y_o = table{0};
+   img_dqt_table_cb_o = table{1};
+   img_dqt_table_cr_o = table{2};
+   dqt_cfg_valid_o = dqt_valid.out;
+   dqt_cfg_data_o = b.out;
+   dqt_cfg_last_o = table_last.out;
+   dht_cfg_valid_o = dht_valid.out;
+   dht_cfg_data_o = b.out;
+   dht_cfg_last_o = table_last.out;
+   data_valid_o = data_valid.out;
+   data_data_o = scan_data.out;
+   data_last_o = data_last.out;
+}
+// END-COMPONENT

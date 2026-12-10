@@ -1,0 +1,225 @@
+name = "PipelineC"
+kind = "host-subset"
+host = "C"
+paradigms = ["sequential", "hls"]
+# For loops with constant bounds, unrolled by the compiler (like generate loops); each call is an instance.
+replication = ["generate"]
+links = { home = "https://github.com/JulianKemmerer/PipelineC/wiki", repo = "https://github.com/JulianKemmerer/PipelineC" }
+
+[features.payload-generic]
+level = 1
+how = "#define DECL_RING(name, n, dest_t, data_t) ... ; DECL_RING(ring, 4, uint2_t, uint16_t)"
+note = """C has no templates; reusable components are preprocessor macros taking types as arguments, the style of \
+PipelineC's own libraries (DECL_STREAM_TYPE, handshake.h). The type parameter is textual: unchecked, errors point at \
+the macro invocation, and each instantiation's typedefs must not collide. (Pypeline, its new Python front end, has \
+factory-function generics.)"""
+evidence = "designs/ring/pipelinec@generic/ring.h"
+
+[features.timing-abstraction]
+level = 3
+how = "#pragma MAIN_MHZ f 300.0  // pure f(): pipelined to meet 300 MHz using synthesis timing feedback"
+note = """Automatic pipelining is the language's core feature: pure functions (no static state) are pipelined by \
+the compiler, iterating synthesis/timing runs, to meet a MAIN's clock target. Stateful ("clock by clock") code, \
+like the ring, has explicit registers (static locals) and isn't pipelined."""
+evidence = "https://github.com/JulianKemmerer/PipelineC/blob/3354a757fe8344ba78677f55fbcfa8915b7aa36d/README.md"
+
+[features.flow-control]
+level = 1
+how = "DECL_STREAM_TYPE(packet_t)  // stream(packet_t): {packet_t data; uint1_t valid;}"
+note = """Library macros declare stream (data+valid) and handshake types, with helpers (skid buffers, FIFOs); \
+ready paths use #pragma FEEDBACK. The compiler doesn't derive validity or handshakes."""
+evidence = "designs/ring/pipelinec/ring.c"
+
+[features.declarations]
+level = 1
+how = "uint1_t exits = pkt.valid & (pkt.data.dest == i);"
+note = """C declarations: wires are introduced where defined, with explicit types (uintN_t widths); registers are \
+static locals declared with their type, and struct types for multi-field ports are declared separately."""
+evidence = "designs/ring/pipelinec/ring.c"
+
+[features.metaprogramming]
+level = 0
+how = "#define, #include; for loops with constant bounds"
+note = "The C preprocessor and unrolled constant-bound loops; no compile-time language beyond that."
+evidence = "designs/ring/pipelinec@generic/ring.h"
+
+[features.type-safety]
+level = 0
+how = "uint2_t a = x;  // uint16_t x: silently truncated"
+note = "C-like implicit conversions: assignments truncate or extend silently; arithmetic widens."
+
+[features.implicit-clock]
+level = 1
+how = "#pragma MAIN_MHZ ring 100.0  // static locals in ring() are clocked by clk_100p0"
+note = """Registers (static locals) are clocked by their MAIN's clock domain, never named. There is no reset domain \
+in the C front end: reset is ordinary logic, and registers get power-on initial values."""
+evidence = "designs/ring/pipelinec/ring.c"
+
+[features.clock-gating]
+level = 1
+how = "if (cond) y = f(x);  // f's registers (static locals, pipeline stages) are clock-enabled by cond"
+note = """A function called under a condition is clock-enabled by it: the compiler threads a CLOCK_ENABLE port through \
+the hierarchy and qualifies the callee's registers with it (enables, not gates), a clock-enable domain per call site, \
+from control flow rather than validity. It doesn't fit the ring, whose registers are read every cycle (a call both \
+reads and writes them), so the @low-power ring uses a conditional assignment (an ordinary enable)."""
+evidence = "https://github.com/JulianKemmerer/PipelineC/blob/3354a757fe8344ba78677f55fbcfa8915b7aa36d/docs/pipelinec_multiple_clock_domains.md"
+
+[features.native-sim]
+level = 0
+note = """The C front end has no simulator of its own: --sim simulates the generated HDL (GHDL, Verilator, \
+ModelSim, cocotb), with testbenches written as PipelineC MAINs (printf) or a C++ Verilator harness. (Pypeline adds \
+native simulation.)"""
+evidence = "https://github.com/JulianKemmerer/PipelineC/blob/3354a757fe8344ba78677f55fbcfa8915b7aa36d/README.md"
+
+[learning]
+base = "C"
+base_relation = "subset"
+vocabulary = { base = 44, new = 43 }
+grammar = { base = 21, new = 2 }
+grammar_items = [
+  "Bit selection on a plain variable: x(hi, lo), x(i)",
+  "Bit-manipulation names composed from widths: uint32_15_0(x) (select), uint16_uint16(a, b) (concatenate), uint8_4(x) (duplicate), rotl32_3, bswap_32, uint8_array8_be, ...",
+]
+concepts.base = [
+  "Imperative execution: statements in order over mutable variables, with structured control flow",
+  "Functions with parameters and return values passed by value",
+  "Structs, typedefs, enums and arrays",
+  "static local variables, which persist across calls",
+  "The preprocessor: #include, #define constants and function-like macros, ## token pasting",
+]
+concepts.new = [
+  "MAIN functions: the body runs once per clock cycle in a clock domain set by a pragma; the design is the set of MAINs",
+  "static locals are registers (with power-on initial values; reset is ordinary logic); locals and arguments are wires",
+  "C sequential semantics within a cycle: the last assignment wins, so next state is built aside before registers are overwritten",
+  "Automatic pipelining: pure functions (no static state) are pipelined to a MAIN's frequency target, using synthesis timing feedback",
+  "Every function call is a hardware instance; constant-bound loops are unrolled",
+  "Global variables as wires between MAINs and clock domains (DECL_INPUT/OUTPUT, FEEDBACK, ASYNC_WIRE, clock-crossing FIFOs)",
+  "Macro-based generic types and components (DECL_STREAM_TYPE, stream(T), the library's handshake helpers)",
+  "Conditional calls as clock enables: a function called under if (c) is clock-enabled by c",
+]
+days_scratch = 9
+days_base = 5
+note = """From C, about 5 days: PipelineC is RTL written clock by clock in C, so the model is small (MAIN pragmas, \
+static as register, the width types), but generic code means macros, and tooling is the main friction: terse \
+syntax errors, Python tracebacks, VHDL reserved words failing in GHDL, and docs spread across a wiki and examples \
+(toolchains/pipelinec/README.md). From scratch, about 9: the C subset is small and familiar."""
+counting = """Method: toolchains/chisel/features.toml (a language subset); PipelineC compiles a C subset with a \
+vendored pycparser, so its grammar is C's but for two forms, and the HDL's own vocabulary is pragma, macro and \
+builtin names. Excluded throughout: debug, black boxes and VHDL passthrough, multi-clock, the test harness, \
+delimiters ( ) [ ] { } , ; : (part of the rules that use them) and the fields of library types (a stream's valid \
+and data, learned with stream). vocabulary.base (44): 14 of the lexer's 38 C99-era keywords (if else for while \
+switch case default break return struct typedef enum static void); the operators + - * / % == != < <= > >= && || ! \
+& | ^ ~ << >> ?:, =, compound assignment (op=, once), ++ and --, member access .; and the preprocessor's #include \
+#define #pragma and ## pasting. vocabulary.new (43; PipelineC adds no reserved words): 9 of the 26 pragma names \
+C_TO_LOGIC.py recognizes (MAIN MAIN_MHZ PART FEEDBACK FUNC_WIRES FUNC_LATENCY AUTOPIPELINE INPUT OUTPUT; not \
+ASYNC_WIRE, CLK_MHZ, CLK_MHZ_GROUP, MAIN_GROUP, MAIN_SYN_MHZ, MULTI_CYCLE, FUNC_BLACKBOX, VAR_VHDL_INIT, \
+MARK_DEBUG, FUNC_MARK_DEBUG, FUNC_MULT_STYLE, FUNC_NO_ADD_IO_REGS, ONE_HOT, ID_INST, INST_ARRAY, INST_NAME, \
+IO_PAIR); 16 user-facing macros of include/compiler.h (DECL_INPUT, DECL_OUTPUT and their _REG forms, \
+DECL_FEEDBACK_WIRE, the 4 GLOBAL_*_CONNECT, BUILT_IN_RAM_FUNC_LATENCY, CLOG2, CEIL, FLOOR, CEIL_DIV, FLOOR_DIV, \
+limited_while; not MAIN_SPLIT2/3, the pragma wrappers or internal helpers); 4 of stream/stream.h (stream, \
+DECL_STREAM_TYPE, SBUF, SKID_BUF); the type families uintN_t and intN_t (not float_e_m_t); the 9 bit-manipulation \
+name families of LOGIC.py's IS_BIT_MANIP_NAME (select, concatenate, constant assign, duplicate, rotl, rotr, bswap, \
+to and from arrays); the built-in RAM functions _RAM_SP_RF and _RAM_DP_RF; and __clk() (derived FSMs). \
+grammar.base (21): binary infix operators (C precedence and associativity), unary prefix operators, ?:, casts \
+(T)x, integer literals (0x, 0b), calls, member access, indexing, declarations (array declarators, initializers), \
+assignment statements (all assignment operators, ++/--), if/else, for, while, switch/case (break part of loops and \
+switch), function definitions (with return), struct/typedef definitions, enum definitions, #include, #define \
+(object-like and function-like), #pragma lines, and braces with ; terminators as the scoping rule. grammar.new \
+(2): grammar_items. Arrays assigned, passed and returned by value are C's grammar with a relaxed rule, not a new \
+form; MAIN_MHZ(f, 100.0) and the other compiler.h wrappers are C macro calls."""
+sources = [
+  "https://github.com/JulianKemmerer/PipelineC/blob/3354a757fe8344ba78677f55fbcfa8915b7aa36d/src/pycparser/c_lexer.py",
+  "https://github.com/JulianKemmerer/PipelineC/blob/3354a757fe8344ba78677f55fbcfa8915b7aa36d/src/C_TO_LOGIC.py",
+  "https://github.com/JulianKemmerer/PipelineC/blob/3354a757fe8344ba78677f55fbcfa8915b7aa36d/include/compiler.h",
+  "https://github.com/JulianKemmerer/PipelineC/blob/3354a757fe8344ba78677f55fbcfa8915b7aa36d/src/LOGIC.py",
+  "https://github.com/JulianKemmerer/PipelineC/wiki",
+  "toolchains/pipelinec/README.md",
+]
+
+[ecosystem]
+codegen = [
+  { option = "--comb", effect = "No automatic pipelining: functions keep their combinational form (no #pragma PART/--syn_tool timing loop)", used = true },
+  { option = "--no_synth", effect = "Writes the final VHDL and vhdl_files.txt without whole-design synthesis", used = true },
+  { option = "ghdl --synth --std=08 -frelaxed --out=verilog (build.sh's VHDL-to-Verilog step)", effect = "One small module per operator, names carrying C file/line/column, and `(* src = \"...vhd:36.8\" *)` attributes pointing at the generated VHDL (ring: 891 code lines, 6 modules)", used = true },
+  { option = "--verilog", effect = "PipelineC's own conversion: GHDL then Yosys `proc; opt; fsm; opt; memory; opt; write_verilog`, a different and pre-optimized netlist (ring: 398 code lines, no src attributes, Yosys-renamed modules) that takes ~30x longer because of `ghdl -i/-m`", used = false },
+  { option = "--top, --module_prefix", effect = "Names the top entity and prefixes every other generated entity and file", used = false },
+  { option = "#pragma MAIN_MHZ with --part/--syn_tool (no --comb)", effect = "Timing-driven automatic pipelining: inserts registers into pure functions, changing the logic as well as its size", used = false },
+  { option = "--mult infer|fabric", effect = "Multipliers as inferred DSP primitives or fabric logic", used = false },
+  { option = "DECL_INPUT/DECL_OUTPUT globals (source-level)", effect = "Flat, named top-level ports instead of record/array ports flattened by GHDL", used = false },
+]
+codegen_note = """PipelineC's real output is VHDL. A user wanting Verilog would pass --verilog, which (contrary to our \
+README's "does this conversion too") runs GHDL through Yosys with proc/opt, giving less than half the ring's lines. \
+build.sh's direct `ghdl --synth` is fast and unoptimized, so it's closer to "as generated" for the gen-cell \
+metrics; keep it, but say in the results that the Verilog is machine-converted. One flow issue: the Source mapping \
+column credits PipelineC with "src attributes", but those cite the generated .vhd files, not ring.c. The \
+detector should ignore src attributes that point into build/ (or the attributes could be stripped), leaving the \
+C line/column embedded in names as PipelineC's actual mapping."""
+
+[ecosystem.source-mapping]
+level = 1
+how = "Names embed the C file, line and column (for_ring_c_l26_c3_..._mux_ring_c_l28_c29_..._cond)"
+note = """Every operator instance and wire derived from an expression is named for its C source position, so a \
+human can find the expression; but it's in identifiers, not directives tools read. (GHDL's `src` attributes in the \
+Verilog cite the generated VHDL.)"""
+evidence = "build/ring/pipelinec/gen/top.v; toolchains/pipelinec/README.md"
+
+[ecosystem.debug]
+level = 1
+how = "User names survive (ring_regs, reg_comb_ring_regs) alongside long per-operator names; diagram.html (files, MAINs, wires, call hierarchy)"
+note = """Function hierarchy becomes module hierarchy, and variables and state keep their names (names preserved 69% \
+ring, 66% riscv), but each operator is its own module with `_left`/`_right`/`_return_output` ports, so waveforms need \
+filtering. The C front end has no native simulator or source-level viewer (Pypeline adds native waveforms)."""
+evidence = "designs/ring/results.json; https://github.com/JulianKemmerer/PipelineC/blob/3354a757fe8344ba78677f55fbcfa8915b7aa36d/README.md"
+
+[ecosystem.verification]
+level = 1
+how = "--sim with --ghdl, --verilator (C++ main), --cxxrtl, --modelsim or --cocotb; testbenches as PipelineC MAINs with printf"
+note = """Tests can be written in PipelineC itself (a MAIN that drives the design and printfs, simulated from the \
+generated HDL) or in cocotb/C++. No assertions, coverage or formal in the language."""
+evidence = "tools/pipelinec: pipelinec --help; https://github.com/JulianKemmerer/PipelineC/blob/3354a757fe8344ba78677f55fbcfa8915b7aa36d/docs/README.md"
+
+[ecosystem.editor]
+level = 1
+how = "C editors' highlighting; clangd/C IDEs only partly (PipelineC isn't valid C)"
+note = """The source is C-shaped, so C highlighting works, and uintN_t.h makes the types visible to a C language \
+server. But idiomatic code isn't C: gcc -fsyntax-only rejects the ring (array assignment `ring_regs = next`) and \
+reports 29 errors on the RISC-V core (`x(31, 25)` bit slices), so a C language server shows false errors. No \
+PipelineC extension."""
+evidence = "gcc -fsyntax-only -I tools/pipelinec/include designs/riscv/pipelinec/riscv.c; https://marketplace.visualstudio.com/search?term=PipelineC&target=VSCode"
+
+[ecosystem.errors]
+level = 1
+how = "pycparser syntax errors and Python exceptions ending in a file:line:col message"
+note = """Most errors cite the C position (`It looks like variable zz is not defined?`, `pycparser says you messed up: \
+ring.c:5:3`), but some are bare Python crashes (an enum compared with an integer: `UnboundLocalError`) and some \
+mistakes surface only in GHDL on the generated VHDL (VHDL reserved words as C names)."""
+evidence = "toolchains/pipelinec/README.md"
+
+[ecosystem.libraries]
+level = 1
+how = "include/: streams, handshakes, FIFOs, RAMs, CDC, AXI, shared-resource bus, UART, Ethernet, DDR, VGA/DVI, I2S, CORDIC, floats, RISC-V cores, board support (Arty)"
+note = """Broad for one author, including RISC-V cores and SoC bus helpers, but mostly example-grade and board-specific \
+(Xilinx Arty), maintained in the compiler repo, without versioned packages. Between 1 and 2, so the lower."""
+evidence = "tools/pipelinec/include; https://github.com/JulianKemmerer/PipelineC/wiki/Examples"
+
+[ecosystem.docs]
+level = 0
+how = "GitHub wiki (49 pages: concepts such as Pragmas, Arrays, Stateful Functions, Global Variables, and many worked examples)"
+note = """The C front end's docs are the wiki, which the README itself calls "ad-hoc, organic" (Pypeline's /docs are \
+"comprehensive"). It explains concepts through examples, but there's no reference for the accepted C subset: \
+gaps we hit (no switch, enum-integer compares, x(hi,lo) only on plain names) aren't documented. Between 0 and 1, \
+so the lower."""
+evidence = "https://github.com/JulianKemmerer/PipelineC/wiki; https://github.com/JulianKemmerer/PipelineC/blob/3354a757fe8344ba78677f55fbcfa8915b7aa36d/README.md"
+
+[ecosystem.maintenance]
+level = 1
+how = "One author (Julian Kemmerer), very active; no releases or tags"
+note = """~735 commits in the past year, ~725 of them by the author (19 contributors overall), and a Discord. New \
+features now go to the Pypeline front end, with the C front end labelled legacy."""
+evidence = "gh api repos/JulianKemmerer/PipelineC (commits since 2025-11-29, contributors; no releases)"
+
+[ecosystem.generated-code]
+level = 0
+how = "GHDL's synthesis of PipelineC's generated VHDL: a module per operator type, an instance per C operation named for its file/line/column, records flattened, src attributes pointing at the generated .vhd"
+note = "Every C operator becomes an instance (`for_ring_c_l26_c3_7f1d_iter_0_bin_op_eq_ring_c_l29_c34_0b0c`) with _left/_right/_return_output nets, so the ring's 13-line core becomes 891 lines and the riscv 9,265; the C structure is recoverable only by decoding names. Size (104-120x) and readability agree. PipelineC's own --verilog (GHDL plus Yosys opt) halves the lines but is still a netlist, and the VHDL it generates is likewise an entity per operator."
+evidence = "build/ring/pipelinec/gen/top.v, build/riscv/pipelinec/gen/top.v"

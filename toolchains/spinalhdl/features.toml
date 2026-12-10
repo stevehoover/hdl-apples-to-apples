@@ -1,0 +1,211 @@
+name = "SpinalHDL"
+kind = "embedded"
+host = "Scala"
+paradigms = ["generator", "rtl"]
+replication = ["host-loop"]
+links = { home = "https://spinalhdl.github.io/SpinalDoc-RTD/", repo = "https://github.com/SpinalHDL/SpinalHDL" }
+
+[features.payload-generic]
+level = 1
+how = "case class Ring[T <: Data](n: Int, dataType: HardType[T])"
+note = """A Scala type parameter plus a HardType (a factory for the payload's hardware type), the idiom of \
+spinal.lib's own Stream[T]/Flow[T]; Scala infers T at the call site, but the component declares it. Same \
+generated Verilog as the base."""
+evidence = "designs/ring/spinalhdl@generic/Ring.scala"
+
+[features.timing-abstraction]
+level = 2
+how = "spinal.lib.misc.pipeline: Node, StageLink, Payload; new node(2).Area { ... }"
+note = """The standard library's pipeline API assigns logic to nodes (stages) and pipelines each Payload between \
+nodes automatically, so retiming is moving logic to another node. A library, not syntax, and the ring doesn't \
+use it; the core language alone is level 1 (RegNext, Delay, Stream's m2sPipe)."""
+evidence = "https://spinalhdl.github.io/SpinalDoc-RTD/master/SpinalHDL/Libraries/Pipeline/introduction.html"
+
+[features.flow-control]
+level = 1
+how = "slave(Stream(Packet(n, w))), master(Flow(Bits(w bits)))"
+note = """Stream/Flow pair payloads with valid(/ready), with a rich operator library (>->, queue, haltWhen, \
+arbiters) that generates the handshake logic; it's library code, not compiler semantics, and the ring's \
+`ready := !up` is written by hand."""
+evidence = "https://spinalhdl.github.io/SpinalDoc-RTD/master/SpinalHDL/Libraries/stream.html"
+
+[features.declarations]
+level = 2
+how = "val pkt = ringValid(up) ? ringPkt(up) | io.in(i).payload"
+note = """Combinational values and RegNext are Scala vals at their definition with inferred types and widths, and \
+Bits()/UInt() without a width infer it from the widest assignment. Fed-back state (the ring registers) is declared \
+first (Reg(Packet(n, w))) and driven with :=."""
+evidence = "designs/ring/spinalhdl/Ring.scala"
+
+[features.metaprogramming]
+level = 2
+note = "Elaboration is a Scala program (loops, collections, classes, I/O) constructing the circuit."
+evidence = "designs/ring/spinalhdl/Ring.scala"
+
+[features.type-safety]
+level = 2
+how = "b := a.resized"
+note = """Assignments and operators with different widths are elaboration errors (WIDTH MISMATCH; tested); \
+Bits/UInt/SInt/Bool are distinct types, so conversions (asUInt, resized) are explicit. Errors are reported at \
+elaboration, not by scalac."""
+evidence = "https://spinalhdl.github.io/SpinalDoc-RTD/master/SpinalHDL/Design%20errors/width_mismatch.html"
+
+[features.implicit-clock]
+level = 1
+how = "ClockDomainConfig(resetKind = SYNC); new ClockingArea(cd) { ... }"
+note = "A default ClockDomain applies to the whole design (async reset by default); registers capture the current domain when created."
+evidence = "https://spinalhdl.github.io/SpinalDoc-RTD/master/SpinalHDL/Structuring/clock_domain.html"
+
+[features.clock-gating]
+level = 1
+how = "ClockGating(en) (spinal.lib); ClockDomain(clk, clockEnable = en); ClockEnableArea(en); cd.copy(clock = gclk)"
+note = """Clock domains are first-class: clock-enable domains (lowered to register enables) and gated clock domains. \
+spinal.lib's ClockGating ANDs the clock with the enable (no latch, so glitchy), so the variant derives the domain \
+from a BlackBox ICG instead."""
+evidence = "designs/ring/spinalhdl@low-power/Ring.scala"
+
+[features.native-sim]
+level = 1
+how = "SimConfig.compile(Ring()).doSim { dut => ... }"
+note = "Scala testbenches drive the generated RTL in an external simulator (Verilator, GHDL, Icarus, VCS, XSim)."
+evidence = "https://spinalhdl.github.io/SpinalDoc-RTD/master/SpinalHDL/Simulation/index.html"
+
+[learning]
+base = "Scala"
+base_relation = "embedded"
+vocabulary = { base = 62, new = 75 }
+grammar = { base = 27, new = 4 }
+grammar_items = [
+  "when(c) { ... } .elsewhen(c) { ... } .otherwise { ... }: a chain of conditional blocks",
+  "switch(x) { is(v) { ... } ... default { ... } }: is and default blocks nested in a switch block",
+  "c ? a | b: a mux from two infix methods that must appear together",
+  "Hardware literals and widths: B\"1010\" and U\"8'xFF\" (prefixed strings, with an optional width), U(3, 4 bits), n bits",
+]
+concepts.base = [
+  "Classes with constructor parameters, and inheritance from library classes (Component, Bundle)",
+  "Singleton and companion objects (apply factories, the App entry point)",
+  "Immutable vals and expression-oriented code (blocks and if as values)",
+  "Closures and higher-order functions",
+  "Generic classes with bounded type parameters ([T <: Data])",
+  "Collections (Seq, ranges) transformed with higher-order combinators (fill, tabulate, map, zip, reduce)",
+  "Case classes (the idiom for Components and Bundles) and pattern matching",
+  "Static typing with local type inference, and reading type errors",
+  "Implicit conversions and extension methods, as consumed (8 bits, U(3))",
+  "Operators as methods, which libraries overload",
+  "Packages and the build (sbt or scala-cli, the compiler plugin)",
+]
+concepts.new = [
+  "Elaboration: Scala runs once to build the circuit; Scala values vs hardware values",
+  "Data instances and HardType: Bool()/UInt(8 bits) create signals; a HardType is a factory for fresh ones",
+  "Last-assignment semantics of := within when blocks",
+  "Clock domains: a default domain (asynchronous reset by default), ClockingArea; registers capture the current domain",
+  "Strict widths: mismatches are elaboration errors (resize/resized)",
+  "Bundles and directions: in/out, master/slave, IMasterSlave",
+  "Elaboration checks: latches, unassigned signals and combinational loops are errors",
+]
+days_scratch = 14
+days_base = 5
+note = """From Scala, about 5 days: thorough reference docs and a workshop, but an operator set denser than \
+Chisel's, clock domains (an asynchronous reset by default) and strict width errors take practice. From scratch, \
+about 14: the docs assume Scala, learned separately (with no integrated introduction like Chisel's Bootcamp), on \
+top of a larger API than Chisel's."""
+counting = """Method: as for Chisel (toolchains/chisel/features.toml). vocabulary.new (75), from spinal.core and \
+spinal.lib's Stream/Flow: Component Bundle in out master slave IMasterSlave asMaster Vec; Bool Bits UInt SInt bits \
+True False B U S SpinalEnum newElement; Reg RegInit RegNext RegNextWhen init Mem readAsync readSync write Area; \
+when elsewhen otherwise switch is default Mux mux ?; := \\= <> === =/= ## #* x(i)/x(hi downto lo) (apply as bit \
+selection) downto asBits asUInt asSInt asBool resize resized andR orR xorR +^ +| |<< |>> log2Up; Stream Flow valid \
+ready payload fire >> >->; SpinalVerilog SpinalConfig generateVerilog ClockDomainConfig. Excluded: the Pipeline \
+API (spinal.lib.misc.pipeline: CtrlLink, Payload, haltWhen, ...) that designs/riscv/spinalhdl uses, a higher-level \
+abstraction, and spinal.lib's components and StateMachine. grammar.new (4): grammar_items. Base, Scala 2.13: \
+vocabulary.base (62): Chisel's 59 plus with and override (traits such as IMasterSlave, overriding asMaster) and \
+Unit; grammar.base (27): Chisel's 25 plus definition modifiers (case class, the idiom for Components and Bundles; \
+override def) and postfix operations (8 bits, enabled by spinal.core); string literals include processed strings \
+(B"1010")."""
+sources = [
+  "https://spinalhdl.github.io/SpinalDoc-RTD/master/index.html",
+  "https://spinalhdl.github.io/SpinalDoc-RTD/master/SpinalHDL/Data%20types/index.html",
+  "https://github.com/SpinalHDL/SpinalWorkshop",
+  "https://docs.scala-lang.org/tour/tour-of-scala.html",
+  "https://scala-lang.org/files/archive/spec/2.13/01-lexical-syntax.html",
+]
+
+[ecosystem]
+codegen = [
+  { option = "SpinalConfig(defaultConfigForClockDomains = ClockDomainConfig(resetKind = SYNC))", effect = "Synchronous instead of asynchronous reset in the default clock domain (the spec's semantics, not style)", used = true },
+  { option = "SpinalConfig(device = Device.NONE)", effect = "Drops the Vivado `ram_style = \"distributed\"` attribute on async-read Mems (riscv only; it breaks Yosys's iCE40 memory mapping)", used = true },
+  { option = "SpinalConfig.withoutEnumString()", effect = "Drops the `*_string` debug registers (enum names for waveforms, under `ifndef SYNTHESIS) generated for every SpinalEnum signal: riscv 613 -> 504 code lines; Yosys gen cells unchanged (246), since nothing reads them", used = true },
+  { option = "SpinalConfig(genLineComments = true) / withLineComment", effect = "Appends `// @ Riscv.scala l60` to assignments (22 in riscv); comments only", used = true },
+  { option = "generateSystemVerilog (vs generateVerilog)", effect = "Identical output for these designs (.sv extension)", used = false },
+  { option = "SpinalConfig(anonymSignalPrefix, enumPrefixEnable, globalPrefix, oneFilePerComponent, withTimescale, headerWithRepoHash, rtlHeader)", effect = "Naming of anonymous `_zz_` signals and enum values, file splitting, and header/timescale lines", used = false },
+  { option = "SpinalConfig(inlineConditionalExpression, mergeAsyncProcess, cutLongExpressions, keepAll, removePruned, svInterface)", effect = "Expression inlining and process merging, keeping or removing unused signals, SV interfaces for bundles (inlineConditionalExpression: riscv 636 -> 640 raw lines)", used = false },
+]
+codegen_note = """A user generating Verilog for synthesis typically keeps the defaults except reset kind and device: enum \
+strings are a debug aid that synthesis ignores, and line comments are off by default. For fair generated-code \
+metrics, withoutEnumString() would remove simulation-only code, as -disable-all-randomization does for Chisel, \
+and take ~18% off riscv's generated lines (the ring has no enums). withLineComment costs no code lines and shows \
+SpinalHDL's source mapping. The flow's comment-locator pattern (`@\\[` or `file.ext:N`) doesn't match SpinalHDL's \
+`// @ Riscv.scala l60` format, though, so the Source mapping column needs a pattern for it."""
+
+[ecosystem.source-mapping]
+level = 1
+how = "SpinalConfig(genLineComments = true): `// @ Ring.scala l25` on assignments"
+note = """Optional comment locators (file and line, no column) on assignments only, not on declarations. Off by \
+default, and no tool consumes them."""
+evidence = "https://spinalhdl.github.io/SpinalDoc-RTD/master/SpinalHDL/Other%20language%20features/vhdl_generation.html; https://github.com/SpinalHDL/SpinalHDL/blob/dev/core/src/main/scala/spinal/core/Spinal.scala"
+
+[ecosystem.debug]
+level = 1
+how = "Scala names and bundle/area paths (io_in_0_payload_dest, pipeline_ctrl_1_down_OPCODE); enum *_string registers"
+note = """Names and hierarchy survive (names preserved 75% ring, 53% riscv), and enum-typed signals get companion \
+string registers that show the enum's names in any waveform viewer. No source-level debugger or type-aware viewer."""
+evidence = "build/riscv/spinalhdl/gen/Riscv.v; designs/riscv/results.json; https://spinalhdl.github.io/SpinalDoc-RTD/master/SpinalHDL/Data%20types/enum.html"
+
+[ecosystem.verification]
+level = 2
+how = "SpinalSim (Verilator, GHDL, Icarus, VCS, XSim); assert/assume/cover; SpinalFormal (FormalConfig.withBMC(n).doVerify via SymbiYosys)"
+note = """Scala testbenches with forks and sleeps, plus formal: SpinalFormal generates the SVA, runs SymbiYosys \
+(BMC, prove, cover) and reports failures in Scala. spinal.lib adds stream drivers, monitors and scoreboards."""
+evidence = "https://spinalhdl.github.io/SpinalDoc-RTD/master/SpinalHDL/Simulation/index.html; https://spinalhdl.github.io/SpinalDoc-RTD/master/SpinalHDL/Formal%20verification/index.html"
+
+[ecosystem.editor]
+level = 2
+how = "IntelliJ IDEA with the Scala plugin (recommended in the docs), or VS Code/VSCodium with Metals"
+note = """Host-language IDE support (completion, navigation, type errors). SpinalHDL-specific editor support is a \
+small highlighting extension (wxhenry.spinalhdl-highlight)."""
+evidence = "https://spinalhdl.github.io/SpinalDoc-RTD/master/SpinalHDL/Getting%20Started/Install%20and%20setup.html; https://scalameta.org/metals/"
+
+[ecosystem.errors]
+level = 1
+how = "Elaboration errors by category (WIDTH MISMATCH, NO DRIVER ON, LATCH DETECTED, CLOCK CROSSING VIOLATION) with the Scala frames that created the signal"
+note = """Tested: `WIDTH MISMATCH (4 bits <- 8 bits) on (toplevel/io_z ...) := (toplevel/io_a ...) at E.<init>(E.scala:10)`. \
+Clear and located (SpinalHDL reruns elaboration with stack capture to find the line), but buried in JVM stack \
+traces, with no suggested fixes."""
+evidence = "toolchains/spinalhdl/README.md; https://spinalhdl.github.io/SpinalDoc-RTD/master/SpinalHDL/Design%20errors/index.html"
+
+[ecosystem.libraries]
+level = 2
+how = "spinal.lib: Stream/Flow, FIFOs, CDC, AXI4/APB3/AHB/Wishbone/TileLink/BMB buses, UART/SPI/I2C/SDRAM/VGA/USB; VexRiscv, VexiiRiscv, NaxRiscv; SaxonSoc"
+note = """A rich standard library plus widely used RISC-V cores (VexRiscv has ~3.3k stars and is the core in LiteX \
+and many FPGA SoCs) and SoC generators, all in SpinalHDL."""
+evidence = "https://spinalhdl.github.io/SpinalDoc-RTD/master/SpinalHDL/Libraries/index.html; https://github.com/SpinalHDL/VexRiscv; https://github.com/SpinalHDL/VexiiRiscv"
+
+[ecosystem.docs]
+level = 2
+how = "SpinalDoc-RTD (reference, getting started, examples, pipeline API, simulation, formal); API Scaladoc; workshop"
+note = """A current reference with tutorials and worked examples; some newer APIs (the spinal.lib.misc.pipeline \
+gotchas in our README) are documented more thinly than the core."""
+evidence = "https://spinalhdl.github.io/SpinalDoc-RTD/master/index.html; https://github.com/SpinalHDL/SpinalDoc-RTD"
+
+[ecosystem.maintenance]
+level = 2
+how = "Led by Charles Papon (Dolu1990), with a core of regular contributors"
+note = """~278 commits from 19 authors in the past year (the lead ~a third of them), 163 contributors overall, and \
+about four releases a year (v1.15.0 2026-09-02; 1.15.1 on Maven Central). A large user community through VexRiscv \
+and LiteX, but the core still depends heavily on one maintainer."""
+evidence = "gh api repos/SpinalHDL/SpinalHDL (releases, commits since 2025-11-29, contributors)"
+
+[ecosystem.generated-code]
+level = 1
+how = "One Verilog module: bundles flattened (io_in_0_payload_dest), loop vals as _zz_ wires named for a consumer, enums as localparams, switch as case, Pipeline API plumbing (pipeline_ctrl_2_down_SRC1, when_CtrlLink_l226), // @ file lN comments"
+note = "From the same ring source as Chisel, SpinalHDL loses the loop's names: pkt.data becomes `_zz_io_out_0_payload` and exit `_zz_io_out_0_valid`. The riscv is better (case statements, Opcode_LOAD localparams, decoder_op, executer_alu) but carries `_zz__zz_pipeline_ctrl_1_down_IMM_3` chains and the Pipeline API's up/down/isValid/forgetOne wiring, and most locator comments point into Spinal's library (`// @ Misc.scala l258`); the riscv alone would be 2, the ring 1, so I took 1. Size (3.9-5.1x) and names preserved (53-75%) put it near Chisel, which is fair for the riscv only; naming loop vals in the source (setName) would fix the ring, and anonymSignalPrefix only renames the _zz_ wires."
+evidence = "build/ring/spinalhdl/gen/Ring.v, build/riscv/spinalhdl/gen/Riscv.v"

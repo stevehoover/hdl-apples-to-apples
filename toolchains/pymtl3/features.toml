@@ -1,0 +1,187 @@
+name = "PyMTL3"
+kind = "embedded"
+host = "Python"
+paradigms = ["rtl", "generator"]
+replication = ["host-loop"]
+links = { home = "https://github.com/pymtl/pymtl3", docs = "https://pymtl3.readthedocs.io", paper = "https://doi.org/10.1109/MM.2020.2997638" }
+
+[features.payload-generic]
+level = 1
+how = "class Ring(Component): def construct(s, PayloadType, n=4)"
+note = """The base ring qualifies (no variant): it's parameterized by a payload type, wrapped in its own \
+mk_bitstruct packet, and never names the payload's fields; a bitstruct payload (nested struct) translates too."""
+evidence = "designs/ring/pymtl3/ring.py"
+
+[features.timing-abstraction]
+level = 0
+note = """RTL registers are explicit (@update_ff). Function- and cycle-level models are more abstract, but they're \
+separate models for simulation, not translatable to Verilog."""
+
+[features.flow-control]
+level = 1
+how = "s.recv = [RecvIfcRTL(Packet) for _ in range(n)]"
+note = """The stdlib's val/rdy interfaces (RecvIfcRTL/SendIfcRTL) bundle the handshake, but RTL logic drives val/rdy \
+explicitly (method-based interfaces with guards exist only for cycle-level models)."""
+evidence = "designs/ring/pymtl3/ring.py"
+
+[features.declarations]
+level = 0
+how = "s.val = [Wire() for _ in range(n)] ... s.val[i] @= ..."
+note = "Wires are declared (with a type) in construct(), apart from the update blocks that drive them."
+evidence = "designs/ring/pymtl3/ring.py"
+
+[features.metaprogramming]
+level = 2
+note = "construct() is ordinary Python; only update-block bodies are restricted to the translatable subset."
+
+[features.type-safety]
+level = 2
+note = """Width mismatches (assignments, indices) are errors in both simulation and translation, with explicit \
+zext/sext/trunc; Python int literals are sized automatically."""
+evidence = "toolchains/pymtl3/README.md"
+
+[features.implicit-clock]
+level = 1
+how = "@update_ff ... <<= ;  if s.reset"
+note = "Every component has implicit clk/reset; update_ff blocks use clk implicitly, but reset behavior is written explicitly."
+evidence = "designs/ring/pymtl3/ring.py"
+
+[features.clock-gating]
+level = 0
+how = "@update_ff: if en: s.r <<= x; stdlib RegEn"
+note = "Enables are ordinary logic (stdlib RegEn wraps one); update_ff blocks always use the component's implicit clk."
+evidence = "https://github.com/pymtl/pymtl3/blob/master/pymtl3/stdlib/basic_rtl/registers.py"
+
+[features.native-sim]
+level = 2
+note = "PyMTL3's Python simulator runs the model directly; translated Verilog can also be imported back via Verilator."
+evidence = "https://pymtl3.readthedocs.io"
+
+[learning]
+base = "Python"
+base_relation = "embedded"
+vocabulary = { base = 41, new = 42 }
+grammar = { base = 22, new = 2 }
+grammar_items = [
+  "Update blocks: functions nested in construct() and decorated @update (combinational, assigning with @=) or @update_ff (sequential, assigning with <<=)",
+  "@bitstruct classes: class-body annotations declare a struct's fields (name: BitsN)",
+]
+concepts.base = [
+  "Classes: inheriting Component, construct() as the constructor hook, s as self, attributes",
+  "Nested functions as closures (update blocks capture s and parameters)",
+  "Decorators as functions that wrap functions (update blocks, bitstruct)",
+  "Lists and ranges (negative indices wrap)",
+  "Dicts (bitstruct fields)",
+  "Dynamic typing, with types as values (PayloadType parameters; mk_bits/mk_bitstruct create classes)",
+  "Operator overloading, including repurposed augmented assignment (@= <<= //=)",
+  "Modules and packages (pip, virtual environments)",
+]
+concepts.new = [
+  "Elaboration: construct() builds the component tree in Python; only update-block bodies are hardware (a translatable subset)",
+  "Update blocks: @update (combinational) vs @update_ff (sequential), scheduled from what they read and write",
+  "Modeling levels: function-, cycle- and register-transfer-level models of a component (only RTL translates)",
+  "Implicit clk/reset ports, with reset behavior written explicitly",
+  "Strict Bits widths, including index widths (zext/sext/trunc)",
+  "Structural connection (//=) vs behavioral assignment",
+  "Passes: elaborate, then apply passes (simulation, Verilog translation) configured by metadata",
+]
+days_scratch = 8
+days_base = 4
+note = """From Python, about 4 days: a small API and precise errors, but the docs are small and dated (last built \
+2022, for 3.1.14), so stdlib interfaces and translation metadata are learned from source and examples. From \
+scratch, about 8: mostly the Python subset, including closures and types as values."""
+counting = """Method: as for Chisel (toolchains/chisel/features.toml). vocabulary.new (42), from pymtl3's __all__ \
+and the stdlib's stream interfaces and basic_rtl: Component construct InPort OutPort Wire Interface reset (the \
+implicit port); Bits/BitsN bN mk_bits mk_bitstruct bitstruct clog2; update update_ff @= <<= //=; concat zext sext \
+trunc reduce_and reduce_or reduce_xor; RecvIfcRTL SendIfcRTL val rdy msg; RegisterFile raddr rdata waddr wdata \
+wen; elaborate set_metadata VerilogTranslationPass enable explicit_module_name apply. Conditionals are plain \
+Python; memories are lists of wires or a RegisterFile; CL/FL method ports are excluded. grammar.new (2): \
+grammar_items. Base, Python 3 (35 keywords): vocabulary.base (41): keywords (12): import from class def for in if \
+elif else True False assert (construct() and update blocks return nothing, and and/or/not don't apply to Bits); \
+symbols (3): = : @; operators (18): + - * // % ** == != < <= > >= & | ^ ~ << >>; library (8): range len enumerate \
+zip max sys.argv __name__ and self (spelled s by convention). grammar.base (22): import statements; class \
+definitions; function definitions (defaults, nested functions); decorators; assignment (tuple unpacking); \
+augmented assignment (the form @= <<= //= repurpose); annotated assignment; if/elif/else; for loops; assert; calls \
+(keyword arguments); attribute references; subscription and slicing; binary operators (one precedence table); \
+unary operators; list displays; dict displays; comprehensions and generator expressions; tuples; string literals; \
+numeric literals; indentation as the scoping rule."""
+sources = [
+  "https://pymtl3.readthedocs.io/en/latest/",
+  "https://github.com/pymtl/pymtl3",
+  "https://github.com/pymtl/pymtl3/blob/master/pymtl3/__init__.py",
+  "https://doi.org/10.1109/MM.2020.2997638",
+  "https://docs.python.org/3/reference/lexical_analysis.html#keywords",
+]
+
+[ecosystem]
+codegen = [
+  { option = "VerilogTranslationPass", effect = "SystemVerilog that keeps for loops, bitstructs as packed-struct typedefs and port lists as unpacked arrays, with each component's file and each update block's Python source and file:line as comments (always on)", used = true },
+  { option = "YosysTranslationPass", effect = "Output for Yosys's own front end: structs and port arrays flattened into per-field, per-element ports and wires (110 vs 50 generated lines for the ring)", used = false },
+  { option = "explicit_module_name / explicit_file_name metadata", effect = "Top module and file name instead of <Class>__<params> (the extension is .v regardless)", used = true },
+  { option = "no_synthesis, no_synthesis_no_clk, no_synthesis_no_reset metadata", effect = "Wraps a component, or its clk/reset connections, in `ifndef SYNTHESIS", used = false },
+]
+codegen_note = """Users of SystemVerilog tools use the default VerilogTranslationPass; YosysTranslationPass is for open \
+flows whose front end lacks SV structs and array ports (this repo's yosys-slang doesn't need it). The quoted-source \
+comments aren't counted by the metrics, so the current flow is fair as is."""
+
+[ecosystem.source-mapping]
+level = 1
+how = "// At <file>:<line> comments before each component and update block, quoting the block's Python source"
+note = """Comment locators for humans (the flow detects them), not read by tools: Verilator and lint messages cite the \
+.v file. Locations are per update block, not per statement, with absolute paths."""
+evidence = "build/ring/pymtl3/gen/ring.v; toolchains/pymtl3/README.md"
+
+[ecosystem.debug]
+level = 1
+how = "DefaultPassGroup(linetrace=True, textwave=True, vcdwave=...) on the native simulator"
+note = """The generated SV keeps source names, structs and loops, and line traces print each component's state and \
+interface transfers (bitstruct messages) per cycle; but those traces are hand-written per component and the VCD writer \
+flattens bitstructs, so taking the lower level."""
+evidence = "https://github.com/pymtl/pymtl3/tree/master/pymtl3/passes/tracing; build/ring/pymtl3/gen/ring.v"
+
+[ecosystem.verification]
+level = 1
+how = "pytest with PyMTL3's test sources/sinks and helpers, hypothesis strategies for Bits and bitstructs (property-based testing), and VerilatorImportPass to rerun the tests on the translated SV"
+note = """Strong testbench support, including random property-based tests and one test suite across Python and \
+Verilator simulation, but no assertion, formal or coverage tooling of its own."""
+evidence = "https://github.com/pymtl/pymtl3/tree/master/pymtl3/stdlib/test_utils; https://github.com/pymtl/pymtl3/blob/master/pymtl3/datatypes/strategies.py"
+
+[ecosystem.editor]
+level = 2
+how = "Python language servers (Pylance/Pyright, Jedi)"
+note = "Generic Python completion and navigation; no PyMTL3-specific tooling, and subset and width errors appear only at translation."
+evidence = "https://github.com/pymtl/pymtl3"
+
+[ecosystem.errors]
+level = 2
+how = "PyMTLTypeError and other translation errors: file, line and column with a caret under the code, and the cause"
+note = """Translation checks widths strictly (indices included) and explains each failure at the Python source; \
+elaboration errors are ordinary Python tracebacks."""
+evidence = "https://github.com/pymtl/pymtl3/blob/master/pymtl3/passes/rtlir/errors.py; toolchains/pymtl3/README.md"
+
+[ecosystem.libraries]
+level = 1
+how = "pymtl3.stdlib: registers, muxes, arbiters, crossbars, encoders, register files, queues, stream and val/rdy interfaces, memory models, test sources/sinks; pymtl3-net"
+note = """A standard library of common components (the register file reads without write-through), plus \
+pymtl3-net's network-on-chip generators (last released Jan 2022); no bus IP or processors."""
+evidence = "https://github.com/pymtl/pymtl3/tree/master/pymtl3/stdlib; https://github.com/cornell-brg/pymtl3-net"
+
+[ecosystem.docs]
+level = 0
+how = "pymtl3.readthedocs.io (installation, quick start, gate-level and RTL tutorials, partial reference); the README; the IEEE Micro 2020 paper"
+note = """Sparse: the Standard Library reference page is empty, the developer manual is "to be added", and the site is \
+built for 3.1.14, so the translatable subset's limits (no signed ops, index widths) are learned from errors and source."""
+evidence = "https://pymtl3.readthedocs.io/en/latest/; https://pymtl3.readthedocs.io/en/latest/ref/stdlib.html"
+
+[ecosystem.maintenance]
+level = 0
+how = "GitHub pymtl/pymtl3: 3.1.17 (Sep 2026, a version bump) after 3.1.16 (Nov 2023); 1 commit in the year to Nov 2026"
+note = """Effectively dormant: one maintainer (Christopher Batten) makes occasional fixes and releases, with little \
+change since 2023; it still installs and works on Python 3.12."""
+evidence = "https://github.com/pymtl/pymtl3/commits/master; https://pypi.org/project/pymtl3/#history"
+
+[ecosystem.generated-code]
+level = 2
+how = "One SV file: bitstructs as packed-struct typedefs, each update block an always_comb/always_ff with its Python quoted above, for loops kept, constants as __const__ localparams, hashed type and module names"
+note = "Structure and names survive closely (the ring's `always_comb begin : stops` with its for loop and `pkt[2'(i)].dest == 2'(i)`; the riscv's Decoded/Executed structs and named blocks), and the quoted Python makes review easy. It isn't hand-written quality: indices and constants are cast everywhere (`3'( __const__B )`, `[5'd7:5'd0]`), locals become `__tmpvar__access_word`, and types get hashed names (`Decoded__662da09dd2931fd3`, `RegisterFile__cf7325a12c1669d6`). Very compact (1.2-1.6x) with high names preserved (86-89%): size and names slightly flatter it relative to its casts and hashes."
+evidence = "build/ring/pymtl3/gen/ring.v, build/riscv/pymtl3/gen/riscv.v"

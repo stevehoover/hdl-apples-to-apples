@@ -1,0 +1,206 @@
+// core_jpeg's jpeg_input (../../../jpeg-input/SPEC.md) in Spade: the segment parser is a state enum whose body state
+// carries the bytes left and the byte's index; the frame header's fields are registers loaded by index. Outputs are
+// `inv` ports, driven with `set`. The jpeg-input design's (../../../jpeg-input/spade/), copied as a team reuses its
+// own modules: a sub-block of jpeg_core here, so it's `pub` without `no_mangle`, its interface and its outputs' wiring
+// are stitching (METRICS.md "Code tiers"), and the image mode is the `Mode` enum (here, where it's produced) instead
+// of a uint<2> (same encoding), as the later stages take it.
+
+// BEGIN-COMPONENT
+// BEGIN-CORE
+pub enum Mode { Monochrome, Ycbcr444, Ycbcr420, Unsupported }
+
+enum Segment { Skipped, Dqt, Dht, Sof, Sos }
+
+enum State {
+    Idle,                      // Waiting for SOI.
+    Markers,                   // Between segments.
+    LengthHigh{seg: Segment},  // The segment length's bytes.
+    LengthLow{seg: Segment},
+    Body{seg: Segment, left: uint<16>, idx: uint<6>},
+    Scan,                      // Entropy-coded data, until EOI.
+}
+
+// The segment a marker code starts, if any. Skipped: SOF2, DRI, RSTn, APPn and COM.
+fn segment(code: uint<8>) -> Option<Segment> {
+    match code {
+        0xdb => Some(Segment::Dqt),
+        0xc4 => Some(Segment::Dht),
+        0xc0 => Some(Segment::Sof),
+        0xda => Some(Segment::Sos),
+        _ => if code == 0xc2 || code == 0xdd || code == 0xfe || (code >= 0xd0 && code <= 0xd7) || code >> 4 == 0xe {
+            Some(Segment::Skipped)
+        } else {
+            None
+        },
+    }
+}
+
+// A 16-bit frame header field, as (high, low) bytes: loaded from header bytes `at` and `at + 1`.
+fn field16(f: (uint<8>, uint<8>), byte: Option<(uint<6>, uint<8>)>, at: uint<6>) -> (uint<8>, uint<8>) {
+    match byte {
+        Some((i, b)) => if i == at { (b, 0) } else if i == at +. 1 { (f.0, b) } else { f },
+        None => f,
+    }
+}
+
+// A frame component's sampling factors and quantization table, from header bytes `at` and `at + 1`.
+struct Component { factors: uint<8>, table: uint<2> }
+
+fn component(c: Component, byte: Option<(uint<6>, uint<8>)>, at: uint<6>) -> Component {
+    match byte {
+        Some((i, b)) => if i == at {
+            Component$(factors: b, table: c.table)
+        } else if i == at +. 1 {
+            Component$(factors: c.factors, table: trunc(b))
+        } else {
+            c
+        },
+        None => c,
+    }
+}
+
+// The chroma mode for the components (in this order).
+fn mode(count: uint<8>, y: Component, cb: Component, cr: Component) -> Mode {
+    if count == 1 {
+        Mode::Monochrome
+    } else if count == 3 && cb.factors == 0x11 && cr.factors == 0x11 {
+        match y.factors { 0x11 => Mode::Ycbcr444, 0x22 => Mode::Ycbcr420, _ => Mode::Unsupported }
+    } else {
+        Mode::Unsupported
+    }
+}
+
+// BEGIN-STITCH
+pub entity jpeg_input(
+    clk_i: clock,
+    rst_i: bool,
+    inport_valid_i: bool,
+    inport_data_i: [uint<8>; 4],
+    inport_strb_i: [bool; 4],
+    inport_last_i: bool,
+    dqt_cfg_accept_i: bool,
+    dht_cfg_accept_i: bool,
+    data_accept_i: bool,
+    inport_accept_o: inv bool,
+    img_start_o: inv bool,
+    img_end_o: inv bool,
+    img_width_o: inv uint<16>,
+    img_height_o: inv uint<16>,
+    img_mode_o: inv Mode,
+    img_dqt_table_y_o: inv uint<2>,
+    img_dqt_table_cb_o: inv uint<2>,
+    img_dqt_table_cr_o: inv uint<2>,
+    dqt_cfg_valid_o: inv bool,
+    dqt_cfg_data_o: inv uint<8>,
+    dqt_cfg_last_o: inv bool,
+    dht_cfg_valid_o: inv bool,
+    dht_cfg_data_o: inv uint<8>,
+    dht_cfg_last_o: inv bool,
+    data_valid_o: inv bool,
+    data_data_o: inv uint<8>,
+    data_last_o: inv bool,
+) {
+    // END-STITCH
+    // The input's bytes, one per cycle (a word with last ends at its first byte), and the one before.
+    decl take;
+    reg(clk_i) lane: uint<2> reset(rst_i: 0) = if !take { lane } else if inport_last_i { 0 } else { lane +. 1 };
+    let byte = if inport_strb_i[lane] { inport_data_i[lane] } else { 0 };
+    reg(clk_i) prev: uint<8> reset(rst_i: 0) = if !take { prev } else if inport_last_i { 0 } else { byte };
+    let marker = if prev == 0xff { Some(byte) } else { None };
+    let eoi = marker == Some(0xd9);
+
+    reg(clk_i) state reset(rst_i: State::Idle) = if take && inport_last_i {
+        State::Idle
+    } else {
+        match state {
+            State::Idle => if marker == Some(0xd8) { State::Markers } else { state },
+            State::Markers => match marker {
+                Some(0xd9) => State::Idle,
+                Some(code) => match segment(code) {
+                    Some(seg) => State::LengthHigh(seg),
+                    None => state,
+                },
+                None => state,
+            },
+            State::LengthHigh(seg) => if inport_valid_i { State::LengthLow(seg) } else { state },
+            // (Only the length's low byte counts.)
+            State::LengthLow(seg) => if inport_valid_i { State::Body$(seg, left: zext(byte) -. 2, idx: 0) } else { state },
+            State::Body$(seg, left, idx) => if !take {
+                state
+            } else if left > 1 {
+                State::Body$(seg, left: left -. 1, idx: idx +. 1)
+            } else {
+                match seg { Segment::Sos => State::Scan, _ => State::Markers }
+            },
+            State::Scan => if eoi { State::Idle } else { state },
+        }
+    };
+
+    // Each table segment's body is a stream; the scan's data (unstuffed) is another, without EOI's FF.
+    let (dqt, dht, scan, left) = match state {
+        State::Body$(seg: Segment::Dqt, left, idx: _) => (true, false, false, left),
+        State::Body$(seg: Segment::Dht, left, idx: _) => (false, true, false, left),
+        State::Scan => (false, false, true, 0),
+        _ => (false, false, false, 0),
+    };
+    let ready = (!dqt || dqt_cfg_accept_i) && (!dht || dht_cfg_accept_i) && (!scan || data_accept_i || marker == Some(0));
+    let take = inport_valid_i && ready;
+    set inport_accept_o = ready && (lane == 3 || inport_last_i);
+    set dqt_cfg_valid_o = dqt && inport_valid_i;
+    set dht_cfg_valid_o = dht && inport_valid_i;
+    set dqt_cfg_last_o = inport_last_i || left == 1;
+    set dht_cfg_last_o = inport_last_i || left == 1;
+    // The scan's data is a byte behind; last comes on its own, with EOI.
+    reg(clk_i) held: Option<uint<8>> reset(rst_i: None) = if inport_valid_i && data_accept_i {
+        if scan && marker != Some(0) && !eoi { Some(byte) } else { None }
+    } else if scan {
+        held
+    } else {
+        None
+    };
+    set data_valid_o = held.is_some() && inport_valid_i && !eoi;
+    set data_last_o = held.is_some() && inport_valid_i && eoi;
+
+    // The frame header (SOF0): its fields are cleared at the marker, then loaded by index (like the original's, even
+    // from a cycle without a valid byte).
+    let sof0 = marker == Some(0xc0);
+    let header_byte = match state {
+        State::Body$(seg: Segment::Sof, left: _, idx) => Some((idx, byte)),
+        _ => None,
+    };
+    let none = Component$(factors: 0, table: 0);
+    reg(clk_i) height reset(rst_i: (0, 0)) = if sof0 { (0, 0) } else { field16(height, header_byte, 1) };
+    reg(clk_i) width reset(rst_i: (0, 0)) = if sof0 { (0, 0) } else { field16(width, header_byte, 3) };
+    reg(clk_i) count reset(rst_i: 0) = match (sof0, header_byte) { (true, _) => 0, (false, Some((5, b))) => b, _ => count };
+    reg(clk_i) y reset(rst_i: none) = if sof0 { none } else { component(y, header_byte, 7) };
+    reg(clk_i) cb reset(rst_i: none) = if sof0 { none } else { component(cb, header_byte, 10) };
+    reg(clk_i) cr reset(rst_i: none) = if sof0 { none } else { component(cr, header_byte, 13) };
+    let header_end = match state {
+        State::Body$(seg: Segment::Sof, left, idx: _) => take && left <= 1 && !inport_last_i,
+        _ => false,
+    };
+    reg(clk_i) img_mode reset(rst_i: Mode::Unsupported) =
+        if sof0 { Mode::Unsupported } else if header_end { mode(count, y, cb, cr) } else { img_mode };
+
+    // An image starts at SOI and ends at EOI.
+    let soi = match state { State::Idle => marker == Some(0xd8), _ => false };
+    let sos = inport_valid_i && marker == Some(0xda);
+    reg(clk_i) started reset(rst_i: false) = if soi { true } else if sos { false } else { started };
+    reg(clk_i) ended reset(rst_i: true) = if soi { false } else if inport_valid_i && eoi { true } else { ended };
+    set img_end_o = ended || inport_valid_i && eoi;
+
+    // BEGIN-STITCH
+    set img_start_o = started;
+    set img_width_o = width.0 `concat` width.1;
+    set img_height_o = height.0 `concat` height.1;
+    set img_mode_o = img_mode;
+    set img_dqt_table_y_o = y.table;
+    set img_dqt_table_cb_o = cb.table;
+    set img_dqt_table_cr_o = cr.table;
+    set dqt_cfg_data_o = byte;
+    set dht_cfg_data_o = byte;
+    set data_data_o = held.unwrap_or_undef();
+    // END-STITCH
+    // END-CORE
+}
+// END-COMPONENT

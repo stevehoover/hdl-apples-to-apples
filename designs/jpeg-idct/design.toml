@@ -1,0 +1,5 @@
+# Flow settings (flow/compare.py config()): drop-in replacements for core_jpeg's two 1-D IDCT modules, measured
+# together through jpeg_idct_pair.sv.
+dropin = ["hosts/core_jpeg/src_v/jpeg_idct_x.v", "hosts/core_jpeg/src_v/jpeg_idct_y.v"]
+top = "jpeg_idct_pair"
+clock = "clk_i"

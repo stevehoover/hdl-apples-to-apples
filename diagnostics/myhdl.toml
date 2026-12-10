@@ -1,0 +1,77 @@
+[undefined]
+mutation = "ring.py line 33: `out.valid.next = valid and dest == i` -> `... = vaild and dest == i`"
+bug_line = 33
+stage = "compiler"
+cites = "source"
+reported_line = 33
+level = 2
+message = """
+myhdl.ConversionError: in file /tmp/diag/myhdl/undefined/src/ring.py, line 33:
+    Local variable may be referenced before assignment: vaild
+"""
+note = "Located and names `vaild`, but misdiagnoses it as a local used before assignment rather than an undefined name. Block elaboration accepts it; MyHDL's converter (its AST analysis of the generator) catches it, at the end of a ~20-frame traceback through its internals."
+
+[width]
+mutation = "ring.py line 41: `dn.dest.next = dest` -> `dn.dest.next = out.payload` (the 16-bit selected payload)"
+bug_line = 41
+stage = "lint"
+cites = "generated"
+level = 1
+message = """
+%Warning-WIDTHTRUNC: /tmp/diag/myhdl/width/out/gen/ring_dut.v:111:25: Operator ASSIGNDLY expects 2 bits on the Assign RHS, but Assign RHS's VARREF 'ring0_stop0_out_payload' generates 16 bits.
+                                                                    : ... note: In instance 'ring_dut'
+  111 |     ring0_stop0_dn_dest <= ring0_stop0_out_payload;
+      |                         ^~
+"""
+note = "The converter accepts it silently and emits a plain 2-bit <= 16-bit assignment. Not legal in MyHDL's semantics (in simulation, intbv bounds raise `ValueError: intbv value 100 >= maximum 4`), but the converter doesn't check. Verilator warns once per stop (4 WIDTHTRUNC; the unmutated design lints clean) in the generated Verilog, which has no `line directives, though the names (stop0_dn_dest, out_payload) map back recognizably."
+
+[syntax]
+mutation = "ring.py line 23: `valid.next = up.valid or inp.valid` over-indented by 4 spaces"
+bug_line = 23
+stage = "compiler"
+cites = "source"
+reported_line = 23
+level = 3
+message = """
+  File "/tmp/diag/myhdl/syntax/src/ring.py", line 23
+    valid.next = up.valid or inp.valid
+IndentationError: unexpected indent
+"""
+note = "Python's parser, before any MyHDL code runs. Instant."
+
+[paren]
+mutation = "ring.py line 33: `out.valid.next = valid and dest == i` -> `... = valid and (dest == i` (parentheses added, closing one removed)"
+bug_line = 33
+stage = "compiler"
+cites = "source"
+reported_line = 33
+level = 3
+message = """
+  File "/tmp/diag2/myhdl/paren/src/ring.py", line 33
+    out.valid.next = valid and (dest == i
+                               ^
+SyntaxError: '(' was never closed
+"""
+note = "Python's parser, pointing at the unclosed paren, before any MyHDL code runs. Instant."
+
+[multiple]
+mutation = "ring.py line 23 (inserted): `inp.ready.next = not up.valid` duplicated in the same @always_comb generator and edited to `inp.ready.next = not inp.valid`"
+bug_line = 23
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "Legal by MyHDL's semantics: within a generator, the last .next assignment wins. The converter emits both as blocking assignments in one always block (`ring0_stop0_inp_ready = (!ring0_stop0_up_valid);` then `= (!in_valid[0]);`), which Verilator -Wall (0 warnings, as unmutated) and Yosys's check accept."
+
+[loop]
+mutation = "ring.py line 35: `@always_seq(clk.posedge, reset=reset)` (valid_reg) -> `@always_comb` (dn.valid, which the next stop reads as up.valid, becomes this stop's current-cycle valid & not out.valid)"
+bug_line = 35
+stage = "lint"
+cites = "generated"
+level = 1
+message = """
+%Warning-UNOPTFLAT: /tmp/diag2/myhdl/loop/out/gen/ring_dut.v:59:6: Signal unoptimizable: Circular combinational logic: 'ring_dut.ring0_stop2_dn_valid'
+   59 | wire ring0_stop2_dn_valid;
+      |      ^~~~~~~~~~~~~~~~~~~~
+"""
+note = "MyHDL's converter reports nothing about the loop; its only warning, `ToVerilogWarning: Port is not used: reset` (citing MyHDL's own _toVerilog.py:300), is a side effect of removing the always_seq. Verilator's UNOPTFLAT follows an UNUSEDSIGNAL for `reset`, with an example path through the generated stop signals (no `line directives; the names, ring0_stop2_dn_valid, map back recognizably). Yosys `check -assert` also fails, with 3 logic loops through ring_dut.v lines."

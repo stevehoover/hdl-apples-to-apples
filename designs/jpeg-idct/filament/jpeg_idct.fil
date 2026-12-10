@@ -1,0 +1,271 @@
+// core_jpeg's 1-D IDCT (../SPEC.md) in Filament: one parameterized component, JpegIdct[IN_W, OUT_SHIFT,
+// TRANSPOSED], with the originals' port names, specialized into the host's two modules by parameter bindings.
+//
+// Reuse: Filament's reuse mechanism is the parameterized component, monomorphized by the compiler for each set of
+// parameter values; a parameterized top-level component gets its values from a bindings file (--bindings), so
+// jpeg_idct_x.toml and jpeg_idct_y.toml are the two specializations, each compiled to its own Verilog
+// (../../../toolchains/filament/build.sh). The three differences are parameters: IN_W, the coefficient ports'
+// width (sign-extended to 32 bits), OUT_SHIFT, the results' arithmetic right shift, and TRANSPOSED, a compile-time
+// `if` choosing the output index's bit order. adapter.sv names the clock and reset (Filament's are always clk and
+// reset) and the modules.
+//
+// Timing: a row's coefficients go in at 'G. The multipliers' operand registers hold between their uses, so they
+// carry state across invocations and, like the butterflies, results and output sequencing, are ContPrev registers
+// typed with no latency (as in this repo's other Filament designs); a held value isn't expressible in timeline types
+// (Register's hold is a static interval, loaded by its event, not by data). The products (Delay) are typed 'G+2,
+// and the input index meets them there through a ContPrev and two Delays, so the types check only the stages after
+// the operands. The image start acts on rows already in flight, so img_start_i and the outputs are typed at 'G+2
+// too: as the component recurs every cycle, a port's interval only says which invocation's stage reads or writes
+// it.
+// BEGIN-COMPONENT
+import "primitives/core.fil";
+
+// BEGIN-CORE
+// in == V.
+comp Is[W, V]<'G: 1>(in: ['G, 'G+1] W) -> (out: ['G, 'G+1] 1) where W > 0 {
+   value := new Const[W, V]<'G>();
+   eq := new Eq[W]<'G>(in, value.out);
+   out = eq.out;
+}
+
+// A register that loads in when en (0 after reset): its value before this cycle's load.
+comp Reg[W]<'G: 1>(en: ['G, 'G+1] 1, in: ['G, 'G+1] W) -> (out: ['G, 'G+1] W) where W > 0 {
+   d := new Mux[W]<'G>(en, in, r.prev);
+   r := new ContPrev[W, 1]<'G>(d.out);
+   out = r.prev;
+}
+
+// Reg, loading in0 when en0, or in1 when en1.
+comp Reg2[W]<'G: 1>(en0: ['G, 'G+1] 1, in0: ['G, 'G+1] W, en1: ['G, 'G+1] 1, in1: ['G, 'G+1] W) -> (
+   out: ['G, 'G+1] W,
+) where W > 0 {
+   en := new Or[1]<'G>(en0, en1);
+   d := new Mux[W]<'G>(en0, in0, in1);
+   r := new Reg[W]<'G>(en.out, d.out);
+   out = r.out;
+}
+
+// in{sel}: a tree of muxes, split on sel's MSB.
+comp Pick[W, K]<'G: 1>(sel: ['G, 'G+1] K, in[N]: ['G, 'G+1] W) -> (out: ['G, 'G+1] W) with {
+   let N = pow2(K);
+} where W > 0, K > 0 {
+   assume N == pow2(K);  // (Has the solver add pow2's facts, e.g. N == 2*pow2(K-1).)
+   msb := new Select[K, K-1]<'G>(sel);
+   if K == 1 {
+      m := new Mux[W]<'G>(msb.out, in{1}, in{0});
+      out = m.out;
+   } else {
+      let H = pow2(K-1);
+      rest := new Slice[K, K-2, 0]<'G>(sel);
+      lo := new Pick[W, K-1]<'G>(rest.out, in{0..H});
+      hi := new Pick[W, K-1]<'G>(rest.out, in{H..N});
+      m := new Mux[W]<'G>(msb.out, hi.out, lo.out);
+      out = m.out;
+   }
+}
+
+// A multiplier's constant by the input index (0, 1, 5, or else 3 and 4).
+comp Cos[V0, V1, V5, V34]<'G: 1>(at0: ['G, 'G+1] 1, at1: ['G, 'G+1] 1, at5: ['G, 'G+1] 1) -> (out: ['G, 'G+1] 32) {
+   c0 := new Const[32, V0]<'G>();
+   c1 := new Const[32, V1]<'G>();
+   c5 := new Const[32, V5]<'G>();
+   c34 := new Const[32, V34]<'G>();
+   m5 := new Mux[32]<'G>(at5, c5.out, c34.out);
+   m1 := new Mux[32]<'G>(at1, c1.out, m5.out);
+   m0 := new Mux[32]<'G>(at0, c0.out, m1.out);
+   out = m0.out;
+}
+
+// a * b, through operands registered when en (Reg: a cycle the type hides), product and result.
+comp Product<'G: 1>(en: ['G, 'G+1] 1, a: ['G, 'G+1] 32, b: ['G, 'G+1] 32) -> (out: ['G+2, 'G+3] 32) {
+   ra := new Reg[32]<'G>(en, a);
+   rb := new Reg[32]<'G>(en, b);
+   p := new MultComb[32]<'G>(ra.out, rb.out);
+   q := new Delay[32]<'G>(p.out);
+   r := new Delay[32]<'G+1>(q.out);
+   out = r.out;
+}
+
+// x * 181/256 (1/sqrt(2)), the quotient rounded toward zero (a signed division).
+comp InvSqrt2<'G: 1>(x: ['G, 'G+1] 32) -> (out: ['G, 'G+1] 32) {
+   k := new Const[32, 181]<'G>();
+   p := new MultComb[32]<'G>(x, k.out);
+   neg := new Select[32, 31]<'G>(p.out);
+   bias := new Const[32, 255]<'G>();
+   biased := new Add[32]<'G>(p.out, bias.out);
+   q := new Mux[32]<'G>(neg.out, biased.out, p.out);
+   eight := new Const[32, 8]<'G>();
+   s := new ArithShiftRight[32]<'G>(q.out, eight.out);
+   out = s.out;
+}
+
+// (a + b) and (a - b), shifted right by S.
+comp Butterfly[S]<'G: 1>(a: ['G, 'G+1] 32, b: ['G, 'G+1] 32) -> (sum: ['G, 'G+1] 32, diff: ['G, 'G+1] 32) {
+   shift := new Const[32, S]<'G>();
+   add := new Add[32]<'G>(a, b);
+   sub := new Sub[32]<'G>(a, b);
+   add_s := new ArithShiftRight[32]<'G>(add.out, shift.out);
+   sub_s := new ArithShiftRight[32]<'G>(sub.out, shift.out);
+   sum = add_s.out;
+   diff = sub_s.out;
+}
+// END-CORE
+
+#[toplevel]
+comp JpegIdct[IN_W, OUT_SHIFT, TRANSPOSED]<'G: 1>(
+   img_start_i: ['G+2, 'G+3] 1,
+   img_end_i: ['G, 'G+1] 1,
+   inport_valid_i: ['G, 'G+1] 1,
+   inport_data0_i: ['G, 'G+1] IN_W,
+   inport_data1_i: ['G, 'G+1] IN_W,
+   inport_data2_i: ['G, 'G+1] IN_W,
+   inport_data3_i: ['G, 'G+1] IN_W,
+   inport_idx_i: ['G, 'G+1] 3,
+) -> (
+   outport_valid_o: ['G+2, 'G+3] 1,
+   outport_data_o: ['G+2, 'G+3] 32,
+   outport_idx_o: ['G+2, 'G+3] 6,
+) where IN_W > 0, IN_W <= 32, TRANSPOSED < 2 {
+   // BEGIN-CORE
+   // Coefficients 0/1, 2/3, 4/5 and 6/7, four a cycle over a row's eight (the input index).
+   x0 := new SignExtend[IN_W, 32]<'G>(inport_data0_i);
+   x1 := new SignExtend[IN_W, 32]<'G>(inport_data1_i);
+   x2 := new SignExtend[IN_W, 32]<'G>(inport_data2_i);
+   x3 := new SignExtend[IN_W, 32]<'G>(inport_data3_i);
+   at0 := new Is[3, 0]<'G>(inport_idx_i);
+   at1 := new Is[3, 1]<'G>(inport_idx_i);
+   at2 := new Is[3, 2]<'G>(inport_idx_i);
+   at3 := new Is[3, 3]<'G>(inport_idx_i);
+   at4 := new Is[3, 4]<'G>(inport_idx_i);
+   at5 := new Is[3, 5]<'G>(inport_idx_i);
+
+   // The multipliers' operands, loaded for their products' uses: multipliers 0-1 at indexes 0, 1, 3, 4 and 5, 2-3
+   // at 1, 3 and 4, and 4 at 1 and 5. Multiplier 4's: c0 + c4, from index 0, and c0 - c4, from 2.
+   c04 := new Add[32]<'G>(x0.out, x2.out);
+   c0_4 := new Sub[32]<'G>(x0.out, x2.out);
+   i0 := new Reg2[32]<'G>(at0.out, c04.out, at2.out, c0_4.out);
+   at05 := new Or[1]<'G>(at0.out, at5.out);
+   at34 := new Or[1]<'G>(at3.out, at4.out);
+   at134 := new Or[1]<'G>(at1.out, at34.out);
+   at01345 := new Or[1]<'G>(at05.out, at134.out);
+   at15 := new Or[1]<'G>(at1.out, at5.out);
+   a0 := new Mux[32]<'G>(at05.out, x1.out, x0.out);
+   // cos(k pi/16) x 4096, k = 1..7: 4017, 3784, 3406, 2896, 2276, 1567, 799.
+   b0 := new Cos[3784, 4017, 1567, 799]<'G>(at0.out, at1.out, at5.out);
+   b1 := new Cos[1567, 799, 3784, 4017]<'G>(at0.out, at1.out, at5.out);
+   b2 := new Cos[3406, 2276, 3406, 3406]<'G>(at0.out, at1.out, at5.out);
+   b3 := new Cos[2276, 3406, 2276, 2276]<'G>(at0.out, at1.out, at5.out);
+   b4 := new Const[32, 2896]<'G>();
+   m0 := new Product<'G>(at01345.out, a0.out, b0.out);
+   m1 := new Product<'G>(at01345.out, x3.out, b1.out);
+   m2 := new Product<'G>(at134.out, x2.out, b2.out);
+   m3 := new Product<'G>(at134.out, x1.out, b3.out);
+   m4 := new Product<'G>(at15.out, i0.out, b4.out);
+   stage0 := new Concat[1, 3]<'G>(inport_valid_i, inport_idx_i);
+   stage1 := new ContPrev[4, 1]<'G>(stage0.out);
+   stage2 := new Delay[4]<'G>(stage1.prev);
+   stage3 := new Delay[4]<'G+1>(stage2.out);
+
+   // Butterflies, on the products and by the index of the input three cycles before.
+   step := new Slice[4, 2, 0]<'G+2>(stage3.out);
+   bundle at[8]: ['G+2, 'G+3] 1;
+   for k in 0..8 {
+      is := new Is[3, k]<'G+2>(step.out);
+      at{k} = is.out;
+   }
+   s01 := new Add[32]<'G+2>(m0.out, m1.out);
+   d01 := new Sub[32]<'G+2>(m0.out, m1.out);
+   s23 := new Add[32]<'G+2>(m2.out, m3.out);
+   d23 := new Sub[32]<'G+2>(m2.out, m3.out);
+   d0123 := new Add[32]<'G+2>(d01.out, d23.out);
+   t0_3 := new Add[32]<'G+2>(t0.out, t3.out);
+   t0_t3 := new Sub[32]<'G+2>(t0.out, t3.out);
+   at24 := new Or[1]<'G+2>(at{2}, at{4});
+   t0_d := new Mux[32]<'G+2>(at{2}, t0_3.out, d01.out);
+   t0 := new Reg2[32]<'G+2>(at{1}, m4.out, at24.out, t0_d.out);
+   at25 := new Or[1]<'G+2>(at{2}, at{5});
+   t3_d := new Mux[32]<'G+2>(at{2}, t0_t3.out, d01.out);
+   t3 := new Reg2[32]<'G+2>(at{0}, s01.out, at25.out, t3_d.out);
+   t4 := new Reg2[32]<'G+2>(at{3}, d0123.out, at{5}, m4.out);
+   s5_d := new InvSqrt2<'G+2>(t6_5.out);
+   s5 := new Reg2[32]<'G+2>(at{4}, d23.out, at{7}, s5_d.out);
+   s6_d := new InvSqrt2<'G+2>(t5_6.out);
+   s6 := new Reg2[32]<'G+2>(at{1}, s23.out, at{7}, s6_d.out);
+   s7 := new Reg[32]<'G+2>(at{1}, s01.out);
+   s6_7 := new Add[32]<'G+2>(s6.out, s7.out);
+   t7 := new Reg[32]<'G+2>(at{2}, s6_7.out);
+   t0_s5 := new Sub[32]<'G+2>(t0.out, s5.out);
+   t5 := new Reg[32]<'G+2>(at{5}, t0_s5.out);
+   s7_s6 := new Sub[32]<'G+2>(s7.out, s6.out);
+   t6 := new Reg[32]<'G+2>(at{5}, s7_s6.out);
+   t4_3 := new Add[32]<'G+2>(t4.out, t3.out);
+   t1 := new Reg[32]<'G+2>(at{6}, t4_3.out);
+   t4_t3 := new Sub[32]<'G+2>(t4.out, t3.out);
+   t2 := new Reg[32]<'G+2>(at{6}, t4_t3.out);
+   t6_t5 := new Sub[32]<'G+2>(t6.out, t5.out);
+   t6_5 := new Reg[32]<'G+2>(at{6}, t6_t5.out);
+   t5_6_d := new Add[32]<'G+2>(t5.out, t6.out);
+   t5_6 := new Reg[32]<'G+2>(at{6}, t5_6_d.out);
+
+   // Results, a cycle later (a register whose cycle the type hides): four after index 3, four after 7.
+   stage4 := new ContPrev[4, 1]<'G+2>(stage3.out);
+   valid4 := new Select[4, 3]<'G+2>(stage4.prev);
+   step4 := new Slice[4, 2, 0]<'G+2>(stage4.prev);
+   is3 := new Is[3, 3]<'G+2>(step4.out);
+   is6 := new Is[3, 6]<'G+2>(step4.out);
+   is7 := new Is[3, 7]<'G+2>(step4.out);
+   res3 := new And[1]<'G+2>(valid4.out, is3.out);
+   res6 := new And[1]<'G+2>(valid4.out, is6.out);
+   res7 := new And[1]<'G+2>(valid4.out, is7.out);
+   e07 := new Butterfly[OUT_SHIFT]<'G+2>(t0.out, t7.out);
+   e34 := new Butterfly[OUT_SHIFT]<'G+2>(t3.out, t4.out);
+   o25 := new Butterfly[OUT_SHIFT]<'G+2>(t2.out, s5.out);
+   o16 := new Butterfly[OUT_SHIFT]<'G+2>(t1.out, s6.out);
+   bundle result[8]: ['G+2, 'G+3] 32;
+   r0 := new Reg[32]<'G+2>(res3.out, e07.sum);
+   r1 := new Reg[32]<'G+2>(res7.out, o16.sum);
+   r2 := new Reg[32]<'G+2>(res7.out, o25.sum);
+   r3 := new Reg[32]<'G+2>(res3.out, e34.sum);
+   r4 := new Reg[32]<'G+2>(res3.out, e34.diff);
+   r5 := new Reg[32]<'G+2>(res7.out, o25.diff);
+   r6 := new Reg[32]<'G+2>(res7.out, o16.diff);
+   r7_next := new Reg[32]<'G+2>(res3.out, e07.diff);  // Until the previous row's result 7 has been output.
+   r7 := new Reg[32]<'G+2>(res6.out, r7_next.out);
+   result{0} = r0.out;
+   result{1} = r1.out;
+   result{2} = r2.out;
+   result{3} = r3.out;
+   result{4} = r4.out;
+   result{5} = r5.out;
+   result{6} = r6.out;
+   result{7} = r7.out;
+
+   // Output: a result a cycle, seven cycles after the results' step; an image start clears the sequencing.
+   zero7 := new Const[7, 0]<'G+2>();
+   zero6 := new Const[6, 0]<'G+2>();
+   one6 := new Const[6, 1]<'G+2>();
+   pending := new ContPrev[7, 1]<'G+2>(pending_d.out);
+   older := new Slice[7, 5, 0]<'G+2>(pending.prev);
+   shifted := new Concat[6, 1]<'G+2>(older.out, valid4.out);
+   pending_d := new Mux[7]<'G+2>(img_start_i, zero7.out, shifted.out);
+   valid := new Select[7, 6]<'G+2>(pending.prev);
+   ptr := new ContPrev[6, 1]<'G+2>(ptr_d.out);
+   ptr_inc := new Add[6]<'G+2>(ptr.prev, one6.out);
+   ptr_next := new Mux[6]<'G+2>(valid.out, ptr_inc.out, ptr.prev);
+   ptr_d := new Mux[6]<'G+2>(img_start_i, zero6.out, ptr_next.out);
+   col := new Slice[6, 2, 0]<'G+2>(ptr.prev);
+   data := new Pick[32, 3]<'G+2>(col.out, result{0..8});
+   // END-CORE
+   outport_valid_o = valid.out;
+   outport_data_o = data.out;
+   // BEGIN-CORE
+   if TRANSPOSED == 1 {
+      row := new Slice[6, 5, 3]<'G+2>(ptr.prev);
+      transposed := new Concat[3, 3]<'G+2>(col.out, row.out);
+      outport_idx_o = transposed.out;
+   } else {
+      outport_idx_o = ptr.prev;
+   }
+   // END-CORE
+}
+// END-COMPONENT

@@ -1,0 +1,11 @@
+# Flow settings (flow/compare.py config()): a drop-in replacement for core_jpeg's 2-D IDCT, jpeg_idct, and its whole
+# subtree (replaces: left out of the host; the implementation provides whatever it uses).
+dropin = "hosts/core_jpeg/src_v/jpeg_idct.v"
+replaces = [
+    "hosts/core_jpeg/src_v/jpeg_idct_ram.v", "hosts/core_jpeg/src_v/jpeg_idct_ram_dp.v",
+    "hosts/core_jpeg/src_v/jpeg_idct_x.v", "hosts/core_jpeg/src_v/jpeg_idct_y.v",
+    "hosts/core_jpeg/src_v/jpeg_idct_transpose.v", "hosts/core_jpeg/src_v/jpeg_idct_transpose_ram.v",
+    "hosts/core_jpeg/src_v/jpeg_idct_fifo.v",
+]
+clock = "clk_i"
+memories = true  # (The original's RAMs are dual-port arrays written from two processes: see flow/compare.py SLANG_MEM.)

@@ -1,0 +1,74 @@
+// The ring (../SPEC.md) in Pyrope, low-power (@low-power): each stop holds the ring register it reads, and the
+// register's packet fields are clocked by a gated clock, `Clock(clock_pin=clock, enable=...)`, that runs only when the
+// upstream stop forwards a packet. (Per-register clocks need separate registers, not a register array, hence a stop
+// module instantiated per stop, the registers living downstream of the logic that writes them.) clock_gate.v binds
+// the gates to sky130's clock-gate cell (see toolchains/pyrope/README.md).
+
+// BEGIN-COMPONENT
+comptime const N = 4   // Stops.
+comptime const W = 16  // Data width.
+
+mod stop(clock:Clock, id:Unsigned(bits=std.clog2(N)), in_valid:Bool, in_dest:Unsigned(bits=std.clog2(N)),
+         in_data:Unsigned(bits=W), up_next:Bool, up_next_dest:Unsigned(bits=std.clog2(N)),
+         up_next_data:Unsigned(bits=W))
+    -> (in_ready:Bool@[0], out_valid:Bool@[0], out_data:Unsigned(bits=W)@[0],
+        fwd:Bool@[0], fwd_dest:Unsigned(bits=std.clog2(N))@[0], fwd_data:Unsigned(bits=W)@[0]) {
+  // BEGIN-CORE
+  // Written by the upstream stop (up_next*), for this one.
+  const gclk = Clock(clock_pin=clock, enable=up_next)
+  reg up_valid:Bool:[clock_pin=clock] = false
+  reg up_dest:Unsigned(bits=std.clog2(N)):[clock_pin=gclk] = nil
+  reg up_data:Unsigned(bits=W):[clock_pin=gclk] = nil
+  const valid = up_valid or in_valid
+  const dest = if up_valid { up_dest } else { in_dest }
+  const data = if up_valid { up_data } else { in_data }
+  const exit = valid and dest == id
+  in_ready = not up_valid
+  fwd = valid and not exit
+  // (Writes after the reads: a reg read after its write gives the new value.)
+  up_valid = up_next
+  up_dest = up_next_dest
+  up_data = up_next_data
+  // END-CORE
+  out_valid = exit
+  out_data = data
+  fwd_dest = dest
+  fwd_data = data
+}
+
+pub mod ring(in_valid:[N]Bool, in_dest:[N]Unsigned(bits=std.clog2(N)), in_data:[N]Unsigned(bits=W))
+    -> (in_ready:[N]Bool@[0], out_valid:[N]Bool@[0], out_data:[N]Unsigned(bits=W)@[0]) {
+  // BEGIN-CORE
+  // The ring: each stop forwards to the next, the last (through wires, which may be read before they're driven) to
+  // the first.
+  wire last:Bool = nil
+  wire last_dest:Unsigned(bits=std.clog2(N)) = nil
+  wire last_data:Unsigned(bits=W) = nil
+  mut fwd = last
+  mut fwd_dest = last_dest
+  mut fwd_data = last_data
+  for i in 0..<N {
+    const s = stop(id=i, in_valid=in_valid[i], in_dest=in_dest[i], in_data=in_data[i],
+                   up_next=fwd, up_next_dest=fwd_dest, up_next_data=fwd_data)
+    fwd = s.fwd
+    fwd_dest = s.fwd_dest
+    fwd_data = s.fwd_data
+    // END-CORE
+    in_ready[i] = s.in_ready
+    out_valid[i] = s.out_valid
+    out_data[i] = s.out_data
+    // BEGIN-CORE
+  }
+  last = fwd
+  last_dest = fwd_dest
+  last_data = fwd_data
+  // END-CORE
+}
+// END-COMPONENT
+
+// The testbench's module. Its Clock and Reset ports replace the minted `clock`/`reset`, so it passes them on by name.
+pub mod ring_dut(clk:Clock, reset:Reset, in_valid:[N]Bool, in_dest:[N]Unsigned(bits=std.clog2(N)),
+                 in_data:[N]Unsigned(bits=W))
+    -> (in_ready:[N]Bool@[0], out_valid:[N]Bool@[0], out_data:[N]Unsigned(bits=W)@[0]) {
+  (in_ready, out_valid, out_data) = ring(clock=clk, reset=reset, in_valid, in_dest, in_data)
+}

@@ -1,0 +1,175 @@
+// The UART (../SPEC.md, variant @sequential) in Silice algorithms: each direction is an autorun algorithm that
+// sequences a frame with `while` loops and a subroutine, beside its FIFO. Control flow costs cycles of its own
+// (entering a loop, calling and returning), so an algorithm can't count ticks itself without losing those that
+// fall in such cycles; it waits instead for the tick at which a free-running timebase, the uart's always block
+// (prescaler, a 4-bit count of ticks, and the rxd synchronizer), reads a given value: 16 ticks after the frame's
+// first, whatever the code did in between. The FIFOs are always blocks too (storage; Silice has no FIFO library).
+
+// BEGIN-COMPONENT
+// An 8-entry FIFO, as wide as `din`. `push` is ignored when full and `pop` when empty; decisions use the state at
+// the start of the cycle. The outputs are combinational: `output(!)` skips Silice's combinational-loop check,
+// which otherwise reports a false loop through the instance.
+unit fifo(
+  input  uint1 push, input auto din, input uint1 pop,
+  output(!) uint1 full, output(!) uint1 empty, output(!) sameas(din) dout
+) {
+  // BEGIN-CORE
+  uint$widthof('din')$ entries[8] = uninitialized;
+  uint4 wr = 0;  // Write and read pointers, with a wrap bit to tell full from empty.
+  uint4 rd = 0;
+  always {
+    full  = wr == {~rd[3,1], rd[0,3]};
+    empty = wr == rd;
+    dout  = entries[rd[0,3]];
+    if (push & ~full) {
+      entries[wr[0,3]] = din;
+      wr = wr + 1;
+    }
+    if (pop & ~empty) {
+      rd = rd + 1;
+    }
+  }
+  // END-CORE
+}
+
+// The transmitter: the oldest byte of its FIFO, as a frame, each bit for 16 ticks.
+unit uart_tx(
+  input  uint4 data_bits, input uint2 parity, input uint1 stop_bits, input uint1 tick, input uint4 ticks,
+  input  uint1 tx_valid, input uint9 tx_data, output! uint1 tx_ready,
+  output uint1 txd = 1
+) {
+  // BEGIN-CORE
+  uint1 pop = 0;
+  uint1 full = uninitialized;  uint1 empty = uninitialized;  uint9 next = uninitialized;
+  fifo q(push <: tx_valid, din <: tx_data, pop <: pop, full :> full, empty :> empty, dout :> next);
+  tx_ready := ~full;
+  pop      := 0;
+
+  algorithm <autorun> {
+    while (1) {
+      while (empty | ~tick) {}  // Idle, until a tick finds a byte.
+      uint4  at    = ticks;
+      uint9  data  = next & ((1 << data_bits) - 1);
+      uint13 frame = ((parity == 0 ? 13h1fff : {12hfff, ^data ^ (parity == 2)}) << (data_bits + 1)) | {data, 1b0};
+      uint4  n     = data_bits + (parity != 0) + stop_bits + 2;
+      pop = 1;
+      while (n != 0) {
+        txd   = frame[0,1];
+        frame = frame >> 1;
+        n     = n - 1;
+        while (~tick | ticks != at) {}  // The bit's 16 ticks.
+      }
+    }
+  }
+  // END-CORE
+}
+
+// The receiver: frames from the synchronized line, each bit the majority of its samples 7-9, into its FIFO as
+// {framing_error, parity_error, data}.
+unit uart_rx(
+  input  uint4 data_bits, input uint2 parity, input uint1 tick, input uint4 ticks, input uint1 line,
+  output! uint1 rx_valid, output! uint11 rx_head, input uint1 rx_ready,
+  output uint1 rx_overrun = 0
+) {
+  // BEGIN-CORE
+  uint1  push = 0;
+  uint11 frame = uninitialized;
+  uint1  full = uninitialized;  uint1 empty = uninitialized;
+  fifo q(push <: push, din <: frame, pop <: rx_ready, full :> full, empty :> empty, dout :> rx_head);
+  rx_valid   := ~empty;
+  push       := 0;
+  rx_overrun := 0;
+
+  algorithm <autorun> {
+    // The next bit's value: the majority of the line at the tick at which `ticks` reads `at` (its sample 9) and
+    // the two before.
+    subroutine bit(input uint4 at, output uint1 v, reads tick, reads ticks, reads line) {
+      uint2 last = 0;
+      while (~tick | ticks != at) {
+        if (tick) {
+          last = {last[0,1], line};
+        }
+      }
+      v = (last[0,1] & last[1,1]) | (line & (last[0,1] | last[1,1]));
+    }
+
+    uint1 v = uninitialized;
+    while (1) {
+      while (line | ~tick) {}  // Idle, until a tick finds the line low: sample 0 of a start bit.
+      uint4 at = ticks + 9;
+      (v) <- bit <- (at);
+      if (~v) {  // (Else a glitch.)
+        uint9 data = 0;
+        uint4 i    = 0;
+        while (i != data_bits) {
+          (v) <- bit <- (at);
+          data = {v, data[1,8]};
+          i    = i + 1;
+        }
+        uint1 perr = 0;
+        if (parity != 0) {
+          (v) <- bit <- (at);
+          perr = v ^ ^data ^ (parity == 2);
+        }
+        (v) <- bit <- (at);  // The first stop bit: the frame is complete.
+        frame      = {~v, perr, data >> (9 - data_bits)};
+        push       = 1;
+        rx_overrun = full;
+      }
+    }
+  }
+  // END-CORE
+}
+
+unit uart(
+  input  uint16 divisor, input uint4 data_bits, input uint2 parity, input uint1 stop_bits,
+  input  uint1 tx_valid, input uint9 tx_data, output! uint1 tx_ready,
+  output uint1 txd,
+  input  uint1 rxd,
+  output! uint1 rx_valid, output! uint9 rx_data, output! uint1 rx_parity_error, output! uint1 rx_framing_error,
+  input  uint1 rx_ready,
+  output uint1 rx_overrun
+) {
+  // BEGIN-CORE
+  // The timebase: a tick every `divisor` cycles, counted (mod 16); and rxd, synchronized.
+  uint16 prescaler = 0;
+  uint1  tick = uninitialized;
+  uint4  ticks = 0;
+  uint1  rxd1 = 1;
+  uint1  line = 1;
+  uint11 rx_head = uninitialized;
+  uart_tx tx(data_bits <: data_bits, parity <: parity, stop_bits <: stop_bits, tick <: tick, ticks <: ticks,
+             tx_valid <: tx_valid, tx_data <: tx_data, tx_ready :> tx_ready, txd :> txd);
+  uart_rx rx(data_bits <: data_bits, parity <: parity, tick <: tick, ticks <: ticks, line <: line,
+             rx_valid :> rx_valid, rx_head :> rx_head, rx_ready <: rx_ready, rx_overrun :> rx_overrun);
+  always {
+    tick      = prescaler == divisor - 1;
+    prescaler = tick ? 0 : prescaler + 1;
+    ticks     = ticks + tick;
+    line      = rxd1;
+    rxd1      = rxd;
+    // END-CORE
+    rx_data          = rx_head[0,9];
+    rx_parity_error  = rx_head[9,1];
+    rx_framing_error = rx_head[10,1];
+    // BEGIN-CORE
+  }
+  // END-CORE
+}
+// END-COMPONENT
+
+// The testbench's module: the host framework (uart_dut.framework.v) makes main's ports matching these pins its own.
+$$pin.divisor = 16 pin.data_bits = 4 pin.parity = 2 pin.stop_bits = 1 pin.tx_valid = 1 pin.tx_data = 9
+$$pin.tx_ready = 1 pin.txd = 1 pin.rxd = 1 pin.rx_valid = 1 pin.rx_data = 9 pin.rx_parity_error = 1
+$$pin.rx_framing_error = 1 pin.rx_ready = 1 pin.rx_overrun = 1
+unit main(
+  input  uint16 divisor, input uint4 data_bits, input uint2 parity, input uint1 stop_bits,
+  input  uint1 tx_valid, input uint9 tx_data, output! uint1 tx_ready,
+  output uint1 txd,
+  input  uint1 rxd,
+  output! uint1 rx_valid, output! uint9 rx_data, output! uint1 rx_parity_error, output! uint1 rx_framing_error,
+  input  uint1 rx_ready,
+  output uint1 rx_overrun
+) {
+  uart u(<:auto:>);
+}

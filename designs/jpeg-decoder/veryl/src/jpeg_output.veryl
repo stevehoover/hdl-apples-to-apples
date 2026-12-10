@@ -1,0 +1,363 @@
+// core_jpeg's jpeg_output (../../../jpeg-output/SPEC.md) in Veryl: the decoder's output stage. The 2-D IDCT's samples (each block's
+// 64 in column order, with the block's id: its kind and position) are written by position into three block buffers,
+// Y, Cb and Cr (jpeg_output_buffer: a RAM, a level count and a one-sample output stage), and each Y block's id into a
+// FIFO (the standard library's $std::fifo). Once a block is buffered in all three (4:2:0: a whole MCU), its pixels
+// are read out one per cycle in raster order (in 4:2:0, each chroma sample for a 2x2 of pixels), converted to RGB and
+// registered as the output, with their coordinates from the id. The buffer's interface and the instantiations are
+// the stitching. Behavior is the original's, quirks included (noted "Original:"); reset clears only control state.
+// The jpeg-output design's (../../../jpeg-output/veryl/), copied as a team reuses its own modules: only the code-tier
+// markers differ, as it's a sub-block of jpeg_core here (its interface and its outputs' wiring are stitching:
+// METRICS.md "Code tiers").
+// BEGIN-COMPONENT
+// BEGIN-CORE
+// A block buffer: a RAM of BLOCKS 64-sample blocks, each sample written at its position in the block that the write
+// count has reached, and read out in order (raster order; for 4:2:0 chroma, an MCU's pixels in turn) through an
+// output stage: the RAM's registered read and a skid register, which keeps a sample offered but not taken.
+// BEGIN-STITCH
+module jpeg_output_buffer #(
+    param BLOCKS: u32 = 8,
+    param CHROMA: bit = 0,
+) (
+    clk_i      : input  clock    ,
+    rst_i      : input  reset    ,
+    flush_i    : input  logic    , // (An image start.)
+    upsample_i : input  logic    , // 4:2:0 chroma read order (and levels in pixels).
+    push_i     : input  logic    ,
+    push_idx_i : input  logic<6> , // The sample's position in its block.
+    push_data_i: input  logic<32>,
+    pop_i      : input  logic    ,
+    data_o     : output logic<32>, // The next sample (or, if there's none, the RAM's last read).
+    level_o    : output logic<32>, // Samples written and not yet popped (4:2:0 chroma: pixels, four per sample).
+) {
+    // END-STITCH
+    const AW       : u32                     = $clog2(BLOCKS * 64);
+    var   ram      : logic<32> [BLOCKS * 64];
+    var   wr_ptr   : logic<AW>              ;
+    var   rd_ptr   : logic<AW>              ;
+    var   rd_data  : logic<32>              ;
+    var   skid_data: logic<32>              ;
+    var   rd_valid : logic                  ;
+    var   skid     : logic                  ;
+    let   valid    : logic                   = rd_valid || skid;
+
+    // The level: 32 bits, as the original's, since after an image's last pixel a 4:2:0 chroma level grows unbounded.
+    always_ff {
+        if_reset {
+            level_o = 0;
+        } else if flush_i {
+            level_o = 0;
+        } else if push_i || pop_i && valid {
+            level_o = level_o + (if push_i ? (if upsample_i ? 4 : 1) : 0) - (pop_i && valid);
+        }
+    }
+
+    // A read is taken (the address advances) when there's a sample to read and the output stage is free or being
+    // popped. (Original: a chroma buffer reads while its level counts more than one sample, including the one in its
+    // output stage; the Y buffer while its write count is ahead of its reads.)
+    let read_ok: logic = if CHROMA ? level_o >: 1 : wr_ptr != rd_ptr;
+    let advance: logic = read_ok && (!valid || pop_i);
+
+    // 4:2:0 chroma: pixel p of an MCU (in Y block p[7:6], row p[5:3], column p[2:0]) reads row {p[7], p[5:4]} and
+    // column {p[6], p[2:1]} of the chroma block in slot `mcu`, which advances every 256 pixels. up_addr holds the
+    // next read's position. (Original: a flush doesn't clear it, so an image's first read can use the last's.)
+    function chroma_pos (
+        p: input logic<8>,
+    ) -> logic<6> {
+        return {p[7], p[5:4], p[6], p[2:1]};
+    }
+    var pix    : logic<8>     ;
+    var mcu    : logic<AW - 6>;
+    var up_addr: logic<6>     ;
+    always_ff {
+        if_reset {
+            wr_ptr = 0;
+            rd_ptr = 0;
+            pix    = 0;
+            mcu    = 0;
+        } else if flush_i {
+            wr_ptr = 0;
+            rd_ptr = 0;
+            pix    = 0;
+            mcu    = 0;
+        } else {
+            if push_i {
+                wr_ptr += 1;
+            }
+            if advance {
+                rd_ptr += 1;
+                pix    += 1;
+                if pix == 255 {
+                    mcu += 1;
+                }
+            }
+        }
+    }
+    always_ff {
+        if_reset {
+            up_addr = 0;
+        } else if advance {
+            up_addr = chroma_pos(pix + 1);
+        }
+    }
+
+    // The RAM: written whenever a sample comes (a flush doesn't stop it), and read every cycle, registered. (Original:
+    // the read isn't held, and a pop with no sample shows it.)
+    let rd_addr: logic<AW> = if upsample_i ? {mcu, up_addr} : rd_ptr;
+    always_ff {
+        if push_i {
+            ram[{wr_ptr[AW - 1:6], push_idx_i}] = push_data_i;
+        }
+        rd_data = ram[rd_addr];
+    }
+
+    // The output stage: the sample read (if a read was taken), or the skid register's, which takes a read sample that
+    // isn't popped and holds it until it is.
+    always_ff {
+        if_reset {
+            rd_valid = 0;
+            skid     = 0;
+        } else if flush_i {
+            rd_valid = 0;
+            skid     = 0;
+        } else {
+            rd_valid = advance;
+            skid     = valid && !pop_i;
+        }
+    }
+    always_ff {
+        if rd_valid && !skid && !pop_i {
+            skid_data = rd_data;
+        }
+    }
+    assign data_o = if skid ? skid_data : rd_data;
+}
+
+// BEGIN-STITCH
+module jpeg_output (
+    clk_i            : input  clock    ,
+    rst_i            : input  reset    ,
+    img_start_i      : input  logic    ,
+    img_end_i        : input  logic    ,
+    img_width_i      : input  logic<16>,
+    img_height_i     : input  logic<16>,
+    img_mode_i       : input  logic<2> ,
+    inport_valid_i   : input  logic    ,
+    inport_data_i    : input  logic<32>,
+    inport_idx_i     : input  logic<6> ,
+    inport_id_i      : input  logic<32>,
+    outport_accept_i : input  logic    ,
+    inport_accept_o  : output logic    ,
+    outport_valid_o  : output logic    ,
+    outport_width_o  : output logic<16>,
+    outport_height_o : output logic<16>,
+    outport_pixel_x_o: output logic<16>,
+    outport_pixel_y_o: output logic<16>,
+    outport_pixel_r_o: output logic<8> ,
+    outport_pixel_g_o: output logic<8> ,
+    outport_pixel_b_o: output logic<8> ,
+    idle_o           : output logic    ,
+) {
+    // END-STITCH
+    enum Mode: logic<2> {
+        Monochrome,
+        Ycbcr444,
+        Ycbcr420,
+        Unsupported,
+    }
+    enum Kind: logic<2> {
+        Y,
+        Cb,
+        Cr,
+        Eoi, // The blocks after an image's last.
+    }
+    struct BlockId {
+        kind: Kind     ,
+        y   : logic<14>, // The block's position, in blocks.
+        x   : logic<16>,
+    }
+
+    // Samples go to their kind's buffer, end-of-image blocks' to all three; each Y block's id, with its first sample,
+    // to the FIFO.
+    let in_id   : BlockId = inport_id_i;
+    let push_y  : logic   = inport_valid_i && (inside in_id.kind {Kind::Y, Kind::Eoi});
+    let push_cb : logic   = inport_valid_i && (inside in_id.kind {Kind::Cb, Kind::Eoi});
+    let push_cr : logic   = inport_valid_i && (inside in_id.kind {Kind::Cr, Kind::Eoi});
+    let push_id : logic   = push_y && inport_idx_i == 0;
+    let upsample: logic   = img_mode_i == Mode::Ycbcr420;
+
+    // Read-out: a block's 64 pixels (pix), one per cycle that the output register is free, from when it's buffered
+    // (4:2:0: its whole MCU, for the first of the MCU's four Y blocks, counted by quad). (Original: an unsupported
+    // mode waits as 4:2:0 does.)
+    var active: logic   ;
+    var pix   : logic<6>;
+    var quad  : logic<2>;
+    let pop   : logic    = active && (!outport_valid_o || outport_accept_i);
+    let pop_id: logic    = pop && pix == 63;
+
+    // BEGIN-STITCH
+    var y_data   : logic  <32>;
+    var cb_data  : logic  <32>;
+    var cr_data  : logic  <32>;
+    var y_level  : logic  <32>;
+    var cb_level : logic  <32>;
+    var cr_level : logic  <32>;
+    var ids_empty: logic      ;
+    var id       : BlockId    ; // The oldest Y block's: the one being output.
+    inst u_y: jpeg_output_buffer #(
+        BLOCKS: 8,
+    ) (
+        clk_i                     ,
+        rst_i                     ,
+        flush_i    : img_start_i  ,
+        upsample_i : 0            ,
+        push_i     : push_y       ,
+        push_idx_i : inport_idx_i ,
+        push_data_i: inport_data_i,
+        pop_i      : pop          ,
+        data_o     : y_data       ,
+        level_o    : y_level      ,
+    );
+    inst u_cb: jpeg_output_buffer #(
+        BLOCKS: 4,
+        CHROMA: 1,
+    ) (
+        clk_i                     ,
+        rst_i                     ,
+        flush_i    : img_start_i  ,
+        upsample_i : upsample     ,
+        push_i     : push_cb      ,
+        push_idx_i : inport_idx_i ,
+        push_data_i: inport_data_i,
+        pop_i      : pop          ,
+        data_o     : cb_data      ,
+        level_o    : cb_level     ,
+    );
+    inst u_cr: jpeg_output_buffer #(
+        BLOCKS: 4,
+        CHROMA: 1,
+    ) (
+        clk_i                     ,
+        rst_i                     ,
+        flush_i    : img_start_i  ,
+        upsample_i : upsample     ,
+        push_i     : push_cr      ,
+        push_idx_i : inport_idx_i ,
+        push_data_i: inport_data_i,
+        pop_i      : pop          ,
+        data_o     : cr_data      ,
+        level_o    : cr_level     ,
+    );
+    // Its head read combinationally from its counter and memory; pushes when full dropped. (It would write a push
+    // during a clear, which the original's flush blocks. Its head when empty differs from the original's: after a
+    // pop empties it, the id popped, not the next slot.)
+    inst u_ids: $std::fifo #(
+        TYPE       : BlockId,
+        DEPTH      : 8      ,
+        FLAG_FF_OUT: false  ,
+        DATA_FF_OUT: false  ,
+    ) (
+        i_clk        : clk_i                  ,
+        i_rst        : rst_i                  ,
+        i_clear      : img_start_i            ,
+        o_empty      : ids_empty              ,
+        o_almost_full: _                      ,
+        o_full       : _                      ,
+        o_word_count : _                      ,
+        i_push       : push_id && !img_start_i,
+        i_data       : in_id                  ,
+        i_pop        : pop_id                 ,
+        o_data       : id                     ,
+    );
+    // END-STITCH
+
+    // Blocks are taken while there's room for two more Y blocks and a chroma block's worth of 4:2:0 pixels, and always
+    // once idle. (Original: the Cr level stands for both chroma buffers'.)
+    assign inport_accept_o = (y_level <= 384 && cr_level <= 128) || idle_o;
+
+    always_ff {
+        if_reset {
+            active = 0;
+            pix    = 0;
+            quad   = 0;
+        } else if img_start_i {
+            active = 0;
+            pix    = 0;
+            quad   = 0;
+        } else if !active {
+            case img_mode_i {
+                Mode::Monochrome: active = y_level >= 64;
+                Mode::Ycbcr444  : active = y_level >= 64 && cb_level >= 64 && cr_level >= 64;
+                default         : active = quad != 0 || (y_level >= 256 && cb_level >= 256 && cr_level >= 256);
+            }
+        } else if pop {
+            pix += 1;
+            if pix == 63 {
+                active = 0;
+                if upsample {
+                    quad += 1;
+                }
+            }
+        }
+    }
+
+    // Color conversion (JFIF YCbCr to RGB, coefficients in 1/4096ths; samples are centered on 0), saturated.
+    function saturate (
+        v: input signed logic<32>,
+    ) -> logic<8> {
+        return if v <: 0 ? 0 : if v >: 255 ? 255 : v[7:0];
+    }
+    let luma: signed logic<32> = 128 + y_data;
+    let cb  : signed logic<32> = cb_data;
+    let cr  : signed logic<32> = cr_data;
+    var r   : signed logic<32>;
+    var g   : signed logic<32>;
+    var b   : signed logic<32>;
+    always_comb {
+        if img_mode_i == Mode::Monochrome {
+            r = luma;
+            g = luma;
+            b = luma;
+        } else {
+            r = luma + ((cr * 5743) >>> 12); // 1.402 Cr
+            g = luma - ((cb * 1410) >>> 12) - ((cr * 2925) >>> 12); // 0.34414 Cb, 0.71414 Cr
+            b = luma + ((cb * 7258) >>> 12); // 1.772 Cb
+        }
+    }
+
+    // The output pixel, registered as it's popped (at its block's position x 8, plus its column and row), valid
+    // unless it's an end-of-image block's.
+    always_ff {
+        if_reset {
+            outport_valid_o = 0;
+        } else if !outport_valid_o || outport_accept_i {
+            outport_valid_o = active && id.kind != Kind::Eoi;
+        }
+    }
+    always_ff {
+        if pop {
+            outport_pixel_x_o = {id.x[12:0], pix[2:0]};
+            outport_pixel_y_o = {id.y[12:0], pix[5:3]};
+            outport_pixel_r_o = saturate(r);
+            outport_pixel_g_o = saturate(g);
+            outport_pixel_b_o = saturate(b);
+        }
+    }
+
+    // Idle from reset, and from when an end-of-image block is the oldest, until the next image.
+    always_ff {
+        if_reset {
+            idle_o = 1;
+        } else if img_start_i {
+            idle_o = 0;
+        } else if !ids_empty && id.kind == Kind::Eoi {
+            idle_o = 1;
+        }
+    }
+
+    // BEGIN-STITCH
+    assign outport_width_o  = img_width_i;
+    assign outport_height_o = img_height_i;
+    // END-STITCH
+    // END-CORE
+}
+// END-COMPONENT

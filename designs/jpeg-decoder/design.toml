@@ -1,0 +1,6 @@
+# Flow settings (flow/compare.py config()): a drop-in replacement for core_jpeg's whole decoder, jpeg_core; the
+# implementation provides every module it uses (none of the host's files are compiled).
+dropin = "hosts/core_jpeg/src_v/jpeg_core.v"
+whole = true
+clock = "clk_i"
+memories = true  # (Its RAMs are dual-port arrays written from two processes: see flow/compare.py SLANG_MEM.)

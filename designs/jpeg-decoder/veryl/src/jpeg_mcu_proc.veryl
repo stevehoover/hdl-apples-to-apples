@@ -1,0 +1,175 @@
+// core_jpeg's jpeg_mcu_proc: Huffman decoding of the scan, block by block, from the bit buffer. A block starts when
+// the dequantizer has space for it; then for each code: fetch (the bit buffer's next 32 bits), look the code up in its
+// table (jpeg_dht, a cycle), and output its coefficient, popping the code and the coefficient's bits. The first code
+// is the DC difference from the component's previous DC; the rest are AC coefficients after runs of zeros, to the end
+// of the block. jpeg_mcu_id gives each block's id; after the image's last block, end-of-image blocks follow.
+// BEGIN-COMPONENT
+// BEGIN-CORE
+// BEGIN-STITCH
+module jpeg_mcu_proc (
+    clk_i              : input  clock    ,
+    rst_i              : input  reset    ,
+    img_start_i        : input  logic    ,
+    img_end_i          : input  logic    ,
+    img_width_i        : input  logic<16>,
+    img_mode_i         : input  logic<2> ,
+    inport_valid_i     : input  logic    , // The bit buffer's next 32 bits.
+    inport_data_i      : input  logic<32>,
+    lookup_valid_i     : input  logic    ,
+    lookup_width_i     : input  logic<5> ,
+    lookup_value_i     : input  logic<8> ,
+    outport_blk_space_i: input  logic    ,
+    inport_pop_o       : output logic<6> , // Bits consumed.
+    lookup_req_o       : output logic    ,
+    lookup_table_o     : output logic<2> , // {chrominance, AC}.
+    lookup_input_o     : output logic<16>,
+    outport_valid_o    : output logic    , // A coefficient,
+    outport_data_o     : output logic<16>,
+    outport_idx_o      : output logic<6> , // at its position in zig-zag order,
+    outport_id_o       : output logic<32>, // of this block.
+    outport_eob_o      : output logic    , // The block ends.
+) {
+    // END-STITCH
+    enum State: logic<3> {
+        Idle,
+        Fetch,
+        Lookup,
+        Output,
+        EndBlock,
+        EndImage,
+    }
+    var state    : State   ;
+    var start    : logic   ; // A block starts;
+    var first    : logic   ; // its first code (the DC's) is next.
+    var coeff_idx: logic<7>; // The next coefficient's (64 at the block's end; at most 79).
+
+    // BEGIN-STITCH
+    var end_of_image: logic;
+    inst u_id: jpeg_mcu_id (
+        clk_i                                     ,
+        rst_i                                     ,
+        img_start_i                               ,
+        img_end_i                                 ,
+        img_width_i                               ,
+        img_mode_i                                ,
+        start_of_block_i: start                   ,
+        end_of_block_i  : state == State::EndBlock,
+        block_id_o      : outport_id_o            ,
+        end_of_image_o  : end_of_image            ,
+    );
+    // END-STITCH
+    let kind: logic<2> = outport_id_o[31:30]; // Y, Cb, Cr or end of image.
+
+    // The sequence: a block's codes, or after the image's last block, end-of-image blocks (until the image ends).
+    assign start = state == State::Idle && outport_blk_space_i && (end_of_image || inport_valid_i);
+    always_ff {
+        if_reset {
+            state = State::Idle;
+        } else if img_start_i {
+            state = State::Idle;
+        } else {
+            case state {
+                State::Idle    : if start {
+                    state = if end_of_image ? State::EndImage : State::Fetch;
+                }
+                State::Fetch   : if coeff_idx >= 63 {
+                    state = State::EndBlock;
+                } else if inport_valid_i {
+                    state = State::Lookup;
+                }
+                State::Lookup  : if lookup_valid_i {
+                    state = State::Output;
+                }
+                State::Output  : state = State::Fetch;
+                State::EndBlock: state = State::Idle;
+                State::EndImage: if !img_end_i {
+                    state = State::Idle;
+                }
+                default        : {}
+            }
+        }
+    }
+    always_ff {
+        if_reset {
+            first = 1;
+        } else if state == State::Idle {
+            first = 1;
+        } else if state == State::Output {
+            first = 0;
+        }
+    }
+
+    // The lookup: the code's length and symbol (run of zeros [7:4], coefficient size in bits [3:0]), and the 16 bits
+    // after the code.
+    var width : logic<5> ;
+    var symbol: logic<8> ;
+    var rest  : logic<16>;
+    always_ff {
+        if state == State::Lookup && lookup_valid_i {
+            width  = lookup_width_i;
+            symbol = lookup_value_i;
+            rest   = (inport_data_i >> (16 - lookup_width_i)) as 16;
+        }
+    }
+    let size: logic<4> = symbol[3:0];
+    assign lookup_req_o   = state == State::Fetch && inport_valid_i;
+    assign lookup_table_o = {kind != 0, !first};
+    assign lookup_input_o = inport_data_i[31:16];
+    assign inport_pop_o   = if state == State::Output ? (width + size) as 6 : 0;
+
+    // The coefficient: its size's bits, sign-extended as T.81 F.2.2.1's EXTEND does (a leading 0 is negative); a DC
+    // coefficient's added to its component's previous DC (reset at each image's start).
+    function extend (
+        v: input logic<16>,
+        n: input logic<4> ,
+    ) -> logic<16> {
+        return if n != 0 && !v[(n - 1) as 4] ? v - (16'd1 << n) + 1 : v;
+    }
+    var coeff  : logic<16>    ;
+    var dc     : logic<16>    ;
+    var dc_pred: logic<16> [3];
+    let value  : logic<16>     = extend(rest >> (16 - size), size) + (if coeff_idx == 0 ? dc_pred[kind] : 16'd0);
+    always_ff {
+        if state == State::Output {
+            coeff = value;
+        }
+        if state == State::Output && coeff_idx == 0 {
+            dc = value;
+        }
+        if img_start_i {
+            dc_pred = '{0, 0, 0};
+        } else if state == State::EndBlock {
+            dc_pred[kind] = dc;
+        }
+    }
+
+    // The coefficient index: a step per code after the DC's, plus an AC code's run of zeros (ZRL, F0: 15 and its own
+    // step), or to 64 at an end of block (EOB, 00).
+    always_ff {
+        if_reset {
+            coeff_idx = 0;
+        } else if img_start_i || state == State::EndBlock {
+            coeff_idx = 0;
+        } else if state == State::Fetch && !first && inport_valid_i {
+            coeff_idx += 1;
+        } else if state == State::Output && coeff_idx != 0 {
+            coeff_idx = if symbol == 0 ? 64 : coeff_idx + symbol[7:4];
+        }
+    }
+
+    // Output, the cycle after Output (an EOB code's: not valid), or each cycle of an end-of-image block.
+    var push: logic;
+    always_ff {
+        if_reset {
+            push = 0;
+        } else {
+            push = state == State::Output || state == State::EndImage;
+        }
+    }
+    assign outport_valid_o = push && coeff_idx <: 64;
+    assign outport_data_o  = coeff;
+    assign outport_idx_o   = coeff_idx[5:0];
+    assign outport_eob_o   = state == State::EndBlock || state == State::EndImage && push;
+    // END-CORE
+}
+// END-COMPONENT

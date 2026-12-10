@@ -1,0 +1,157 @@
+// core_jpeg's jpeg_input (../SPEC.md) in Silice: one always block over the input's bytes, with the parser's state,
+// the segment being read and its bytes left. The host framework (jpeg_input.framework.v) makes the `main` unit's
+// ports the module's, under their own names, and its clock and reset clk_i and rst_i. Registered outputs (`output`)
+// are the module's registers; immediate ones (`output!`), its logic.
+
+// BEGIN-COMPONENT
+// BEGIN-CORE
+// Parser states (Idle: waiting for SOI; Scan: entropy-coded data) and segments.
+$$Idle, Markers, LengthHigh, LengthLow, Body, Scan = 0, 1, 2, 3, 4, 5
+$$Skipped, Dqt, Dht, Sof, Sos = 0, 1, 2, 3, 4
+// END-CORE
+
+unit main(
+  input  uint1  inport_valid_i, input uint32 inport_data_i, input uint4 inport_strb_i, input uint1 inport_last_i,
+  input  uint1  dqt_cfg_accept_i, input uint1 dht_cfg_accept_i, input uint1 data_accept_i,
+  output! uint1 inport_accept_o,
+  output uint1  img_start_o = 0, output! uint1 img_end_o,
+  output uint16 img_width_o = 0, output uint16 img_height_o = 0, output uint2 img_mode_o = 3,
+  output uint2  img_dqt_table_y_o = 0, output uint2 img_dqt_table_cb_o = 0, output uint2 img_dqt_table_cr_o = 0,
+  output! uint1 dqt_cfg_valid_o, output! uint8 dqt_cfg_data_o, output! uint1 dqt_cfg_last_o,
+  output! uint1 dht_cfg_valid_o, output! uint8 dht_cfg_data_o, output! uint1 dht_cfg_last_o,
+  output! uint1 data_valid_o, output uint8 data_data_o = uninitialized, output! uint1 data_last_o
+) {
+  // BEGIN-CORE
+  uint2  lane  = 0;  // The input word's byte.
+  uint8  prev  = 0;  // The byte before.
+  uint3  state = $Idle$;
+  uint3  seg   = $Skipped$;
+  uint16 left  = 0;  // The segment body's bytes left (only the length's low byte counts).
+  uint6  idx   = 0;  // The body byte's index.
+  uint1  held  = 0;  // data_data_o holds a scan byte.
+  uint1  ended = 1;
+  // The frame header's fields that set the mode.
+  uint8  components = 0;
+  uint8  y_factors = 0;
+  uint8  cb_factors = 0;
+  uint8  cr_factors = 0;
+
+  always {
+    // This cycle's byte (a word with last ends at its first byte), from the registers' values at its start.
+    uint8 byte    = inport_strb_i[lane, 1] ? inport_data_i[{lane, 3b0}, 8] : 0;
+    uint1 marker  = prev == 8hff;  // byte is a marker's code.
+    uint1 eoi     = marker & (byte == 8hd9);
+    uint1 stuffed     = marker & (byte == 0);
+    uint1 in_body = state == $Body$;
+    uint1 in_scan = state == $Scan$;
+    uint1 to_dqt  = in_body & (seg == $Dqt$);
+    uint1 to_dht  = in_body & (seg == $Dht$);
+    uint1 ready   = (~to_dqt | dqt_cfg_accept_i) & (~to_dht | dht_cfg_accept_i) & (~in_scan | data_accept_i | stuffed);
+    uint1 take    = inport_valid_i & ready;
+    uint1 body_end = in_body & take & (left <= 1);
+
+    // Segment bodies are streams: DQT and DHT tables, and the scan's data (unstuffed), a byte behind, whose last
+    // comes on its own, with EOI.
+    inport_accept_o = ready & ((lane == 3) | inport_last_i);
+    dqt_cfg_valid_o = to_dqt & inport_valid_i;
+    dht_cfg_valid_o = to_dht & inport_valid_i;
+    dqt_cfg_last_o  = inport_last_i | (left == 1);
+    dht_cfg_last_o  = inport_last_i | (left == 1);
+    data_valid_o    = held & inport_valid_i & ~eoi;
+    data_last_o     = held & inport_valid_i & eoi;
+    if (inport_valid_i & data_accept_i) {
+      held        = in_scan & ~stuffed & ~eoi;
+      data_data_o = byte;
+    } else {
+      if (~in_scan) { held = 0; }
+    }
+
+    // The frame header (SOF0): cleared at the marker, then loaded from the segment by index (as in the original, at
+    // every cycle in the body, the byte valid or not).
+    if (marker & (byte == 8hc0)) {
+      img_height_o = 0;  img_width_o = 0;  img_mode_o = 3;  components = 0;
+      y_factors = 0;  cb_factors = 0;  cr_factors = 0;
+      img_dqt_table_y_o = 0;  img_dqt_table_cb_o = 0;  img_dqt_table_cr_o = 0;
+    } else {
+      if (in_body & (seg == $Sof$)) {
+        if (body_end & ~inport_last_i) {
+          uint1 sub11 = (components == 3) & (cb_factors == 8h11) & (cr_factors == 8h11);
+          img_mode_o = (components == 1) ? 0 : (sub11 & (y_factors == 8h11)) ? 1 : (sub11 & (y_factors == 8h22)) ? 2 : 3;
+        }
+        switch (idx) {
+          case 1:  { img_height_o = {byte, 8b0}; }
+          case 2:  { img_height_o[0, 8] = byte; }
+          case 3:  { img_width_o = {byte, 8b0}; }
+          case 4:  { img_width_o[0, 8] = byte; }
+          case 5:  { components = byte; }
+          case 7:  { y_factors = byte; }
+          case 8:  { img_dqt_table_y_o = byte[0, 2]; }
+          case 10: { cb_factors = byte; }
+          case 11: { img_dqt_table_cb_o = byte[0, 2]; }
+          case 13: { cr_factors = byte; }
+          case 14: { img_dqt_table_cr_o = byte[0, 2]; }
+          default: { }
+        }
+      }
+    }
+
+    // An image starts at SOI and ends at EOI.
+    uint1 soi = (state == $Idle$) & marker & (byte == 8hd8);
+    img_end_o = ended | (inport_valid_i & eoi);
+    if (soi) {
+      ended = 0;
+    } else {
+      if (inport_valid_i & eoi) { ended = 1; }
+    }
+    if (inport_valid_i & marker & (byte == 8hda)) {
+      img_start_o = 0;
+    } else {
+      if (soi) { img_start_o = 1; }
+    }
+
+    // The parser. A marker opens a segment it knows (skipped: SOF2, DRI, RSTn, APPn and COM).
+    uint3 opened = (byte == 8hdb) ? $Dqt$ : (byte == 8hc4) ? $Dht$ : (byte == 8hc0) ? $Sof$ : (byte == 8hda) ? $Sos$
+                 : $Skipped$;
+    uint1 opens  = (opened != $Skipped$) | (byte == 8hc2) | (byte == 8hdd) | (byte == 8hfe)
+                 | ((byte >= 8hd0) & (byte <= 8hd7)) | (byte[4, 4] == 4he);
+    switch (state) {
+      case $Idle$: {
+        if (soi) { state = $Markers$; }
+      }
+      case $Markers$: {
+        if (eoi) {
+          state = $Idle$;
+        } else {
+          if (marker & opens) { state = $LengthHigh$; seg = opened; }
+        }
+      }
+      case $LengthHigh$: {
+        if (inport_valid_i) { state = $LengthLow$; }
+      }
+      case $LengthLow$: {
+        if (inport_valid_i) {
+          state = $Body$;
+          left  = byte - 2;
+          idx   = 0;
+        }
+      }
+      case $Body$: {
+        if (body_end) { state = (seg == $Sos$) ? $Scan$ : $Markers$; }
+        if (take) { left = left - 1;  idx = idx + 1; }
+      }
+      case $Scan$: {
+        if (eoi) { state = $Idle$; }
+      }
+      default: { }
+    }
+    if (take) {
+      lane = inport_last_i ? 0 : lane + 1;
+      prev = inport_last_i ? 0 : byte;
+      if (inport_last_i) { state = $Idle$; }
+    }
+    // END-CORE
+    dqt_cfg_data_o = byte;
+    dht_cfg_data_o = byte;
+  }
+}
+// END-COMPONENT

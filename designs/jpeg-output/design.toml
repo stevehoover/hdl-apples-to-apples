@@ -1,0 +1,7 @@
+# Flow settings (flow/compare.py config()): a drop-in replacement for core_jpeg's jpeg_output and its subtree (its
+# Y and chroma buffers and its FIFO, whose files are left out of the host).
+dropin = "hosts/core_jpeg/src_v/jpeg_output.v"
+replaces = ["hosts/core_jpeg/src_v/jpeg_output_y_ram.v", "hosts/core_jpeg/src_v/jpeg_output_cx_ram.v",
+            "hosts/core_jpeg/src_v/jpeg_output_fifo.v"]
+clock = "clk_i"
+memories = true  # (Its RAMs are dual-port arrays written from two processes: see flow/compare.py SLANG_MEM.)

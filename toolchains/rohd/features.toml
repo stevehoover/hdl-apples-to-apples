@@ -1,0 +1,228 @@
+name = "ROHD"
+kind = "embedded"
+host = "Dart"
+paradigms = ["generator"]
+replication = ["host-loop"]
+links = { home = "https://intel.github.io/rohd-website/", repo = "https://github.com/intel/rohd" }
+
+[features.payload-generic]
+level = 1
+how = "class Ring<T extends Logic> over ReadyValidInterface<Packet<T>>; payload cloned from a prototype"
+note = """The ring declares a payload type parameter (as ROHD-HCL's interfaces do), but it is only for Dart's static \
+typing: at elaboration the ring clones whatever Logic/LogicStructure prototype the interfaces carry, so a structure \
+payload with added fields flows through unedited. Taken as Explicit since the idiom declares T."""
+evidence = "designs/ring/rohd@generic/ring.dart"
+
+[features.timing-abstraction]
+level = 2
+how = "Pipeline(clk, stages: [(p) => [...], (p) => [...]]) with p.get(signal)"
+note = """Core ROHD's Pipeline places logic in stage lambdas and inserts the flops for every signal used across \
+stages (with per-stage stalls); retiming means moving statements between stages. It is a library construct with \
+Conditional-only stage bodies; plain designs (like the ring) place flops manually. Not exercised by the ring."""
+evidence = "https://intel.github.io/rohd-website/docs/pipelines/"
+
+[features.flow-control]
+level = 1
+how = "rohd_hcl ReadyValidInterface<T> (ready/valid/data, accepted), ValidOnlyInterface<T>"
+note = """ROHD-HCL's interfaces pair a typed payload with valid/ready (and carry declared timing contracts checked \
+at composition); the handshake logic itself is ordinary signals."""
+evidence = "designs/ring/rohd/ring.dart"
+
+[features.declarations]
+level = 1
+how = "final pkt = mux(...); feedback: final r = Logic(name: 'r'); r <= flop(clk, d)"
+note = """Combinational values are introduced at definition with widths inferred (final x = a & b), but a signal \
+read before it's driven (the ring registers, any feedback) must be created first and driven later with <=, and \
+ports state their widths."""
+evidence = "designs/ring/rohd/ring.dart"
+
+[features.metaprogramming]
+level = 2
+how = "Dart (loops, classes, generics, dart:io) builds the netlist; Module constructors are ordinary code"
+note = "Elaboration is a Dart program run to completion before simulation or SystemVerilog generation."
+evidence = "designs/ring/rohd/ring.dart"
+
+[features.type-safety]
+level = 1
+how = "PortWidthMismatchException / SignalWidthMismatchException at elaboration; zeroExtend/signExtend/getRange"
+note = """Width mismatches between signals (<=, &, +, eq, mux) are elaboration errors and conversions are explicit, \
+but integer constants are silently truncated (a.eq(5) on a 2-bit a compares with 1), and Logic has no \
+signedness."""
+evidence = "toolchains/rohd/README.md"
+
+[features.implicit-clock]
+level = 0
+how = "flop(clk, d, reset: reset); Sequential(clk, [...], reset: reset)"
+note = "Every flop or Sequential block names its clock (and reset); there's no default domain."
+evidence = "designs/ring/rohd/ring.dart"
+
+[features.clock-gating]
+level = 1
+how = "flop(ClockGate(clk, enable: en, controlIntf: gating).gatedClk, x) (rohd_hcl)"
+note = """ROHD-HCL's ClockGate is a gated-clock component, with a control interface (override, presence) whose \
+gatedClockGenerator hook binds the gate to a cell; its default (clk & a negedge flop of the enable) isn't an ICG."""
+evidence = "designs/ring/rohd@low-power/ring.dart"
+
+[features.native-sim]
+level = 2
+how = "Simulator.run(); signal.inject(v); await clk.nextPosedge; dumpWaves()"
+note = """ROHD's event-driven simulator runs the design in Dart (with VCD output and the rohd_vf testbench \
+framework); SimCompare cross-checks it against Icarus on the generated SV."""
+evidence = "https://intel.github.io/rohd-website/docs/simulator/"
+
+[learning]
+base = "Dart"
+base_relation = "embedded"
+vocabulary = { base = 68, new = 72 }
+grammar = { base = 33, new = 5 }
+grammar_items = [
+  "Conditional blocks: Combinational([...]) and Sequential(clk, [...]) take lists of conditionals: x < v assignments and the forms below",
+  "If(c, then: [...], orElse: [...])",
+  "If.block([Iff(c, [...]), ElseIf(c, [...]), Else([...])]): a conditional chain",
+  "Case(x, [CaseItem(v, [...]), ...], defaultItem: [...])",
+  "FiniteStateMachine(clk, reset, initial, [State(s, events: {c: next}, actions: [...]), ...])",
+]
+concepts.base = [
+  "Classes, constructors and inheritance from library classes (Module, LogicStructure, Interface)",
+  "Static typing with inference (final, const, var)",
+  "Sound null safety: nullable types (T?), ?? and late",
+  "Generics (List<Logic>, interfaces parameterized by tag types)",
+  "Lists and iterables (List.generate, map/toList)",
+  "Functions as values and closures (e.g. naming callbacks)",
+  "Getters and overriding (@override clone)",
+  "Enums (FSM states)",
+  "async/await and Futures (build())",
+  "Operators as methods (and == as object identity, hence eq)",
+  "Libraries and packages (pub, pubspec.yaml)",
+]
+concepts.new = [
+  "Elaboration: Dart constructors build a netlist of Modules and Logic; Dart values vs Logic; await build() before simulation or generation",
+  "Signals as netlist objects driven once with <=; feedback needs the signal created before it's driven",
+  "Port discipline: logic inside a Module must use the signal addInput/addOutput returns, not the outside one",
+  "Conditional blocks (Combinational/Sequential) with procedural semantics vs connections",
+  "Strict widths (exceptions at elaboration), but integer constants silently truncated",
+  "Aggregates as prototypes: LogicStructure/LogicArray cloned for ports and registers (clone overrides)",
+  "Interfaces and pair roles (PairInterface, provider/consumer)",
+]
+days_scratch = 9
+days_base = 4
+note = """From Dart, about 4 days: good docs and tutorials and a small model (Logic plus <=); practice goes to \
+port discipline, LogicStructure clone overrides, < vs <=, and verbose generated SystemVerilog when debugging. From \
+scratch, about 9: Dart is C/Java-like and quick to read, but ROHD needs the largest host subset of the embedded \
+DSLs here (initializer lists, named and required parameters, null safety, getters and overrides, generics, \
+async/await)."""
+counting = """Method: as for Chisel (toolchains/chisel/features.toml). vocabulary.new (72), from package:rohd's \
+exports plus rohd_hcl's ready/valid interfaces: Module addInput addOutput input output definitionName Interface \
+PairInterface addPairInterfacePorts PairRole consumer provider; Logic name width Const LogicValue LogicStructure \
+LogicArray elements clone; <= flop reset en resetValue Sequential Combinational <; If then orElse If.block Iff \
+ElseIf Else Case CaseItem defaultItem mux FiniteStateMachine State events actions; eq neq lt lte gt gte [] (bit \
+selection) getRange slice swizzle rswizzle concat zeroExtend signExtend replicate and or xor log2Ceil selectIndex \
+gets; ReadyValidInterface ValidOnlyInterface valid ready data; build dumpSystemVerilog. Excluded: ROHD's Pipeline \
+abstraction (Pipeline, p.get) that designs/riscv/rohd uses, a higher-level abstraction, and memories (rohd_hcl \
+components). grammar.new (5): grammar_items; ROHD has more than the other embedded DSLs because its conditionals \
+are statement lists passed to constructors. Base, Dart 3 (of the 60-odd words in dart.dev's keyword table: \
+reserved words, built-in identifiers and contextual keywords): vocabulary.base (68): keywords (23): import class \
+extends final const var if else for in return this super required get true false null void async await enum \
+assert; symbols (7): = => : (named arguments, initializer lists) .. (cascades) @ $ (string interpolation) ? \
+(nullable types); operators (25): + - * / ~/ % == != < <= > >= && || ! & | ^ ~ << >> >>> ?: ?? ++ (ROHD overloads > \
+>= & | ^ ~ shifts and arithmetic on Logic with their usual meaning; < and <= are its own, and == stays Dart's); \
+library (13): int bool String List generate length map toList fold Future File main override. grammar.base (33): \
+import directives; class definitions; generative and named constructors; initializer lists with \
+super-constructor calls; initializing formals (this.x); function and method definitions (block or => bodies, \
+local functions); getters; function literals; variable declarations (final, const, var or a type); parameter \
+lists (positional, named, required, defaults); named arguments; calls (constructors without new); member access; \
+cascades (..); indexing; binary operators (one precedence table); prefix and postfix operators (~ ! -, i++); \
+conditional expressions (c ? a : b); assignment; if/else; for loops (C-style and for-in); return; list literals; \
+collection-for in list literals; string literals with interpolation; numeric literals; generic types and type \
+arguments; nullable types (T?); annotations; enum declarations (with fields and a const constructor); async \
+functions and await; assert; braces and semicolons as the scoping rule."""
+sources = [
+  "https://intel.github.io/rohd-website/docs/modules/",
+  "https://intel.github.io/rohd-website/docs/conditionals/",
+  "https://intel.github.io/rohd-website/docs/interfaces/",
+  "https://github.com/intel/rohd/tree/main/doc/tutorials",
+  "https://pub.dev/documentation/rohd/latest/",
+  "https://dart.dev/language",
+  "https://dart.dev/language/keywords",
+]
+
+[ecosystem]
+codegen = [
+  { option = "Logic(name: ...), Module(name: ..., definitionName: ...)", effect = "Signal, instance and module names in the SV; unnamed intermediates get generated names (_q_0, d0_1)", used = true },
+  { option = "naming: Naming.reserved / renameable / mergeable / unnamed", effect = "Whether a signal must keep its exact name, may be renamed for uniqueness, or may be merged with equivalent signals", used = false },
+  { option = "SourceTracer.activate() before construction, then SystemVerilogService (embedSourceTraceComments, default true) and TraceService(...).write()", effect = "// ROHD: file:line:col comments (delta-encoded call chains, with a file table per module) on declarations and assigns, plus a <top>.flc.json sidecar mapping SV lines to Dart for ROHD's viewers; tried on the ring: 97 comments, a 32 kB sidecar", used = false },
+  { option = "SystemVerilogService(includeHeader: false)", effect = "Omits the header comment with the generation timestamp, so identical builds give identical files (dumpSystemVerilog() always includes it)", used = false },
+  { option = "SystemVerilogService(multiFile: true)", effect = "One .sv file per module definition instead of one concatenated file", used = false },
+  { option = "SystemVerilogSynthesizerConfiguration(generateEnums:, inputPortType:, outputPortType:, inOutPortType:)", effect = "SV enum typedefs for LogicEnum (default on), and explicit or implicit port object and data types", used = false },
+]
+codegen_note = """Users normally call dumpSystemVerilog() (or SystemVerilogService, for files) with defaults and name the \
+signals they care about; source tracing is a debug-time opt-in. For this repo's metrics nothing needs to change: \
+header and trace comments aren't counted, and the riscv's size (1945 lines) comes from Pipeline carrying every signal \
+through every stage, not an option. Enabling SourceTracer would show ROHD's mapping in the output (the flow's \
+source-mapping regex wouldn't recognize `// ROHD: 0:14:75`), and includeHeader: false would make outputs reproducible."""
+
+[ecosystem.source-mapping]
+level = 1
+how = "Opt-in (ROHD 0.7): SourceTracer.activate() adds // ROHD: file:line:col comments, and TraceService writes a .flc.json sidecar"
+note = """The default output has none (comments name the ROHD operation, // and_). With tracing, comments and the FLC \
+sidecar map SV signals and instances to Dart call sites for ROHD's schematic and wave viewers, but simulators and linters \
+still cite the .sv. Not used here."""
+evidence = "https://github.com/intel/rohd/pull/707; https://github.com/intel/rohd/blob/main/lib/src/diagnostics/trace_service.dart; build/ring/rohd/gen/ring.sv"
+
+[ecosystem.debug]
+level = 2
+how = "ROHD Live Debugger (a Dart DevTools extension, rohd_live_debugger) and the ROHD Wave and Schematic Viewer VS Code extensions; dumpWaves() VCD or FST from the native simulator"
+note = """The live debugger browses a running simulation's module hierarchy, signals (with structure sub-field \
+waveforms) and connectivity, with go-to-Dart-source; it's new (0.1.x, Nov 2026, opt-in via DebugSession) and untried \
+here. In the generated SV, given names survive but structures become packed vectors and muxes of structures become \
+helper modules."""
+evidence = "https://pub.dev/packages/rohd_live_debugger; https://github.com/intel/rohd/tree/main/rohd_devtools_extension; toolchains/rohd/README.md"
+
+[ecosystem.verification]
+level = 1
+how = "package:test on ROHD's Simulator; rohd_vf (UVM-like agents, sequencers, monitors, scoreboards, FIFO checkers); SimCompare against Icarus or SystemC"
+note = """Rich testbench support in Dart, including protocol checkers and cross-checking against simulated generated \
+code, but no assertion language, formal or coverage tooling."""
+evidence = "https://intel.github.io/rohd-website/docs/simulator/; https://github.com/intel/rohd/blob/main/doc/user_guide/_docs/A18-unit-testing.md; https://pub.dev/packages/rohd_vf"
+
+[ecosystem.editor]
+level = 3
+how = "Dart analysis server (VS Code Dart extension, IntelliJ); the ROHD Tools VS Code extension pack (context-aware snippets, cross-probing) with the ROHD Schematic Viewer and ROHD Wave Viewer"
+note = """Dart's language server gives typed completion, navigation and analysis, and Intel's ROHD Tools pack \
+(Marketplace, Nov 2026) adds schematic and waveform views linked to the Dart source. Very new (tens of installs), and \
+not tried here."""
+evidence = "https://marketplace.visualstudio.com/items?itemName=intel-corporation.rohd-tools; https://github.com/intel/rohd/tree/main/rohd_extension"
+
+[ecosystem.errors]
+level = 1
+how = "Dart compile errors from the analyzer; elaboration exceptions (PortWidthMismatchException, SignalRedrivenException) with Dart stack traces"
+note = """Dart's static errors are located and clear, and ROHD's exceptions say what's wrong, with stack traces reaching \
+the offending line through ROHD internals; some messages reflect ROHD's implementation (Pipeline's "has already been \
+assigned by `ssa`"), and integer constants can truncate silently."""
+evidence = "toolchains/rohd/README.md"
+
+[ecosystem.libraries]
+level = 2
+how = "ROHD-HCL: arithmetic (adders, multipliers, dividers, fixed and floating point), FIFOs, arbiters, ready/valid flow control, caches, CSRs, ECC, encoders, AMBA and SPI interfaces and BFMs, clock gating; rohd_vf"
+note = "A broad, actively developed component library with bus interfaces and verification models; no processor or SoC generators in it."
+evidence = "https://intel.github.io/rohd-hcl/; https://pub.dev/packages/rohd_hcl"
+
+[ecosystem.docs]
+level = 2
+how = "rohd-website user guide (A01-A23), a 9-chapter tutorial (doc/tutorials), API docs on pub.dev, the 0.7 migration guide, ROHD-HCL component docs"
+note = """Thorough and kept current with a fast-moving API (the generation guide was updated Oct 2026); the newest debug \
+tooling is documented mainly in package READMEs."""
+evidence = "https://intel.github.io/rohd-website/docs/generation/; https://github.com/intel/rohd/tree/main/doc/tutorials; https://pub.dev/documentation/rohd/latest/"
+
+[ecosystem.maintenance]
+level = 2
+how = "GitHub intel/rohd: 0.7.0-0.7.6 in Nov 2026 alone (0.6.9-0.6.11 earlier in the year), 106 commits from 10 people in the year to Nov 2026; ROHD-HCL 0.3.x and rohd_vf 0.7 alongside"
+note = """Intel-backed, with frequent releases across a family of packages (ROHD, ROHD-HCL, rohd_vf, debug tools); the \
+core team is small (two main committers), and it's pre-1.0, with breaking changes in 0.7."""
+evidence = "https://github.com/intel/rohd/releases; https://pub.dev/packages/rohd/versions"
+
+[ecosystem.generated-code]
+level = 1
+how = "One SV file: named Logic signals kept, unnamed ones generated (_q, d0_1), structs as slice assigns, each mux a submodule instance, a // comment naming each node; ROHD's Pipeline copies every signal through every stage as _phi signals"
+note = "Expressions are clean and many names survive (`out0_valid = _ring_valid3_or_valid & (out_dest_2 == 2'h0)`, the riscv's `taken = (a == b)`), but the ring's packet registers are `_q`, `_q_0`, `_original__q`, its muxes are Mux_S2_L2_L16 instances, and each case arm in the riscv re-assigns a dozen `pc_stage2_phi`/`rd_phi_2` copies (Pipeline plumbing), burying the logic. Size tracks this for the riscv (8x) but the ring is compact (3.1x) and still 1. Naming more signals (Logic(name:), Naming.reserved) would help; SourceTracer only adds comments."
+evidence = "build/ring/rohd/gen/ring.sv, build/riscv/rohd/gen/riscv.sv"

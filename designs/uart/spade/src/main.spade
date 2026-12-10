@@ -1,0 +1,234 @@
+// The UART (../../SPEC.md) in Spade: a transmit state machine, an enum with payloads for the receiver's state,
+// updated by a `match` on each tick, and a FIFO entity (std::mem's `fifo` is a clock-domain-crossing FIFO with
+// synchronized pointers, so its timing doesn't fit: see toolchains/spade/README.md).
+
+// BEGIN-COMPONENT
+use std::mem::clocked_memory;
+use std::mem::read_memory;
+use std::ops::reduce_xor;
+
+// BEGIN-CORE
+enum Parity { Off, Even, Odd }
+// END-CORE
+
+struct Config {
+    divisor: uint<16>,
+    data_bits: uint<4>,
+    parity: Parity,
+    two_stop_bits: bool,
+}
+
+// BEGIN-CORE
+// A received frame, as the receive FIFO holds it.
+struct RxFrame {
+    framing_error: bool,
+    parity_error: bool,
+    data: uint<9>,
+}
+
+// An 8-entry FIFO. `push` is ignored when full and `pop` when empty; decisions use the state at the start of the
+// cycle. Returns (full, the oldest entry).
+entity fifo<T>(clk: clock, rst: bool, push: Option<T>, pop: bool) -> (bool, Option<T>) {
+    decl wr, rd;  // With a wrap bit (bit 3), to tell full from empty.
+    let empty = wr == rd;
+    let full = wr == rd ^ 8;
+    let write = push.is_some() && !full;
+    let wr_addr: uint<3> = trunc(wr);
+    let rd_addr: uint<3> = trunc(rd);
+    let mem: Memory<T, 8> = inst clocked_memory(clk, [(write, wr_addr, push.unwrap_or_undef())]);
+    reg(clk) wr: uint<4> reset(rst: 0) = if write { wr +. 1 } else { wr };
+    reg(clk) rd: uint<4> reset(rst: 0) = if pop && !empty { rd +. 1 } else { rd };
+    (full, if empty { None } else { Some(inst read_memory(mem, rd_addr)) })
+}
+
+fn parity_on(parity: Parity) -> bool {
+    match parity {
+        Parity::Off => false,
+        _ => true,
+    }
+}
+
+// The parity bit for data (its bits above data_bits are ignored): their XOR, complemented for odd parity.
+fn parity_bit(cfg: Config, data: uint<9>) -> bool {
+    let mask: uint<9> = trunc((1u10 << zext(cfg.data_bits)) -. 1);
+    let x = reduce_xor((data & mask).as_bits());
+    match cfg.parity {
+        Parity::Odd => !x,
+        _ => x,
+    }
+}
+
+enum TxState { Idle, Start, Data, Parity, Stop }
+
+// The transmitter: given the transmit FIFO's oldest entry, returns (whether it takes it, txd).
+entity transmitter(clk: clock, rst: bool, cfg: Config, tick: bool, next: Option<uint<9>>) -> (bool, bool) {
+    decl state, sub, bit, shift, par;  // sub: the tick within the bit; bit: the data or stop bit index.
+    let last_stop: uint<4> = zext(cfg.two_stop_bits.to_uint());
+    let last_data = bit == cfg.data_bits -. 1;
+    // At a tick when idle or ending the last stop bit, the next frame starts, if there's one.
+    let load = tick && next.is_some() && match state {
+        TxState::Idle => true,
+        TxState::Stop => sub == 15 && bit == last_stop,
+        _ => false,
+    };
+    let data = next.unwrap_or_undef();
+    let step = tick && match state {
+        TxState::Idle => false,
+        _ => true,
+    };
+    let bit_end = !load && step && sub == 15;
+    reg(clk) state reset(rst: TxState::Idle) = if load {
+        TxState::Start
+    } else if !bit_end {
+        state
+    } else {
+        match state {
+            TxState::Start => TxState::Data,
+            TxState::Data => if !last_data {
+                state
+            } else if parity_on(cfg.parity) {
+                TxState::Parity
+            } else {
+                TxState::Stop
+            },
+            TxState::Parity => TxState::Stop,
+            TxState::Stop => if bit == last_stop { TxState::Idle } else { state },
+            TxState::Idle => state,
+        }
+    };
+    reg(clk) sub: uint<4> = if load { 0 } else if step { sub +. 1 } else { sub };
+    reg(clk) bit: uint<4> = if !bit_end {
+        bit
+    } else {
+        match state {
+            TxState::Start => 0,
+            TxState::Data => if last_data { 0 } else { bit +. 1 },
+            TxState::Stop => if bit == last_stop { bit } else { bit +. 1 },
+            _ => bit,
+        }
+    };
+    let shifting = bit_end && !last_data && match state {
+        TxState::Data => true,
+        _ => false,
+    };
+    reg(clk) shift: uint<9> = if load { data } else if shifting { shift >> 1 } else { shift };
+    reg(clk) par = if load { parity_bit(cfg, data) } else { par };
+    reg(clk) txd reset(rst: true) = if load {
+        false
+    } else if !bit_end {
+        txd
+    } else {
+        match state {
+            TxState::Start => shift.as_bits()[0],
+            TxState::Data => if !last_data { shift.as_bits()[1] } else if parity_on(cfg.parity) { par } else { true },
+            TxState::Parity => true,
+            _ => txd,
+        }
+    };
+    (load, txd)
+}
+
+enum Rx {
+    Idle,
+    // Receiving a frame: the bit (0: the start bit), the sample of it (0-15), its samples 7 and 8 once taken, and
+    // the data bits so far.
+    Receiving{bit: uint<4>, sample: uint<4>, votes: (bool, bool), data: uint<9>, parity_error: bool},
+}
+
+// The receiver: given the synchronized line, returns each frame as it completes.
+entity receiver(clk: clock, rst: bool, cfg: Config, tick: bool, line: bool) -> Option<RxFrame> {
+    decl state;
+    let (next, done) = match state {
+        Rx::Idle => if line {
+            (Rx::Idle, None)
+        } else {
+            (Rx::Receiving$(bit: 0, sample: 0, votes: (true, true), data: 0, parity_error: false), None)
+        },
+        Rx::Receiving$(bit, sample, votes, data, parity_error) => {
+            let (bit, sample) = if sample == 15 { (bit +. 1, 0) } else { (bit, sample +. 1) };
+            let votes = match sample {
+                7 => (line, votes.1),
+                8 => (votes.0, line),
+                _ => votes,
+            };
+            let value = (votes.0 && votes.1) || (votes.0 && line) || (votes.1 && line);
+            let same = Rx::Receiving$(bit, sample, votes, data, parity_error);
+            if sample != 9 {
+                (same, None)
+            } else if bit == 0 {
+                (if value { Rx::Idle } else { same }, None)  // A 1: a glitch, not a start bit.
+            } else if bit <= cfg.data_bits {
+                let v: uint<9> = zext(value.to_uint());
+                (Rx::Receiving$(bit, sample, votes, data: data | (v << zext(bit -. 1)), parity_error), None)
+            } else if bit == cfg.data_bits +. 1 && parity_on(cfg.parity) {
+                (Rx::Receiving$(bit, sample, votes, data, parity_error: value != parity_bit(cfg, data)), None)
+            } else {  // The first stop bit.
+                let frame = RxFrame$(framing_error: !value, parity_error, data);
+                (Rx::Idle, Some(frame))
+            }
+        },
+    };
+    reg(clk) state reset(rst: Rx::Idle) = if tick { next } else { state };
+    if tick { done } else { None }
+}
+// END-CORE
+
+entity uart(clk: clock, rst: bool, cfg: Config, tx: Option<uint<9>>, rxd: bool, rx_ready: bool)
+    -> (bool, bool, Option<RxFrame>, bool) {
+    // BEGIN-CORE
+    decl tick;
+    reg(clk) prescaler: uint<16> reset(rst: 0) = if tick { 0 } else { prescaler +. 1 };
+    let tick = prescaler == cfg.divisor -. 1;
+
+    decl pop;
+    let (tx_full, tx_next) = inst fifo(clk, rst, tx, pop);
+    let (pop, txd) = inst transmitter(clk, rst, cfg, tick, tx_next);
+
+    reg(clk) rxd1 reset(rst: true) = rxd;
+    reg(clk) line reset(rst: true) = rxd1;
+    let received = inst receiver(clk, rst, cfg, tick, line);
+    let (rx_full, rx) = inst fifo(clk, rst, received, rx_ready);
+    reg(clk) overrun reset(rst: false) = received.is_some() && rx_full;
+    // END-CORE
+    (!tx_full, txd, rx, overrun)
+}
+// END-COMPONENT
+
+// The testbench's module: no_mangle(all) keeps its and its ports' names; outputs are inv ports.
+#[no_mangle(all)]
+entity uart_dut(
+    clk: clock,
+    r#reset: bool,
+    divisor: uint<16>,
+    data_bits: uint<4>,
+    parity: uint<2>,
+    stop_bits: bool,
+    tx_valid: bool,
+    tx_data: uint<9>,
+    tx_ready: inv bool,
+    txd: inv bool,
+    rxd: bool,
+    rx_valid: inv bool,
+    rx_data: inv uint<9>,
+    rx_parity_error: inv bool,
+    rx_framing_error: inv bool,
+    rx_ready: bool,
+    rx_overrun: inv bool,
+) {
+    let parity = match parity {
+        0 => Parity::Off,
+        1 => Parity::Even,
+        _ => Parity::Odd,
+    };
+    let cfg = Config$(divisor, data_bits, parity, two_stop_bits: stop_bits);
+    let tx = if tx_valid { Some(tx_data) } else { None };
+    let (ready, line, rx, overrun) = inst uart(clk, r#reset, cfg, tx, rxd, rx_ready);
+    let frame = rx.unwrap_or_undef();
+    set tx_ready = ready;
+    set txd = line;
+    set rx_valid = rx.is_some();
+    set rx_data = frame.data;
+    set rx_parity_error = frame.parity_error;
+    set rx_framing_error = frame.framing_error;
+    set rx_overrun = overrun;
+}

@@ -1,0 +1,291 @@
+// core_jpeg's 2-D IDCT, jpeg_idct (../../SPEC.md), in Veryl. Dequantized coefficients arrive one at a time, by
+// position in their 8x8 block, and each block's 64 results leave in column-major order with the block's id:
+//
+//   coefficients -> block_buffer (4 blocks)  -> idct_1d (rows)    -> block_buffer (2 blocks, read by column)
+//                -> idct_1d (columns)        -> results, with the block's id from a FIFO of eight
+//
+// One block_buffer module, with value parameters, serves as both the input buffer and the transpose buffer: four
+// banks of synchronous-read memory, so that a cycle reads four values of a row (or column) in the order idct_1d
+// takes them. idct_1d is the jpeg-idct design's (idct_1d.veryl), instantiated for rows and for columns. The id FIFO
+// is the standard library's $std::fifo. Reset (and an image start) clears only control state: valids, pointers,
+// states and the input buffer's written-coefficient bits. Veryl.toml names the modules (no project prefix), makes
+// rst_i synchronous and active high, and bundles the standard library's FIFO into the output.
+// BEGIN-COMPONENT
+module jpeg_idct (
+    clk_i           : input  clock    ,
+    rst_i           : input  reset    ,
+    img_start_i     : input  logic    , // Empties the IDCT (held for an image's header).
+    img_end_i       : input  logic    , // (Unused, as in the original.)
+    inport_valid_i  : input  logic    , // A coefficient, written only if inport_accept_o.
+    inport_data_i   : input  logic<16>,
+    inport_idx_i    : input  logic<6> , // Its position in the block, row-major.
+    inport_eob_i    : input  logic    , // Ends the block (with or without a coefficient), if inport_accept_o.
+    inport_id_i     : input  logic<32>, // The block's id, taken at its end.
+    outport_accept_i: input  logic    , // The consumer has space for a block: checked before each block's read-out.
+    inport_accept_o : output logic    ,
+    outport_valid_o : output logic    ,
+    outport_data_o  : output logic<32>,
+    outport_idx_o   : output logic<6> , // Of the result, row-major (results leave column by column).
+    outport_id_o    : output logic<32>,
+) {
+    // BEGIN-CORE
+    // The pipeline: coefficients to rows to columns.
+    // BEGIN-STITCH
+    var row_valid: logic               ;
+    var row_data : signed logic<16> [4];
+    var row_idx  : logic       <3>     ;
+    var x_valid  : logic               ;
+    var x_data   : logic       <32>    ;
+    var x_idx    : logic       <6>     ;
+    var col_valid: logic               ;
+    var col_data : signed logic<32> [4];
+    var col_idx  : logic       <3>     ;
+    inst u_blocks: block_buffer #(
+        W     : 16,
+        BLOCKS: 4 ,
+        SPARSE: 1 ,
+    ) (
+        clk_i                        ,
+        rst_i                        ,
+        flush_i    : img_start_i     ,
+        in_valid_i : inport_valid_i  ,
+        in_data_i  : inport_data_i   ,
+        in_idx_i   : inport_idx_i    ,
+        in_last_i  : inport_eob_i    ,
+        in_accept_o: inport_accept_o ,
+        out_ready_i: outport_accept_i,
+        out_valid_o: row_valid       ,
+        out_data_o : row_data        ,
+        out_idx_o  : row_idx         ,
+    );
+    inst u_rows: idct_1d #(
+        INPUT_WIDTH: 16,
+        OUT_SHIFT  : 11,
+    ) (
+        clk_i                     ,
+        rst_i                     ,
+        img_start_i               ,
+        inport_valid_i : row_valid,
+        inport_data_i  : row_data ,
+        inport_idx_i   : row_idx  ,
+        outport_valid_o: x_valid  ,
+        outport_data_o : x_data   ,
+        outport_idx_o  : x_idx    ,
+    );
+    // (Never full: it drains as fast as it fills.)
+    inst u_transpose: block_buffer #(
+        W        : 32,
+        BLOCKS   : 2 ,
+        TRANSPOSE: 1 ,
+    ) (
+        clk_i                              ,
+        rst_i                              ,
+        flush_i    : img_start_i           ,
+        in_valid_i : x_valid               ,
+        in_data_i  : x_data                ,
+        in_idx_i   : x_idx                 ,
+        in_last_i  : x_valid && x_idx == 63,
+        in_accept_o: _                     ,
+        out_ready_i: 1                     ,
+        out_valid_o: col_valid             ,
+        out_data_o : col_data              ,
+        out_idx_o  : col_idx               ,
+    );
+    inst u_cols: idct_1d #(
+        INPUT_WIDTH: 32,
+        OUT_SHIFT  : 15,
+        TRANSPOSE  : 1 ,
+    ) (
+        clk_i                     ,
+        rst_i                     ,
+        img_start_i               ,
+        inport_valid_i : col_valid,
+        inport_data_i  : col_data ,
+        inport_idx_i   : col_idx  ,
+        outport_valid_o           ,
+        outport_data_o            ,
+        outport_idx_o             ,
+    );
+    // END-STITCH
+
+    // Block ids, from each block's end of input to its last result: the standard library's FIFO of eight, its head
+    // read combinationally (pushes when full dropped). Ends of blocks the input buffer doesn't accept are pushed too,
+    // as in the original. (Its head when empty differs: the last id popped, not the next slot; a block's results
+    // leave only while its id is queued.)
+    // BEGIN-STITCH
+    inst u_ids: $std::fifo #(
+        WIDTH      : 32   ,
+        DEPTH      : 8    ,
+        FLAG_FF_OUT: false,
+        DATA_FF_OUT: false,
+    ) (
+        i_clk        : clk_i                                 ,
+        i_rst        : rst_i                                 ,
+        i_clear      : img_start_i                           ,
+        o_empty      : _                                     ,
+        o_almost_full: _                                     ,
+        o_full       : _                                     ,
+        o_word_count : _                                     ,
+        i_push       : inport_eob_i                          ,
+        i_data       : inport_id_i                           ,
+        i_pop        : outport_valid_o && outport_idx_o == 63,
+        o_data       : outport_id_o                          ,
+    );
+    // END-STITCH
+    // END-CORE
+}
+
+// Blocks of 64 values, written one at a time by row-major position and read four per cycle, a row (or with
+// TRANSPOSE, a column) every eight cycles, in the order idct_1d takes them (out_idx_o 0-7): even-numbered values of
+// the row at indexes 0, 2, 5 and 7, odd-numbered at 1, 3, 4 and 6. BLOCKS blocks (a power of 2) are written and read
+// in turn: a block is complete at in_last_i, and its read-out (two cycles after it's complete and out_ready_i, then
+// 64 cycles) frees it. With SPARSE, values not written since the block was last read out read as 0.
+// BEGIN-CORE
+// BEGIN-STITCH
+module block_buffer #(
+    param W        : u32 = 16,
+    param BLOCKS   : u32 = 4 ,
+    param TRANSPOSE: bit = 0 ,
+    param SPARSE   : bit = 0 ,
+) (
+    clk_i      : input  clock              ,
+    rst_i      : input  reset              ,
+    flush_i    : input  logic              ,
+    in_valid_i : input  logic              , // A value, written only if in_accept_o.
+    in_data_i  : input  signed logic<W>    ,
+    in_idx_i   : input  logic       <6>    ,
+    in_last_i  : input  logic              , // Completes the block being written, if in_accept_o.
+    in_accept_o: output logic              , // The block being written isn't complete.
+    out_ready_i: input  logic              ,
+    out_valid_o: output logic              ,
+    out_data_o : output signed logic<W> [4],
+    out_idx_o  : output logic       <3>    ,
+) {
+    // END-STITCH
+    const B: u32 = $clog2(BLOCKS);
+
+    // Bank k holds values 2k and 2k+1 of each row (TRANSPOSE: of each column), so that a cycle reads one from each.
+    // A value's address in its bank: its block, then its row (column) and which of the pair it is.
+    function bank (
+        idx: input logic<6>,
+    ) -> logic<2> {
+        return if TRANSPOSE ? idx[5:4] : idx[2:1];
+    }
+    function offset (
+        idx: input logic<6>,
+    ) -> logic<4> {
+        return if TRANSPOSE ? idx[3:0] : {idx[5:3], idx[0]};
+    }
+    // The value bank k outputs at read-out position pos (row or column pos[5:3], index pos[2:0]).
+    function value (
+        pos: input logic<6>,
+        k  : input logic<2>,
+    ) -> logic<6> {
+        let odd: logic = pos[0] ^ pos[2];
+        return if TRANSPOSE ? {k, odd, pos[5:3]} : {pos[5:3], k, odd};
+    }
+
+    // Blocks complete and not yet read out, and the blocks being written and read.
+    enum State: logic<2> {
+        Idle,
+        Setup,
+        Active,
+    }
+    var state   : State        ;
+    var complete: logic<BLOCKS>;
+    var wr_blk  : logic<B>     ;
+    var rd_blk  : logic<B>     ;
+    var rd_pos  : logic<6>     ;
+    let wr      : logic         = in_valid_i && in_accept_o;
+    let rd_done : logic         = state == State::Active && rd_pos == 63;
+    assign in_accept_o = !complete[wr_blk];
+    always_ff {
+        if_reset {
+            state    = State::Idle;
+            complete = 0;
+            wr_blk   = 0;
+            rd_blk   = 0;
+            rd_pos   = 0;
+        } else if flush_i {
+            state    = State::Idle;
+            complete = 0;
+            wr_blk   = 0;
+            rd_blk   = 0;
+            rd_pos   = 0;
+        } else {
+            if in_last_i && in_accept_o {
+                complete[wr_blk] =  1;
+                wr_blk           += 1;
+            }
+            if rd_done {
+                complete[rd_blk] =  0;
+                rd_blk           += 1;
+            }
+            case state {
+                State::Idle  : if complete[rd_blk] && out_ready_i {
+                    state = State::Setup;
+                }
+                State::Setup : state = State::Active;
+                State::Active: {
+                    rd_pos += 1;
+                    if rd_pos == 63 {
+                        state = State::Idle;
+                    }
+                }
+                default: {}
+            }
+        }
+    }
+    assign out_valid_o = state == State::Active;
+    assign out_idx_o   = rd_pos[2:0];
+
+    // The banks, read (while reading a block) a cycle ahead: in Setup the first position, then each next one.
+    var mem    : signed logic<W>     [4, BLOCKS * 16];
+    var rd_data: signed logic<W>     [4]             ;
+    let rd_next: logic       <6>                      = rd_pos + (state == State::Active);
+    let rd_addr: logic       <B + 4>                  = {rd_blk, offset(value(rd_next, 0))};
+    always_ff {
+        if wr {
+            mem[bank(in_idx_i)][{wr_blk, offset(in_idx_i)}] = in_data_i;
+        }
+        if state != State::Idle {
+            rd_data = '{mem[0][rd_addr], mem[1][rd_addr], mem[2][rd_addr], mem[3][rd_addr]};
+        }
+    }
+
+    if SPARSE :sparse {
+        // Which values each block has had written since its last read-out, read alongside the banks.
+        var written   : logic<BLOCKS, 64>;
+        var rd_written: logic<4>         ;
+        always_ff {
+            if_reset {
+                written = 0;
+            } else if flush_i {
+                written = 0;
+            } else {
+                if rd_done {
+                    written[rd_blk] = 0;
+                }
+                if wr {
+                    written[wr_blk][in_idx_i] = 1;
+                }
+            }
+        }
+        always_ff {
+            if state != State::Idle {
+                for k in 0..4 {
+                    rd_written[k] = written[rd_blk][value(rd_next, k as 2)];
+                }
+            }
+        }
+        always_comb {
+            for k in 0..4 {
+                out_data_o[k] = if rd_written[k] ? rd_data[k] : 0;
+            }
+        }
+    } else :dense {
+        assign out_data_o = rd_data;
+    }
+}
+// END-CORE
+// END-COMPONENT

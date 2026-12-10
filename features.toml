@@ -1,0 +1,237 @@
+# Language-feature taxonomy: the dimensions on which HDLs are characterized (shown in the report's feature
+# matrix). Each HDL's assessment is in toolchains/<hdl>/features.toml (format: see the hdl-comparison-dev skill).
+# Ordinal features have levels (index = level, 0 = least abstraction/support); categorical features have values.
+# Assess what the language (with its standard library) supports as idiomatically used, not what's possible with
+# heroic effort. Where a design exercises a feature, cite the implementation as evidence.
+
+[[feature]]
+id = "payload-generic"
+name = "Generic transport"
+question = """Can a component (e.g. the ring) carry an arbitrary payload without depending on its type, so producers \
+and consumers can change the payload without touching the component?"""
+evidence = "The ring's @generic variant, where one exists."
+# Genericity over bit-vector width alone (producers and consumers pack fields by hand, sharing a convention rather
+# than a type) caps at level 1, however it's achieved.
+levels = [
+  "No: the component must name the payload's type or fields",
+  "Explicit: generic over a payload type that the component declares as a (type) parameter, or over width only",
+  "Inferred: generic over typed payloads without declaring type parameters (type inference, duck typing)",
+  "Structural: no payload type is declared anywhere; whatever fields the producer sets flow through",
+]
+
+[[feature]]
+id = "timing-abstraction"
+name = "Timing abstraction"
+question = "How much does the language separate behavior from its cycle timing (pipelining, retiming)?"
+levels = [
+  "None: every register and stage boundary is written explicitly",
+  "Library: pipeline helpers (e.g. a Pipe utility), but logic placement in cycles is manual",
+  "Stages: logic is assigned to pipeline stages (in the language or its standard library); retiming means changing stage assignments",
+  "Automatic: the compiler schedules/pipelines untimed or loosely timed code to meet latency/frequency targets",
+]
+
+[[feature]]
+id = "flow-control"
+name = "Validity and flow control"
+question = "Does the language model the validity of data and handshakes (valid/ready), or are they plain signals?"
+levels = [
+  "Manual: valid/ready are ordinary signals",
+  "Library types: standard bundles/types pair data with valid/ready (Decoupled, Stream, Maybe/Option)",
+  "Language semantics: the compiler derives handshakes or validity behavior (guards, when-conditions, channels)",
+]
+
+[[feature]]
+id = "declarations"
+name = "Declaration burden"
+question = "What must be declared about each signal before or apart from its definition?"
+levels = [
+  "Separate: each signal is declared (with type/width) apart from where it's driven",
+  "At definition: signals are introduced where they're defined; widths/types are written explicitly",
+  "Inferred: introduced at definition, with types/widths inferred",
+]
+
+[[feature]]
+id = "metaprogramming"
+name = "Elaboration power"
+question = "What can run at elaboration (compile) time to generate hardware?"
+levels = [
+  "Macros/generate: preprocessor macros, generate loops and parameters",
+  "Compile-time language: a typed, pure elaboration language within the HDL (generics, comptime, static elaboration)",
+  "Host language: a general-purpose programming language (with I/O) constructs the circuit",
+]
+
+[[feature]]
+id = "type-safety"
+name = "Width/type safety"
+question = "Are width/sign/type mismatches errors?"
+levels = [
+  "Permissive: silent truncation/extension (Verilog semantics)",
+  "Partial: some mismatches are errors or default warnings; others are silent",
+  "Strict: mismatches are compile/elaboration errors; conversions are explicit",
+]
+
+[[feature]]
+id = "implicit-clock"
+name = "Implicit clock/reset"
+question = "Are registers clocked/reset by an implicit default domain?"
+levels = [
+  "Explicit: every register names its clock (and reset)",
+  "Implicit: a default clock/reset domain applies unless overridden",
+]
+
+[[feature]]
+id = "clock-gating"
+name = "Clock gating"
+question = "How does the language support clock gating (to save power in idle logic)?"
+evidence = "The ring's @low-power variant, where one exists."
+# Derived enables count as level 2 (synthesis turns enables into clock gates, as the flow's "tool-gated" results
+# show); each rating's note says which the compiler emits.
+levels = [
+  "Manual: enables are ordinary logic (synthesis may turn them into clock gates); gating means instantiating cells",
+  "Explicit: gated clocks, clock-enable domains or clock-gate primitives are language or standard-library constructs",
+  "Automatic: the compiler derives clock gates or register enables from validity (valid bits, option types, stage occupancy)",
+]
+
+[[feature]]
+id = "native-sim"
+name = "Native simulation"
+question = "Can designs be simulated in the language's own semantics/ecosystem?"
+levels = [
+  "No: simulate the generated Verilog with a separate simulator",
+  "Wrapper: host-language test benches drive a generated-Verilog simulator (e.g. Verilator)",
+  "Native: a simulator for the source language itself",
+]
+
+[[categorical]]
+id = "kind"
+name = "Implementation"
+values = { standalone = "Standalone compiler for the HDL's own syntax", host-subset = "Compiler for a subset of a general-purpose language (with the language's syntax and semantics)", embedded = "Embedded DSL: a library in a host language whose program constructs the circuit" }
+
+[[categorical]]
+id = "paradigms"
+name = "Paradigm"
+multiple = true
+values = { rtl = "RTL: concurrent assignments and clocked processes", transaction-level = "Transaction-level: pipelines/transactions with timing-abstract references", generator = "Generator: a host program constructs an RTL netlist", functional = "Functional: circuits as functions over signals/values", sequential = "Sequential: per-cycle code with sequential (last-assignment-wins) semantics", rules = "Rules: guarded atomic actions, scheduled by the compiler", hls = "HLS: untimed/loosely timed code scheduled into cycles by the compiler", dataflow = "Dataflow/processes: communicating processes or latency-insensitive streams", timeline-typed = "Timeline types: timing of values checked by the type system" }
+
+[[categorical]]
+id = "replication"
+name = "Replication style"
+multiple = true
+values = { generate = "Generate loops", host-loop = "Elaboration-time loops in a host/compile-time language", higher-order = "Higher-order functions over vectors (map/zip/fold)", scopes = "Replicated lexical scopes (e.g. /port[3:0])", instances = "Explicit instance arrays" }
+
+# Learning curve: how much there is to learn, assessed per HDL in its features.toml [learning] table. Not tied to
+# any design: it's about writing idiomatic designs in general.
+[learning]
+scenarios = { scratch = "From scratch: knows digital design (combinational logic, registers, clocks, reset) and some general-purpose programming, but neither this HDL nor its base language", base = "From the base language: fluent in the HDL's base language, but new to this HDL" }
+productive = "Productive: writing idiomatic, synthesizable designs of a few hundred lines (state, replication, parameters, valid/ready interfaces) without frequent reference to documentation"
+[learning.fields]
+base = "The language a learner may already know: the host of an embedded DSL or language subset, or the language the HDL extends or imitates (\"\" if none)"
+base_relation = "extends (a superset), embedded (a library in it), subset (compiles a subset of it), imitates (borrows its look), or \"\""
+# Vocabulary, grammar and concepts don't overlap: vocabulary is the tokens whose meaning must be learned, grammar the
+# rules for combining them, concepts the ideas beyond both. Each counts what idiomatic hardware design uses.
+vocabulary = "{ base = N, new = M }: distinct tokens a designer must know the meaning of: reserved words, predefined names (types, functions, methods, macros, system tasks; for embedded DSLs, the core library API for single-clock synthesizable RTL, bounded as in toolchains/chisel/features.toml), operator symbols, sigils and region markers. base: the base language's; new: the HDL's own"
+grammar = "{ base = N, new = M }: the rules for combining tokens, counted by rule, not by token: each distinct statement, block, declaration, definition and instantiation form; each expression form (operator precedence and associativity count once per operator family, e.g. binary infix operators; literal forms count once per family); each reference or naming composition (e.g. TL-Verilog's sigil-prefixed names composing into scope paths is one rule; hierarchical a.b.c is one); and the scoping rule (braces, begin/end, indentation). base: the base language's; new: the HDL's own"
+grammar_items = "List: the new grammar rules, one entry per rule counted in grammar.new"
+concepts = "{ base = [...], new = [...] }: concepts a designer must understand. base: base-language concepts hardware design needs (e.g. Scala classes and closures for Chisel; Haskell type classes for Clash); new: language-specific concepts beyond general digital design and the base language (e.g. last-connect semantics, guarded rules, timeline types, pipeline stages, $ANY). One entry per concept, at a consistent granularity"
+days_scratch = "Days of study and practice to become productive (see productive), from scratch (a number: e.g. 0.5, 3, 15)"
+days_base = "Days to become productive from the base language (equal to days_scratch if there's no base)"
+note = "Why these days, in 2-3 sentences: what dominates the learning from scratch and from the base language (e.g. the host language, novel semantics, tooling, documentation quality), relative to SystemVerilog's 10 days from scratch (the anchor)"
+counting = "How vocabulary, grammar and concepts were counted: the HDL's own choices and the lists behind each number (what was excluded and why; the language's full keyword count). The shared method is stated once, in toolchains/chisel/features.toml (embedded DSLs and language subsets) and toolchains/systemverilog/features.toml (standalone HDLs and those extending or imitating another); each file names the one it follows"
+sources = "Links: reference manual, grammar/lexer, tutorials consulted"
+
+# Tools and ecosystem: what working in the language is like beyond the language itself, assessed per HDL in its
+# features.toml [ecosystem] table (not tied to a design). Ordinal like [[feature]]: index = level, 0 = least support.
+# Rate the HDL's own toolchain as a user installs it today; cite evidence (docs, repos, our toolchain README).
+[[ecosystem]]
+id = "source-mapping"
+name = "Source mapping"
+question = "Can tools working on the generated Verilog (simulators, linters, synthesis, waveform viewers) point back to the HDL source?"
+levels = [
+  "Names only: the generated Verilog carries no locations",
+  "Annotations: locations in comments or attributes (e.g. `src` attributes, `@[file:line]` comments), for humans and some tools",
+  "Tool-consumed: `` `line `` directives or source maps, so simulator and lint messages cite the HDL source",
+]
+
+[[ecosystem]]
+id = "debug"
+name = "Debug in source terms"
+question = "Can a designer debug (waveforms, signal names, hierarchy) in terms of the source rather than the generated Verilog?"
+levels = [
+  "Generated only: debug the generated Verilog; source names are often lost or mangled",
+  "Recognizable: source names and hierarchy survive into the generated Verilog and its waveforms",
+  "Source-level: a debugger or viewer presents waveforms, values or state in source terms (types, pipelines, transactions)",
+]
+
+[[ecosystem]]
+id = "generated-code"
+name = "Generated code"
+question = "How usable is the generated Verilog as code: could an engineer read, review and debug it, or hand it to another team?"
+levels = [
+  "Netlist-like: flattened gates or primitives, generated names, little of the source's structure",
+  "Readable with effort: the source's structure is visible, but buried in temporaries, mangled names or boilerplate",
+  "Readable: source names, hierarchy and expressions mostly survive; reviewable with the source alongside",
+  "Hand-written quality: idiomatic SystemVerilog that could be maintained as is",
+]
+
+[[ecosystem]]
+id = "verification"
+name = "Verification"
+question = "What does the language's ecosystem offer for testing and verification?"
+levels = [
+  "External: test the generated Verilog with separate tools (SV testbenches, cocotb)",
+  "Testbenches: write tests in the language or its host (unit-test frameworks, simulation APIs)",
+  "Integrated: also assertions, formal verification or coverage, from the language's own tools",
+]
+
+[[ecosystem]]
+id = "editor"
+name = "Editor support"
+question = "What editor and IDE support exists?"
+levels = [
+  "Minimal: little or no syntax highlighting",
+  "Highlighting: syntax highlighting (and maybe snippets) for common editors",
+  "Language server: diagnostics, navigation or completion in the editor (an LSP or the host language's IDE)",
+  "IDE: an integrated environment with design-aware views (diagrams, waveforms, visualization) beyond a language server",
+]
+
+[[ecosystem]]
+id = "errors"
+name = "Error messages"
+question = "How helpful are compile/elaboration errors?"
+levels = [
+  "Opaque: host-language stack traces or messages about generated code",
+  "Located: errors cite the source location",
+  "Helpful: located, with explanations or suggested fixes",
+]
+
+[[ecosystem]]
+id = "libraries"
+name = "Libraries"
+question = "What reusable hardware is available in the language?"
+levels = [
+  "Minimal: primitives only",
+  "Standard library: common components (FIFOs, arbiters, memories, bus interfaces)",
+  "Rich: an ecosystem of components, buses, IP or SoC generators (e.g. processors, interconnects)",
+]
+
+[[ecosystem]]
+id = "docs"
+name = "Documentation"
+question = "How complete and current is the documentation?"
+levels = [
+  "Sparse: incomplete or out of date with the compiler",
+  "Reference: a current reference manual or API docs",
+  "Thorough: reference, tutorials and worked examples, current",
+]
+
+[[ecosystem]]
+id = "maintenance"
+name = "Maintenance"
+question = "How actively is the toolchain developed and supported?"
+levels = [
+  "Dormant: few changes or releases in the last year",
+  "Active: regular changes, a small team",
+  "Established: frequent releases, many contributors or an organization's backing, an active community",
+]
+# Also recorded per HDL: [ecosystem] codegen = options that change the generated Verilog's readability or source
+# mapping (and whether this repo's build uses them), install and build notes, and links.

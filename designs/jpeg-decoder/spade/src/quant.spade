@@ -1,0 +1,70 @@
+// core_jpeg's jpeg_dqt: the quantization tables (DQT segments' bodies, written into a 4 x 64-byte RAM) and a
+// two-stage pipeline that dequantizes each coefficient (times its table's entry, read from the RAM in the first
+// stage) and moves it from zig-zag order to its row-major position in the block.
+
+// BEGIN-COMPONENT
+use std::mem::clocked_memory;
+use std::mem::read_memory;
+use std::array::unfold;
+use lib::output::Kind;
+use lib::mcu::Coeffs;
+
+// BEGIN-CORE
+// Zig-zag order (T.81 Figure 5) as (row, column) positions: along the anti-diagonals, up-right on even ones (row +
+// column), down-left on odd ones.
+fn zigzag() -> [uint<6>; 64] {
+    let positions: [(uint<3>, uint<3>); 64] = unfold((0, 0), fn |(row, col)| {
+        let up = ((zext(row) +. zext(col)) & 1u4) == 0;
+        if up {
+            if col == 7 { (row +. 1, col) } else if row == 0 { (row, col +. 1) } else { (row -. 1, col +. 1) }
+        } else {
+            if row == 7 { (row, col +. 1) } else if col == 0 { (row +. 1, col) } else { (row +. 1, col -. 1) }
+        }
+    });
+    positions.map(fn |(row, col)| row `concat` col)
+}
+
+// BEGIN-STITCH
+pub entity dqt(
+    clk: clock,
+    rst: bool,
+    img_start: bool,                      // Drops the coefficients in flight.
+    tables: (uint<2>, uint<2>, uint<2>),  // The Y, Cb and Cr components' tables.
+    cfg_valid: bool,                      // A DQT segment's body: per table, its number then 64 entries.
+    cfg_data: uint<8>,
+    cfg_last: bool,
+    input: Coeffs,                        // In zig-zag order.
+    accept: bool,                         // The IDCT can take a block.
+) -> (bool, Coeffs) {  // A block may start (the IDCT can take it and no block end is in flight); the coefficients.
+    // END-STITCH
+    // The tables: a segment's bytes are numbered from its first table's number (0xff), as the original does, so that
+    // a second table in the same segment overwrites the first's.
+    reg(clk) cfg_idx: uint<8> reset(rst: 0xff) =
+        if !cfg_valid { cfg_idx } else if cfg_last { 0xff } else { cfg_idx +. 1 };
+    reg(clk) cfg_table: uint<2> = if cfg_valid && cfg_idx == 0xff { trunc(cfg_data) } else { cfg_table };
+    let entry: uint<6> = trunc(cfg_idx);
+    let dqt: Memory<uint<8>, 256> =
+        inst clocked_memory(clk, [(cfg_valid && cfg_idx != 0xff, cfg_table `concat` entry, cfg_data)]);
+
+    // Stage 1: the coefficient, and its table's entry (by its block's kind: Y, Cb or Cr; end-of-image blocks use
+    // table 0) read from the RAM.
+    let (y, cb, cr) = tables;
+    let table = match input.id.kind { Kind::Y => y, Kind::Cb => cb, Kind::Cr => cr, Kind::Eoi => 0 };
+    reg(clk) valid1 reset(rst: false) = input.valid && !img_start;
+    reg(clk) valid2 reset(rst: false) = valid1 && !img_start;
+    reg(clk) eob: [bool; 2] reset(rst: [false; 2]) = [input.eob, eob[0]];  // Per stage.
+    reg(clk) stage1 = if input.valid {
+        (input.data, input.idx, input.id, inst read_memory(dqt, table `concat` input.idx))
+    } else {
+        stage1
+    };
+    let (data1, idx1, id1, entry1) = stage1;
+
+    // Stage 2: the dequantized coefficient at its position.
+    let factor: uint<9> = zext(entry1);
+    reg(clk) stage2 = if valid1 { (trunc(data1 * factor.as_int()), zigzag()[idx1], id1) } else { stage2 };
+    let (data, idx, id) = stage2;
+    (accept && !eob[0] && !eob[1], Coeffs$(valid: valid2, data, idx, id, eob: eob[1]))
+    // END-CORE
+}
+// END-COMPONENT

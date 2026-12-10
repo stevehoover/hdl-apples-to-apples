@@ -1,0 +1,97 @@
+// core_jpeg's jpeg_core (../SPEC.md) in Filament: the whole baseline JPEG decoder, the component JpegCore (wrapped by
+// adapter.sv, since Filament names every component's clock and reset clk and reset), a pipeline of the stages in
+// stages/, as the SystemVerilog design's (../systemverilog/jpeg_core.sv, whose header describes them):
+//
+//   JpegInput -> JpegBitBuffer -> JpegMcuProc (with JpegDht and JpegMcuId) -> JpegDqt -> JpegIdct2d -> JpegOutput
+//
+// Reused as a team reuses its own modules (each file's header says how it changed): jpeg_input.fil (jpeg-input),
+// jpeg_idct2d.fil and jpeg_idct.fil (jpeg-idct2d, jpeg-idct) and jpeg_output.fil (jpeg-output), with their shared
+// helpers in common.fil. The entropy decoding is new. As in the stages, every signal is in the one-cycle interval
+// ['G, 'G+1] of an invocation that recurs every cycle and state is in ContPrev registers, so the timeline types
+// check widths and structure, not timing (../../../toolchains/filament/README.md "Why the ring's timing isn't in
+// its types"); reset and an image start clear only control state.
+//
+// The exception is the reused JpegIdct2d, whose 1-D IDCTs type their pipelines: its later stages' inputs are typed
+// at 'G+2 and 'G+4 and its outputs at 'G+4, though each is the same wire as one at 'G (a value at 'G+4 of one
+// invocation is at 'G of the invocation four cycles later). Filament has no cast between invocations, so Recast
+// (recast.sv) is one, a wire with a trusted signature, as the library's primitives are: the image start, the end of
+// block and the block id go into JpegIdct2d at those times, and its outputs come back to 'G for JpegOutput.
+// jpeg_core only connects the stages: its core is stitching.
+// BEGIN-COMPONENT
+import "primitives/core.fil";
+import "stages/jpeg_input.fil";
+import "stages/jpeg_bitbuffer.fil";
+import "stages/jpeg_dht.fil";
+import "stages/jpeg_mcu_proc.fil";
+import "stages/jpeg_dqt.fil";
+import "stages/jpeg_idct2d.fil";
+import "stages/jpeg_output.fil";
+
+// BEGIN-CORE
+// BEGIN-STITCH
+extern "recast.sv" {
+   comp Recast[WIDTH]<'G: 1, 'H: 1>(in: ['G, 'G+1] WIDTH) -> (out: ['H, 'H+1] WIDTH) where WIDTH > 0;
+}
+// END-STITCH
+// END-CORE
+
+#[toplevel]
+comp JpegCore<'G: 1>(
+   inport_valid_i: ['G, 'G+1] 1,       // JPEG file bytes, four per word (AXI-Stream).
+   inport_data_i: ['G, 'G+1] 32,
+   inport_strb_i: ['G, 'G+1] 4,
+   inport_last_i: ['G, 'G+1] 1,
+   outport_accept_i: ['G, 'G+1] 1,
+) -> (
+   inport_accept_o: ['G, 'G+1] 1,
+   outport_valid_o: ['G, 'G+1] 1,      // A pixel.
+   outport_width_o: ['G, 'G+1] 16,
+   outport_height_o: ['G, 'G+1] 16,
+   outport_pixel_x_o: ['G, 'G+1] 16,
+   outport_pixel_y_o: ['G, 'G+1] 16,
+   outport_pixel_r_o: ['G, 'G+1] 8,
+   outport_pixel_g_o: ['G, 'G+1] 8,
+   outport_pixel_b_o: ['G, 'G+1] 8,
+   idle_o: ['G, 'G+1] 1,
+) {
+   // BEGIN-CORE
+   // BEGIN-STITCH
+   one := new Const[1, 1]<'G>();
+   input := new JpegInput<'G>(inport_valid_i, inport_data_i, inport_strb_i, inport_last_i, one.out, one.out,
+      bits.inport_accept_o);
+   bits := new JpegBitBuffer<'G>(input.img_start_o, input.data_valid_o, input.data_data_o, input.data_last_o,
+      mcu.inport_pop_o);
+   dht := new JpegDht<'G>(mcu.lookup_req_o, mcu.lookup_table_o, mcu.lookup_input_o);
+   mcu := new JpegMcuProc<'G>(input.img_start_o, input.img_end_o, input.img_width_o, input.img_mode_o,
+      bits.outport_valid_o, bits.outport_data_o, dht.lookup_valid_o, dht.lookup_width_o, dht.lookup_value_o,
+      dqt.inport_blk_space_o);
+   dqt := new JpegDqt<'G>(input.img_start_o, input.img_dqt_table_y_o, input.img_dqt_table_cb_o,
+      input.img_dqt_table_cr_o, input.dqt_cfg_valid_o, input.dqt_cfg_data_o, input.dqt_cfg_last_o,
+      mcu.outport_valid_o, mcu.outport_data_o, mcu.outport_idx_o, mcu.outport_id_o, mcu.outport_eob_o,
+      idct.inport_accept_o);
+   start_rows := new Recast[1]<'G, 'G+2>(input.img_start_o);
+   start_cols := new Recast[1]<'G, 'G+4>(input.img_start_o);
+   eob_ids := new Recast[1]<'G, 'G+4>(dqt.outport_eob_o);
+   id_ids := new Recast[32]<'G, 'G+4>(dqt.outport_id_o);
+   idct := new JpegIdct2d<'G>(input.img_start_o, start_rows.out, start_cols.out, dqt.outport_valid_o,
+      dqt.outport_data_o, dqt.outport_idx_o, dqt.outport_eob_o, eob_ids.out, id_ids.out, output.inport_accept_o);
+   sample_valid := new Recast[1]<'G+4, 'G>(idct.outport_valid_o);
+   sample_data := new Recast[32]<'G+4, 'G>(idct.outport_data_o);
+   sample_idx := new Recast[6]<'G+4, 'G>(idct.outport_idx_o);
+   sample_id := new Recast[32]<'G+4, 'G>(idct.outport_id_o);
+   output := new JpegOutput<'G>(input.img_start_o, input.img_width_o, input.img_height_o, input.img_mode_o,
+      sample_valid.out, sample_data.out, sample_idx.out, sample_id.out, outport_accept_i);
+   inport_accept_o = input.inport_accept_o;
+   outport_valid_o = output.outport_valid_o;
+   outport_width_o = output.outport_width_o;
+   outport_height_o = output.outport_height_o;
+   outport_pixel_x_o = output.outport_pixel_x_o;
+   outport_pixel_y_o = output.outport_pixel_y_o;
+   outport_pixel_r_o = output.outport_pixel_r_o;
+   outport_pixel_g_o = output.outport_pixel_g_o;
+   outport_pixel_b_o = output.outport_pixel_b_o;
+   idle_o = output.idle_o;
+   // END-STITCH
+   // END-CORE
+}
+// END-COMPONENT

@@ -1,0 +1,216 @@
+name = "Spade"
+kind = "standalone"
+paradigms = ["rtl", "functional"]
+replication = ["higher-order"]
+links = { home = "https://spade-lang.org", repo = "https://gitlab.com/spade-lang/spade", docs = "https://docs.spade-lang.org" }
+
+[features.payload-generic]
+level = 1
+how = "struct Packet<T> {dest: uint<2>, payload: T}; entity ring<T>(..., inputs: [Option<Packet<T>>; 4])"
+note = """Units declare type parameters in their signatures (Rust-style; signatures aren't inferred). T is inferred \
+at the instantiation (`inst ring(clk, rst, inputs)`). Same netlist as the base."""
+evidence = "designs/ring/spade@generic/src/main.spade"
+
+[features.timing-abstraction]
+level = 2
+how = "pipeline(3) mul(clk, a, b) { ... reg; ... reg * 2; ... stage(-1).x }"
+note = """First-class pipelines: `reg;` separates stages, and the compiler delays every value so references stay \
+aligned, so restaging means moving `reg;` (plus the declared depth). Placement is by hand, not scheduled."""
+evidence = "https://docs.spade-lang.org/pipelines_hw.html"
+
+[features.flow-control]
+level = 1
+how = "[Option<Packet>; 4]; up.is_none()"
+note = """Option<T> is the standard valid/data pair; ready is a plain bool. Dynamic pipelines (`reg[cond];`) have \
+compiler-derived stall propagation and stage.valid/stage.ready, but handshakes with neighbors are written by hand, \
+so not level 2."""
+evidence = "https://docs.spade-lang.org/reference/dynamic_pipelines.html"
+
+[features.declarations]
+level = 2
+how = "let pkt = match up {...}; decl next; reg(clk) ring = next;"
+note = """let bindings and registers are introduced at their definition with inferred types and widths (annotations \
+optional). Forward references need `decl`; unit signatures are fully typed."""
+evidence = "https://docs.spade-lang.org/registers.html"
+
+[features.metaprogramming]
+level = 1
+how = "<T, #uint N>, uint<{N+1}>, gen if / gen match"
+note = """Generics with type-level integers and arithmetic, and compile-time `gen if`/`gen match` (recursion over \
+type-level N); no general compile-time evaluation or loops."""
+evidence = "https://docs.spade-lang.org/metaprogramming.html"
+
+[features.type-safety]
+level = 2
+how = "trunc(x), zext(x), sext(x)"
+note = "Widths are part of int<N>/uint<N>; mismatches (e.g. a counter's +1 without trunc) are type errors."
+evidence = "https://gitlab.com/spade-lang/spade/-/blob/v0.20.0/spade-tests/src/snapshots/spade_tests__typeinference__counter_without_trunc_causes_type_error.snap"
+
+[features.implicit-clock]
+level = 0
+how = "reg(clk) x reset(rst: v) = ...; inst(clk) / pipeline(n) p(clk, ...)"
+note = "Every register and stateful instance names its clock, and resets are per register."
+evidence = "https://docs.spade-lang.org/registers.html"
+
+[features.clock-gating]
+level = 2
+how = "#[optimize(split_compound_regs, enum_clock_gating)] (or swim.toml optimizations = [...])"
+note = """Level 2 (features.toml counts derived enables): An opt-in compiler pass (enum_clock_gating, documented only in the 0.9.0 changelog) splits each Option register \
+into a tag register and a payload register that loads only on Some: enables derived from validity, which synthesis \
+can turn into clock gates. No gated-clock construct (only an unsafe bool.as_clock()). Between 1 and 2 (derived, but \
+enables, not gates): 1."""
+evidence = "designs/ring/spade@low-power/src/main.spade"
+
+[features.native-sim]
+level = 1
+how = "swim test (cocotb in Python, or C++ with Verilator)"
+note = """Test benches drive the generated Verilog in Verilator/Icarus; Spade-typed values are decoded in tests and \
+in Surfer waveforms."""
+evidence = "https://docs.spade-lang.org/simulation.html"
+
+[learning]
+base = "Rust"
+base_relation = "imitates"
+vocabulary = { base = 49, new = 39 }
+grammar = { base = 24, new = 14 }
+grammar_items = [
+  "entity definitions: entity e(ports) -> T { ... } (stateful units)",
+  "pipeline definitions: pipeline(N) p(ports) -> T { ... }",
+  "stage separators: reg;, reg * N;, reg[cond];",
+  "stage labels and references: 'name, stage(name).x, stage(-1).x, stage.ready, stage.valid",
+  "register declarations: reg(clk) x: T reset(rst: v) = next;",
+  "forward declarations: decl x;",
+  "instantiation: inst e(args), inst(N) p(args)",
+  "port wires: wire and inv types, in ports and struct fields",
+  "set statements: set p = v; (driving an inv wire)",
+  "type-level integers: <#uint N> parameters and uint<{N+1}> type expressions",
+  "compile-time conditionals: gen if, gen match",
+  "named-argument calls and construction: f$(a: x, b), Insn$(kind, rd: r)",
+  "infix calls: a `concat` b",
+  "the swim.toml project file",
+]
+concepts = { base = [
+  "everything is an expression: blocks, if and match yield values",
+  "algebraic data types: structs, tuples, enums with payloads, Option",
+  "pattern matching and destructuring",
+  "immutable let bindings and shadowing",
+  "generics with trait bounds, and type inference",
+  "closures and higher-order functions over arrays (map, zip)",
+], new = [
+  "unit kinds and their timing: combinational fn, stateful entity, latency-typed pipeline",
+  "explicit registers: each names its clock and reset and is defined by its next-state expression",
+  "first-class pipelines: values are delayed automatically to stay aligned across stages; dynamic pipelines propagate stalls",
+  "inverted (inv) wires: values flowing backward through ports",
+  "feedback through decl: units describe a dataflow graph, not sequential code",
+  "widths in types: arithmetic grows the width, narrowing is explicit",
+  "type-level integers with arithmetic, and compile-time gen if/gen match",
+] }
+days_scratch = 9
+days_base = 3
+note = """From Rust about 3 days: what's new is hardware (entities, explicit registers, widths, pipelines, inv) \
+and the toolchain (swim), and the compiler's Rust-style errors with suggested fixes are excellent. From scratch \
+about 9, a little less than SystemVerilog: the Rust idioms come first (ADTs, match, generics, closures), but the \
+type checker removes SystemVerilog's silent-width and race pitfalls. Pre-1.0, so material can be stale."""
+counting = """Method: as for SystemVerilog (toolchains/systemverilog/features.toml); base: Rust's, whose syntax \
+and much of whose semantics (expressions, ADTs, match, generics, traits, closures) Spade borrows, including the \
+standard names a Rust user knows with the same meaning. vocabulary base (49): 12 reserved words (let if else match \
+fn enum struct impl use type true false), 11 predefined names (bool Option Some None map zip fold unzip is_some \
+is_none unwrap_or), 20 operators (= + - * / % == != < > <= >= >> << || && & | ^ !), 6 punctuation (-> results, => \
+match arms, :: paths, . fields and methods, _ wildcards, #[...] attributes); new (39): 11 reserved words (entity \
+reg reset decl inst pipeline stage inv set gen wire), 3 types (uint int clock), 13 std and attribute names (trunc \
+zext sext concat as_int as_uint; Memory clocked_memory read_memory; the stage fields ready and valid; no_mangle; \
+swim.toml's name), 8 operators (wrapping +. -. *. <<. >>.; ~ bitwise not; ^^ logical xor; >>> arithmetic shift), 4 \
+punctuation (` infix calls, $( named arguments, ' stage labels, #uint type-level integers). grammar base (24): fn \
+definitions; struct definitions; enum definitions (with payload variants); type aliases; use declarations; impl \
+blocks; let bindings; patterns (tuples, enum variants, wildcards); if expressions; match expressions; block \
+expressions; binary infix operators; unary operators; calls and method calls; field access; paths (Kind::Reg); \
+tuples; arrays ([T; N] types, [a, b] and [x; N] literals); indexing; closures (written fn |x| e); generics <T> and \
+::<N>; attributes; integer literals (0b0001u4, 0xffff_f000); brace scoping. grammar new (14): grammar_items. Not \
+counted: trait/where (rare in designs), for, initial (FPGA register initialization), mod, as, mut, pub, \
+LOW/HIGH/HIGHIMP (tri-state), assert, macro, extern, unsafe, and std beyond the names above (array methods such as \
+shift_front, ports and clock-domain utilities). The full lexer: 38 words (33 keywords + 5 literal words, \
+spade-ast/src/token.rs, v0.20.0)."""
+sources = [
+  "https://gitlab.com/spade-lang/spade/-/blob/v0.20.0/spade-ast/src/token.rs",
+  "https://docs.spade-lang.org",
+  "https://doc.rust-lang.org/reference/keywords.html",
+]
+
+[ecosystem]
+codegen = [
+  { option = "#[no_mangle] on a unit (a source attribute)", effect = "Keeps the unit's module name plain instead of an escaped, namespaced one; #[no_mangle(all)] also keeps port names (no _i suffix), but is rejected for units with a return value", used = true },
+  { option = "--optimize <passes> (or #[optimize(...)] on a unit, or optimizations = [...] in swim.toml)", effect = "Opt-in passes: split_compound_regs (a register per array element or field) and enum_clock_gating (an Option register becomes a tag register plus a payload register that loads only on Some)", used = false },
+  { option = "--omit-stdlib", effect = "Would drop the standard library and prelude, whose unused modules are most of the output (~1,700 of the ring's 1,868 lines), but then the designs don't compile (\"Use of undeclared name Option\")", used = false },
+  { option = "--item-list <file> (swim passes it)", effect = "Writes every named item with its Verilog name (build/items.ron), for tools mapping Verilog back to the source; the Verilog is unchanged", used = true },
+]
+codegen_note = """A user would #[no_mangle] the top (as the designs do) and use the optimization passes only for \
+clock gating; no option removes the per-wire (* src *) attributes or the unused standard-library modules (synthesis \
+drops those). build.sh therefore produces what users get, but the generated-lines metric overstates Spade: most of \
+the ring's lines are unused stdlib modules, and 382 of its 1,726 measured lines are attribute-only. For fair metrics, \
+measure only modules reachable from the top and count attribute-only lines as comments (as for Amaranth), rather \
+than changing the build."""
+
+[ecosystem.source-mapping]
+level = 1
+how = "(* src = \"file:line,col\" *) attributes on every generated wire and register"
+note = """Each _e_NNNN wire and named signal carries its Spade line and column (standard-library ones as \
+<compiler dir>/stdlib/...), which Yosys keeps; Verilator and lint messages still cite the Verilog. No `line \
+directives or source maps."""
+evidence = "build/ring/spade/gen/spade.sv; toolchains/spade/README.md"
+
+[ecosystem.debug]
+level = 2
+how = "Surfer waveform viewer with Spade's translator plugin (spade-surfer-plugin, which swim builds); swim test writes an .fst per test"
+note = """Surfer shows signals as Spade values (enums, structs, Option, arrays) using the compiler's type information. \
+In other viewers names survive well (77% and 65% of the core's names in the ring and riscv), but compound values are \
+flat vectors. Not tried interactively here."""
+evidence = "https://docs.spade-lang.org/simulation.html; https://codeberg.org/spade-lang/spade/src/branch/main/spade-surfer-plugin"
+
+[ecosystem.verification]
+level = 1
+how = "swim test: cocotb (Python) or Verilator C++ test benches that set and compare values as Spade expressions (s.i.x = \"Some(5)\"); assert statements"
+note = """Between 1 and 2: the language has an assert statement (an SV immediate assertion with a Spade-located \
+message), but it's simulation-only and ignored under Verilator, and there's no formal or coverage flow, so 1."""
+evidence = "https://docs.spade-lang.org/simulation.html; https://docs.spade-lang.org/reference/statements.html"
+
+[ecosystem.editor]
+level = 2
+how = "swim lsp (spade-language-server), used by the VS Code extension spade-lang.spade-syntax, Zed and Helix; community Neovim and Emacs plugins; a tree-sitter grammar"
+note = """Go to definition, inline errors and basic completion; no design-aware views (Surfer is a separate viewer). \
+The VS Code extension has ~420 installs."""
+evidence = "https://docs.spade-lang.org/editor_setup.html; https://marketplace.visualstudio.com/items?itemName=spade-lang.spade-syntax; https://codeberg.org/spade-lang/spade-vscode"
+
+[ecosystem.errors]
+level = 2
+how = "Rust-style (codespan) diagnostics with source spans, notes and suggested fixes"
+note = """Errors explain and suggest (e.g. #[no_mangle(all)] on a unit with a return value suggests an inv input set \
+by the unit); a few cases panic the compiler instead (a stage reference directly in a reg[cond] condition)."""
+evidence = "toolchains/spade/README.md; https://codeberg.org/spade-lang/spade/src/branch/main/spade-diagnostics"
+
+[ecosystem.libraries]
+level = 1
+how = "The bundled std: memories (clocked_memory, dp_bram), fifo, CDC synchronizers and handshakes, edge detectors; git/path dependencies in swim.toml"
+note = """A standard library of common components, but no ecosystem beyond a few community projects (e.g. the \
+spade-v RISC-V core) and no package registry. v0.21 reworks memories (a memory construct, simple_dual_port_ram)."""
+evidence = "https://codeberg.org/spade-lang/spade/src/tag/v0.20.0/spade-compiler/stdlib; https://docs.spade-lang.org/libraries.html"
+
+[ecosystem.docs]
+level = 2
+how = "The Spade book: a guided tutorial (blinky, pipelines), language and swim chapters, a worked WS2812 driver project and a language reference; std docs via swim doc"
+note = """Thorough and tracking main, though pre-1.0 changes outpace it in places: the enum_clock_gating pass is \
+only in the changelog, and some reference sections are TODO."""
+evidence = "https://docs.spade-lang.org; https://docs.spade-lang.org/reference/statements.html"
+
+[ecosystem.maintenance]
+level = 1
+how = "Codeberg spade-lang/spade (moved from GitLab on 2026-09-18): six releases in the year to Nov 2026 (v0.16.0 to v0.21.0, about every two months); ~545 commits from ~18 people"
+note = """Between 1 and 2: frequent releases and a growing community, but three people at Linköping University make \
+most commits (~280, ~130 and ~75), so 1. This repo pins v0.20.0 from the old GitLab URL; v0.21.0 (2026-11-12) is \
+on Codeberg only."""
+evidence = "https://codeberg.org/spade-lang/spade/releases; https://blog.spade-lang.org/moving-to-codeberg/"
+
+[ecosystem.generated-code]
+level = 1
+how = "One SV file: a module per Spade unit (escaped names like \\ring::stop) plus ~1,700 lines of unused stdlib modules; an _e_N wire per expression node with (* src *) attributes; enums and Options as X-padded bit vectors"
+note = "Unit hierarchy and let-bound names survive (the riscv keeps decode, alu, forward and read_reg as modules; the ring's stop keeps pkt, p, out, next), but every subexpression is an `_e_NNNN` wire (1,373 of the riscv's lines mention one), matches become `priority casez ({_e_2222, _e_2224})`, and Option values are `{1'd0, 18'bX}`. Size (11-55x) overstates the core's problem, since most lines are unused stdlib that synthesis drops, while names preserved (65-77%) overstates readability. #[no_mangle] only plain-names the top; no option removes the temporaries."
+evidence = "build/ring/spade/gen/spade.sv, build/riscv/spade/gen/spade.sv"

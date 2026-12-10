@@ -1,0 +1,218 @@
+name = "TL-Verilog"
+kind = "standalone"
+paradigms = ["transaction-level", "rtl"]
+replication = ["scopes"]
+links = { home = "https://tl-x.org", ide = "https://makerchip.com", docs = "https://redwoodeda.com/publications" }
+
+[features.payload-generic]
+level = 3
+how = "$ANY = /upstream$continue ? /upstream$ANY : /in$ANY;"
+note = """$ANY stands for whichever signals downstream logic consumes, so the ring routes fields it never names, \
+and no payload type exists anywhere: adding a field at the producer reaches the consumer with no other change. The \
+base ring qualifies as is (its logic never mentions $data; only the port wiring does), so there's no @generic \
+variant; it's packaged for reuse as a \\TLV macro (\\TLV ring(#_n, $_reset))."""
+evidence = "designs/ring/tl-verilog/ring.tlv"
+
+[features.timing-abstraction]
+level = 2
+how = "|ring @1 ... >>1$ANY"
+note = """Logic is assigned to pipeline stages (@N) and references are timing-abstract (>>1$sig), so retiming means \
+changing stage numbers; staging flip-flops are inferred."""
+evidence = "https://redwoodeda.com/publications"
+
+[features.flow-control]
+level = 2
+how = "$valid / when-conditions (?$valid)"
+note = """When-conditions give signals don't-care semantics when invalid (SandPiper checks for invalid consumption \
+and can clock-gate); backpressure (ready) comes from library macros (tlv_flow_lib), not the language."""
+evidence = "https://github.com/TL-X-org/tlv_flow_lib"
+
+[features.declarations]
+level = 1
+how = "$data[15:0] = ..."
+note = "Signals are introduced by assignment (no declarations); widths are written there, except single-bit and $ANY-propagated signals."
+evidence = "designs/ring/tl-verilog/ring.tlv"
+
+[features.metaprogramming]
+level = 0
+how = "M5 macros (\\TLV ring(/_name, #_size))"
+note = """A macro preprocessor (M5, with loops, recursion and scoped variables, well beyond CPP) plus SV generate and \
+parameters; no typed elaboration language."""
+evidence = "designs/ring/tl-verilog@generic/ring.tlv"
+
+[features.type-safety]
+level = 0
+note = "SystemVerilog expression semantics; mismatches surface as Verilator lint warnings on the generated SV."
+
+[features.implicit-clock]
+level = 1
+note = "Pipelines are clocked implicitly; reset is an ordinary signal (*reset) used in logic."
+
+[features.clock-gating]
+level = 2
+how = "?$valid  (when-condition) + --clkGate"
+note = "When-conditions give signals validity; with --clkGate, SandPiper clock-gates the staging flip-flops of invalid transactions (an ICG per scope and condition, via a clk_gate module mapped to the library's cell)."
+evidence = "designs/ring/tl-verilog@low-power/ring.tlv"
+
+[features.native-sim]
+level = 0
+note = """Simulated via the generated SV (Verilator, in Makerchip); Makerchip maps waveforms and VIZ back to TL-Verilog \
+names and structure."""
+
+[learning]
+base = "SystemVerilog"
+base_relation = "extends"
+vocabulary = { base = 30, new = 23 }
+grammar = { base = 9, new = 11 }
+grammar_items = [
+  "file structure: the format line (\\m5_TLV_version 1d: tl-x.org), then code regions marked \\m5, \\SV, \\TLV and \\SV_plus",
+  "indentation scoping: 3 spaces per level, no begin/end",
+  "scope lines: a sigil-prefixed name on its own line opens a scope: |pipe pipelines, /scope hierarchy, @N stages, ?$when conditions",
+  "replicated scopes: /scope[max:min], indexed by #scope",
+  "references: sigil-prefixed names compose into paths with indices and alignment (/scope[expr]|pipe>>N$sig, /scope[*]$sig, *sv_sig, #scope)",
+  "pipesignal assignment: $sig[msb:lsb] = e; defines the signal and its width (also *sv_sig = e; and $ANY = ...;)",
+  "state signals: $CamelCase names, assigned ahead (<<1$State = e;) or with <=, holding their value when not assigned",
+  "M5 statements in \\m5 regions: use(m5-1.0), var(name, value)",
+  "M5 references in code: m5_name, m5_calc(expr)",
+  "macro definitions: \\TLV name(params)",
+  "macro instantiation: m5+name(args)",
+]
+concepts = { base = [
+  "expression sizing and signedness: silent extension and truncation",
+  "packed vectors and part selects (flattened multi-dimensional ports)",
+], new = [
+  "timing abstraction: logic is placed in pipestages and staging flip-flops are inferred, so retiming means renumbering @N",
+  "transactions: pipesignals as fields of a transaction flowing down a pipeline",
+  "alignment: >>N/<<N refer to a signal of an earlier/later transaction (or stage), the basis of feedback (e.g. a value from the previous cycle)",
+  "when-conditions: validity, with don't-care semantics for invalid transactions (and clock gating derived from them)",
+  "$ANY: signals flow through by name, structurally, with no declared type",
+  "scope hierarchy: replicated, reentrant behavioral scopes and pipelines, with implicit index matching in references",
+  "state signals ($StateSig) that hold their value across invalid transactions",
+  "the region model: SystemVerilog interface code and *sv_sig references around TL-X context",
+  "M5 macro preprocessing as the elaboration language (macros with scope and number parameters)",
+] }
+days_scratch = 8
+days_base = 3
+note = """From SystemVerilog about 3 days: the notation is small, but its concepts (timing-abstract references, \
+$ANY, when-conditions, scope-relative indexing) are new to RTL designers; Makerchip's tutorials and views help. \
+From scratch about 8, less than SystemVerilog: TL-X removes its main burdens and pitfalls (declarations, always \
+blocks, blocking vs nonblocking), though its interface and expression subset remains, and the material is mostly \
+Makerchip's."""
+counting = """Method: as for SystemVerilog (toolchains/systemverilog/features.toml). base: the SystemVerilog that \
+TL-Verilog designs use (module headers in \\SV regions; expressions, part selects and literals within TL-X); new: \
+TL-X and M5. TL-X sigils are tokens of their own, distinct from the operators spelled the same (| / * ? # >> <<), \
+since a sigil prefixes a name (or, for >>N/<<N, a number and a name). vocabulary base (30): 5 reserved words \
+(module endmodule input output logic), $signed, 23 operators (= + - * / % << >> >>> < <= > >= == != && || ! & | ^ \
+~ ?:), +:; new (23): 9 sigils ($ pipesignals, | pipelines, / scopes, @ stages, ? when-conditions, * SystemVerilog \
+signals, # replication indices, >> and << alignment), $$ (\\SV_plus-assigned signals), 5 region markers \
+(\\m5_TLV_version, \\m5, \\SV, \\TLV, \\SV_plus), $ANY, $RETAIN, \\$ (SystemVerilog system names in TL-X, \
+\\$signed), 5 M5 names (use, var, calc, the m5_ prefix for references, the m5+ prefix for instantiation). grammar \
+base (9): module definition with an ANSI port list; binary infix operators; unary operators (with reductions); c ? \
+a : b; concatenation; replication; selects ([i], [m:n], [b +: w]); calls; integer literals. grammar new (11): \
+grammar_items, with the sigil-prefixed names' composition into references one rule (references, item 5) and \
+opening a scope with one another (scope lines, item 3), as uniform schemes. Not counted: \\always_comb (rare); \
+\\source and \\end_source (generated); \\viz_js, \\viz_alpha and \\seq; rarer TL-X forms (@++, @-1, <>0, \
+^attribute, **sv_type, ?*sv_sig, the [N] range shorthand; 39 forms in all, per the TL-X 1d spec and SandPiper); \
+the rest of M5 (its fn, if and loop macros, and its library of 120 indexed macros); and SystemVerilog beyond the \
+above (\\SV regions take any SystemVerilog, counted as SystemVerilog when used)."""
+sources = [
+  "https://github.com/rweda/Makerchip-public/blob/main/docs_for_LLMs/TLXSpec.txt",
+  "https://github.com/rweda/Makerchip-public/blob/main/docs_for_LLMs/M5_spec.txt",
+  "https://tl-x.org",
+  "https://makerchip.com",
+]
+
+[ecosystem]
+# Line counts: non-comment lines of the .sv and _gen.sv together, from sandpiper-saas 1.1.1 (SandPiper 1.14-2022/10/10).
+codegen = [
+  { option = "--iArgs", effect = "Honors SandPiper options on the .tlv's version line (the @low-power variants' --clkGate)", used = true },
+  { option = "--bestsv", effect = "Readability-optimized SV, unconstrained by line correspondence (signals declared in their scopes; ring 34 to 43 lines, RISC-V 205 to 215). Its `line directives remain but drift (the RISC-V core's endmodule maps to .tlv line 149, not 126), so use it with --noline", used = false },
+  { option = "--noline", effect = "No `line directives (no source mapping)", used = false },
+  { option = "--inlineGen", effect = "Declarations and flip-flops inline in the .sv rather than in an `included _gen.sv; in this SandPiper the `line after the inlined block is off by 2", used = false },
+  { option = "--fmtStripUniquifiers", effect = "Drops the L1_-style uniquifier prefixes from names where possible (9 names on the RISC-V core)", used = false },
+  { option = "--fmtFlatSignals", effect = "Declares all signals at the top level, with no hierarchical references (ring 34 to 42 lines)", used = false },
+  { option = "--fmtPackAll, --fmtPack N", effect = "Packs signals' hierarchy levels into packed dimensions (--fmtPackAll implies --fmtFlatSignals)", used = false },
+  { option = "--fmtDeclSingleton, --fmtNoRespace, --fmtEscapedNames, --fmtFullHdlHier, --fmtUseGenerate", effect = "Formatting: one declaration per signal; expression whitespace as written; escaped names resembling TL-Verilog's; generate scopes for non-replicated scopes too; explicit generate/endgenerate", used = false },
+  { option = "--debugSigs (--debugSigsYosys, --debugSigsGtkwave)", effect = "Adds a DEBUG_SIGS hierarchy of copies named as in TL-Verilog, for waveform viewers (ring 34 to 72 lines, RISC-V 205 to 297); Makerchip always passes it", used = false },
+  { option = "--hdl verilog", effect = "Verilog output (reg, always) rather than SystemVerilog (logic, always_ff)", used = false },
+  { option = "--clkGate, --clkEnable, --clkAlways, --clkStageAlways", effect = "How when-conditions become clock gates, flip-flop enables or recirculation: changes the logic, not just its style", used = false },
+  { option = "--xinj, --xclk", effect = "X-injection for values under deasserted when-conditions (and on gated clocks), for simulation", used = false },
+]
+codegen_note = """Makerchip compiles with --debugSigs (for its Waveform view) and SandPiper's defaults otherwise, which keep \
+each .tlv line on one .sv line (mapped by `line) at some cost in readability (uniquified, stage-suffixed names; \
+declarations and flip-flops in _gen.sv). A user handing Verilog to downstream tools would normally choose --bestsv \
+--noline (readable, but unmapped), often with --inlineGen (one file) and --fmtStripUniquifiers. For this repo's \
+generated-code metrics, keep the defaults (as used): they're what TL-Verilog users get and keep the source mapping \
+the Generated Verilog table credits, and --bestsv measured larger, not smaller; --fmtStripUniquifiers is cosmetic \
+(names preserved is already 100%). Don't add --debugSigs: its copies are for simulation."""
+
+[ecosystem.source-mapping]
+level = 2
+how = "`line directives in the translated .sv (each .tlv line stays on one .sv line; \\source tags carry M5 preprocessing back to the original lines)"
+note = """Verilator's messages cite .tlv lines. The flip-flops and declarations in _gen.sv carry no `line, and --bestsv \
+and (by 2 lines, in this SandPiper) --inlineGen leave inaccurate ones (see codegen)."""
+evidence = "build/ring/tl-verilog/gen/ring.sv; build/ring/tl-verilog/gen/include/ring_gen.sv; toolchains/tl-verilog/README.md"
+
+[ecosystem.debug]
+level = 2
+how = "Makerchip: Waveform (signals by TL-Verilog scope, pipeline and stage, from --debugSigs), Diagram, Nav-TLV and VIZ (custom visualizations of state), cross-highlighted; elsewhere, --debugSigs copies with TL-Verilog names for any viewer"
+note = """Source-level in Makerchip (in a browser, or in VS Code via the extension), which compiles on Makerchip's \
+servers and is for open-source designs only. Without --debugSigs (as in this flow) the generated names are \
+recognizable but staged and uniquified (L1_RING_exit_a1, Ring_Port_RING_data_a2)."""
+evidence = "https://makerchip.com; https://github.com/rweda/makerchip-vscode-extension; build/ring/tl-verilog/gen/ring.sv"
+
+[ecosystem.verification]
+level = 1
+how = "Testbenches in the same TL-Verilog (Makerchip's *passed/*failed, $random or --randomUnassigned stimulus), simulated by Verilator; --xinj X-injection under deasserted when-conditions; SV assertions in \\SV_plus or \\SV regions"
+note = """Tests are written in TL-Verilog, and X-injection checks that when-gated (invalid) values aren't consumed. \
+Unsure between 1 and 2, taking the lower: SV assertions work only as embedded SystemVerilog, and there are no \
+TL-Verilog-level assertions, coverage or formal (the Makerchip agent guide: "integrated formal verification to \
+come")."""
+evidence = "https://github.com/rweda/makerchip-vscode-extension/blob/main/packages/makerchip-extension/resources/skills/tlv-ecosystem.md; https://github.com/stevehoover/makerchip_examples"
+
+[ecosystem.editor]
+level = 3
+how = "Makerchip IDE (browser, and VS Code via RedwoodEDA.makerchip): editor, Log, Diagram, Waveform, Nav-TLV, VIZ, cross-view highlighting, AI-agent tools; RedwoodEDA.tlverilog: highlighting, semantic tokens, snippets, hovers"
+note = """An integrated environment with design-aware views, but no language server: no diagnostics, completion or \
+go-to-definition in the editor (compile errors appear in the Log, linked to Nav-TLV lines). The VS Code extensions \
+are early (Makerchip 0.0.5, TL-Verilog 0.0.2, autumn 2026; tens of installs)."""
+evidence = "https://makerchip.com; https://marketplace.visualstudio.com/items?itemName=RedwoodEDA.makerchip; https://marketplace.visualstudio.com/items?itemName=RedwoodEDA.tlverilog"
+
+[ecosystem.errors]
+level = 1
+how = "SandPiper: severity, code (UNASSIGNED-SIG, INDENT, ...), .tlv file:line:char and a marked source excerpt; M5 errors with file:line; SV errors from Verilator, at .tlv lines via `line"
+note = """Borderline 2: tried here, SandPiper's own messages explain ("Signal |pipe$cnt_typo is used but never \
+assigned", "Indentation is 8 spaces, which is not a multiple of 3. Interpreting as 9 spaces.") and say how to \
+silence unused signals. Taking the lower because the M5 and SV layers aren't checked as well: a malformed \
+m5_calc(m5_W + ) passed silently into the SV as `PIPE_cnt_a2 + ;`, and SV expression errors come from Verilator in \
+generated names."""
+evidence = "toolchains/tl-verilog/README.md; https://pypi.org/project/sandpiper-saas/"
+
+[ecosystem.libraries]
+level = 1
+how = "tlv_flow_lib (FIFOs, skid buffers, arbiters, rings, a grid network, credit counters, BRAM macros), tlv_lib (fundamentals), WARP-V (configurable CPU generator: RV32I, MIPS I), Makerchip examples; SV modules instantiate directly"
+note = """A standard library of flow components plus one notable generator (WARP-V); no bus libraries (AXI, \
+Wishbone), and few contributors (tlv_flow_lib: 6 commits by 1 author in the last year)."""
+evidence = "https://github.com/TL-X-org/tlv_flow_lib; https://github.com/TL-X-org/tlv_lib; https://github.com/stevehoover/warp-v; https://github.com/stevehoover/makerchip_examples"
+
+[ecosystem.docs]
+level = 1
+how = "TL-X 1d syntax spec, M5 spec, TLV macros guide, Visual Debug guide (PDFs, with text versions for LLMs); Makerchip's in-IDE tutorials and courses, the LF Building a RISC-V CPU Core course, many examples"
+note = """Tutorials and examples are plentiful, but the reference is a syntax specification that defers semantics to \
+other resources and doesn't cover $ANY, \\TLV macros or M5 (they have separate guides); taking the lower for the \
+incomplete reference."""
+evidence = "https://github.com/rweda/Makerchip-public/tree/main/docs; https://github.com/rweda/Makerchip-public/blob/main/docs_for_LLMs/TLXSpec.txt; https://makerchip.com"
+
+[ecosystem.maintenance]
+level = 1
+how = "Redwood EDA, a small team (the extension repo: 2 committers in the last year); sandpiper-saas 1.1.1 (Nov 2026) runs SandPiper 1.14-2022/10/10; Makerchip extension 0.0.5 (Nov 2026)"
+note = """Makerchip and its VS Code extension are under active development by a small team, but the SandPiper that \
+sandpiper-saas runs is a 2022 build, so compiler fixes and features reach users slowly; the compiler is proprietary, \
+available only as a cloud service."""
+evidence = "https://pypi.org/project/sandpiper-saas/; https://github.com/rweda/makerchip-vscode-extension; build/ring/tl-verilog/version.txt"
+
+[ecosystem.generated-code]
+level = 2
+how = "Flat assigns per pipesignal (CPU_rd_a1: scope prefix, stage suffix), staging flops and declarations in an `included _gen.sv, `line directives; source comments and expressions verbatim"
+note = "Each TL-Verilog line maps to one SV line with its expression and comments intact (`assign CPU_stall_a1 = CPU_live_a1 && CPU_valid_a2 && CPU_is_load_a2 ...`), so it reviews well beside the source. It isn't hand-written quality: names carry scope prefixes and stage suffixes, replicated scopes get uniquifiers (`L1b_CPU_Src[src].L1_value_a2`), retiming lives in dozens of separate `Staging of $x` flops in the include file, and there's `BOGUS_USE boilerplate. Size (2.1-2.3x) is modest and agrees; --bestsv --noline --inlineGen --fmtStripUniquifiers gives one file without `line directives but (tried on the riscv) keeps the stage-suffixed names and staging flops, so still 2."
+evidence = "build/ring/tl-verilog/gen/ring.sv, build/ring/tl-verilog/gen/include/ring_gen.sv, build/riscv/tl-verilog/gen/riscv.sv, build/riscv/tl-verilog/gen/include/riscv_gen.sv"

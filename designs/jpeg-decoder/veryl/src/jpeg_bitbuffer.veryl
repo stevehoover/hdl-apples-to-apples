@@ -1,0 +1,72 @@
+// core_jpeg's jpeg_bitbuffer: the scan's bytes into an eight-byte circular buffer, and its next 32 bits out, from
+// any bit position: the decoder consumes a Huffman code and its coefficient's bits (up to 31) at once. Output is
+// valid with at least 32 bits buffered, or any after the scan's end. (The original's unused ports are left out.)
+// BEGIN-COMPONENT
+// BEGIN-CORE
+// BEGIN-STITCH
+module jpeg_bitbuffer (
+    clk_i          : input  clock    ,
+    rst_i          : input  reset    ,
+    img_start_i    : input  logic    , // Empties the buffer.
+    inport_valid_i : input  logic    ,
+    inport_data_i  : input  logic<8> ,
+    inport_last_i  : input  logic    , // The scan has ended (with no byte).
+    outport_pop_i  : input  logic<6> , // Bits consumed (when valid).
+    inport_accept_o: output logic    ,
+    outport_valid_o: output logic    ,
+    outport_data_o : output logic<32>, // The next 32 bits, the first in bit 31.
+) {
+    // END-STITCH
+    var ram   : logic<8> [8];
+    var wr_ptr: logic<6>    ; // In bits: byte [5:3], bit [2:0].
+    var rd_ptr: logic<6>    ;
+    var count : logic<7>    ; // Bits buffered.
+    var drain : logic       ; // The scan has ended.
+
+    let push: logic = inport_valid_i && inport_accept_o;
+    let pop : logic = outport_valid_o && outport_pop_i != 0;
+    assign inport_accept_o = count <= 56;
+    assign outport_valid_o = count >= 32 || drain && count != 0;
+
+    // (The RAM is written in the reset's else, as the original's: not during a reset or an image start.)
+    #[allow(missing_reset_statement)]
+    always_ff {
+        if_reset {
+            wr_ptr = 0;
+            rd_ptr = 0;
+            count  = 0;
+            drain  = 0;
+        } else if img_start_i {
+            wr_ptr = 0;
+            rd_ptr = 0;
+            count  = 0;
+            drain  = 0;
+        } else {
+            if push {
+                ram[wr_ptr[5:3]] =  inport_data_i;
+                wr_ptr           += 8;
+            }
+            if pop {
+                rd_ptr += outport_pop_i;
+            }
+            if push || pop {
+                count = count + (if push ? 7'd8 : 7'd0) - (if pop ? outport_pop_i : 6'd0);
+            }
+            if inport_last_i {
+                drain = 1;
+            }
+        }
+    }
+
+    // The five bytes from the read pointer's, shifted to its bit.
+    var window: logic<5, 8>;
+    always_comb {
+        for k in 0..5 {
+            window[4 - k] = ram[(rd_ptr[5:3] + k) as 3];
+        }
+    }
+    let aligned: logic<40> = window << rd_ptr[2:0];
+    assign outport_data_o = aligned[39:8];
+    // END-CORE
+}
+// END-COMPONENT

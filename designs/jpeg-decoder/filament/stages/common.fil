@@ -1,0 +1,107 @@
+// Helpers shared by the decoder's stages. The reused designs (jpeg-input, jpeg-idct2d with jpeg-idct, jpeg-output)
+// each declared their own, identical copies, but Filament's component names are global, so they're defined once
+// here, moved unchanged from those files.
+// BEGIN-COMPONENT
+import "primitives/core.fil";
+
+// BEGIN-CORE
+// in == V.
+comp Is[W, V]<'G: 1>(in: ['G, 'G+1] W) -> (out: ['G, 'G+1] 1) where W > 0 {
+   value := new Const[W, V]<'G>();
+   eq := new Eq[W]<'G>(in, value.out);
+   out = eq.out;
+}
+
+// A register that loads in when en (0 after reset): its value before this cycle's load.
+comp Reg[W]<'G: 1>(en: ['G, 'G+1] 1, in: ['G, 'G+1] W) -> (out: ['G, 'G+1] W) where W > 0 {
+   d := new Mux[W]<'G>(en, in, r.prev);
+   r := new ContPrev[W, 1]<'G>(d.out);
+   out = r.prev;
+}
+
+// A register that loads in when en; not reset.
+comp DataReg[W]<'G: 1>(en: ['G, 'G+1] 1, in: ['G, 'G+1] W) -> (out: ['G, 'G+1] W) where W > 0 {
+   d := new Mux[W]<'G>(en, in, r.prev);
+   r := new ContPrev[W, 0]<'G>(d.out);
+   out = r.prev;
+}
+
+// A register that loads in when en, cleared by clear (and reset).
+comp CtlReg[W]<'G: 1>(clear: ['G, 'G+1] 1, en: ['G, 'G+1] 1, in: ['G, 'G+1] W) -> (out: ['G, 'G+1] W) where W > 0 {
+   zero := new Const[W, 0]<'G>();
+   load := new Mux[W]<'G>(en, in, r.prev);
+   d := new Mux[W]<'G>(clear, zero.out, load.out);
+   r := new ContPrev[W, 1]<'G>(d.out);
+   out = r.prev;
+}
+
+// A CtlReg counting up when en.
+comp Count[W]<'G: 1>(clear: ['G, 'G+1] 1, en: ['G, 'G+1] 1) -> (out: ['G, 'G+1] W) where W > 0 {
+   one := new Const[W, 1]<'G>();
+   inc := new Add[W]<'G>(r.out, one.out);
+   r := new CtlReg[W]<'G>(clear, en, inc.out);
+   out = r.out;
+}
+
+// One-hot: out{addr} = en, the others 0.
+comp Decode[K]<'G: 1>(en: ['G, 'G+1] 1, addr: ['G, 'G+1] K) -> (out[N]: ['G, 'G+1] 1) with {
+   let N = pow2(K);
+} where K > 0 {
+   assume N == pow2(K);
+   msb := new Select[K, K-1]<'G>(addr);
+   not_msb := new Not[1]<'G>(msb.out);
+   hi_en := new And[1]<'G>(en, msb.out);
+   lo_en := new And[1]<'G>(en, not_msb.out);
+   if K == 1 {
+      out{0} = lo_en.out;
+      out{1} = hi_en.out;
+   } else {
+      let H = pow2(K-1);
+      rest := new Slice[K, K-2, 0]<'G>(addr);
+      lo := new Decode[K-1]<'G>(lo_en.out, rest.out);
+      hi := new Decode[K-1]<'G>(hi_en.out, rest.out);
+      out{0..H} = lo.out{0..H};
+      out{H..N} = hi.out{0..H};
+   }
+}
+
+// in{sel}: a tree of muxes, split on sel's MSB.
+comp Pick[W, K]<'G: 1>(sel: ['G, 'G+1] K, in[N]: ['G, 'G+1] W) -> (out: ['G, 'G+1] W) with {
+   let N = pow2(K);
+} where W > 0, K > 0 {
+   assume N == pow2(K);  // (Has the solver add pow2's facts, e.g. N == 2*pow2(K-1).)
+   msb := new Select[K, K-1]<'G>(sel);
+   if K == 1 {
+      m := new Mux[W]<'G>(msb.out, in{1}, in{0});
+      out = m.out;
+   } else {
+      let H = pow2(K-1);
+      rest := new Slice[K, K-2, 0]<'G>(sel);
+      lo := new Pick[W, K-1]<'G>(rest.out, in{0..H});
+      hi := new Pick[W, K-1]<'G>(rest.out, in{H..N});
+      m := new Mux[W]<'G>(msb.out, hi.out, lo.out);
+      out = m.out;
+   }
+}
+
+// A memory of 2^K words: in is written at waddr when write, and the word at raddr is out (unregistered). Registers,
+// as Filament has no memories; their reset to 'x is Filament's: ContPrev[W, 0], so a reset clobbers the contents in
+// RTL simulation (synthesis drops it).
+// BEGIN-LIBRARY
+comp Ram[W, K]<'G: 1>(write: ['G, 'G+1] 1, waddr: ['G, 'G+1] K, in: ['G, 'G+1] W, raddr: ['G, 'G+1] K) -> (
+   out: ['G, 'G+1] W,
+) where W > 0, K > 0 {
+   let N = pow2(K);
+   assume N == pow2(K);
+   en := new Decode[K]<'G>(write, waddr);
+   bundle word[N]: ['G, 'G+1] W;
+   for i in 0..N {
+      r := new DataReg[W]<'G>(en.out{i}, in);
+      word{i} = r.out;
+   }
+   rd := new Pick[W, K]<'G>(raddr, word{0..N});
+   out = rd.out;
+}
+// END-LIBRARY
+// END-CORE
+// END-COMPONENT

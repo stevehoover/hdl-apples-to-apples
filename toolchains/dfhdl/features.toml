@@ -1,0 +1,200 @@
+name = "DFHDL"
+kind = "embedded"
+host = "Scala"
+paradigms = ["generator", "rtl", "dataflow"]
+replication = ["host-loop"]
+links = { home = "https://dfianthdl.github.io", repo = "https://github.com/DFiantHDL/DFHDL" }
+
+[features.payload-generic]
+level = 1
+how = "class Ring[T <: DFType](val payload: T, ...); val in_data = payload X N <> IN"
+note = "A design takes its payload's DFType as a value parameter with a Scala type bound (as DFHDL's own RTGenericRom does); a Struct payload flows through unchanged (checked with a two-field struct). The base ring uses Bits(W)."
+evidence = "designs/ring/dfhdl@generic/Ring.scala"
+
+[features.timing-abstraction]
+level = 1
+how = "x.reg(n) / x.prev(n) / x.pipe; DFDesign (dataflow) vs RTDesign"
+note = "The dataflow domain is designed to be timing-agnostic, but 0.23 lowers each .prev/.pipe to exactly one register (ToRT: valid/ready/stall handling is a TODO), so cycle placement is still manual; .reg(n) delay helpers."
+evidence = "designs/ring/dfhdl@dataflow/Ring.scala"
+
+[features.flow-control]
+level = 0
+how = "in_valid/in_ready as Bit X N ports"
+note = "No standard handshake types (Interface can define one, as the docs' Stream example does). Dataflow semantics define bubbles as stalls, but the compiler doesn't implement them yet."
+evidence = "https://github.com/DFiantHDL/DFHDL/blob/main/compiler/stages/src/main/scala/dfhdl/compiler/stages/ToRT.scala"
+
+[features.declarations]
+level = 2
+how = "val valid = ring_valid(up) || in_valid(i)"
+note = "Combinational values are Scala vals with inferred types/widths; ports, variables and registers (needed for the ring's forward references) are declared with explicit types (UInt(2) X N <> VAR.REG)."
+evidence = "designs/ring/dfhdl/Ring.scala"
+
+[features.metaprogramming]
+level = 2
+how = "Scala 3 (for loops, classes, type parameters, givens) builds the design"
+note = "Elaboration is Scala execution; Int <> CONST parameters are kept as HDL parameters unless read into Scala (toScalaInt), which specializes the design."
+evidence = "designs/ring/dfhdl/Ring.scala"
+
+[features.type-safety]
+level = 2
+how = "u2 - u8 and s8 := u8 are compile errors; .resize/.extend/.truncate are explicit"
+note = "Bit-accurate and strongly typed, checked mostly by the Scala compiler (widths are type-level singletons where known) and otherwise at elaboration."
+evidence = "https://dfianthdl.github.io/user-guide/type-system/"
+
+[features.implicit-clock]
+level = 1
+how = "RTDesign: VAR.REG uses the domain's clk/rst; @timing.clock/@timing.reset/@timing.related override"
+note = "Default domain is sync, active-high rst and clk, from ElaborationOptions; related domains (e.g. includeReset = false) adjust per region."
+evidence = "designs/ring/dfhdl/Ring.scala"
+
+[features.clock-gating]
+level = 0
+how = "if (en) r.din := x"
+note = """Enables are ordinary conditional logic in the RT domain; no clock-enable or gated-clock construct in 0.23 \
+(domain configs set clock edge and reset, not enables)."""
+evidence = "https://dfianthdl.github.io/user-guide/design-domains/"
+
+[features.native-sim]
+level = 1
+how = "<design> simulate -t verilator (DFHDL testbench designs compiled to HDL)"
+note = "Testbenches are DFHDL (portless ED/RT designs), compiled to Verilog/VHDL and run by an external simulator (Verilator, GHDL, Icarus, NVC, Questa...), optionally from a DFTools container. No simulator of its own."
+evidence = "https://dfianthdl.github.io/user-guide/command-line/"
+
+[learning]
+base = "Scala 3"
+base_relation = "embedded"
+vocabulary = { base = 58, new = 54 }
+grammar = { base = 25, new = 3 }
+grammar_items = [
+  "T <> M composes a DFHDL type with a modifier: as a declaration, T <> IN | OUT | VAR[.REG] [init v]; as a type, x: T <> VAL | CONST (parameters, struct fields, values)",
+  "Literal interpolators with optional widths: b\"1010\", h\"FF\", d\"5'0\", sd\"-1\"",
+  "Domain and region blocks: val d = new RTDomain: ... declares signals in a related clock/reset domain; new d.RTRegion: ... assigns that domain's registers from outside it",
+]
+concepts.base = [
+  "Classes with constructor parameters, and inheritance from library classes (RTDesign, RTDomain)",
+  "Immutable vals and expression-oriented code (blocks and if as values)",
+  "Closures and higher-order functions",
+  "Generic classes with bounded type parameters ([T <: DFType])",
+  "Collections (Seq, ranges) transformed with higher-order combinators (fill, tabulate, map, zip, reduce)",
+  "Enums, case classes and pattern matching",
+  "Static typing with type inference, including singleton (literal) types for widths in error messages",
+  "Givens, implicit conversions and extension methods, as consumed",
+  "Operators as methods, which libraries overload",
+  "Packages and the build (scala-cli, the compiler plugin)",
+]
+concepts.new = [
+  "Elaboration: Scala 3 runs to build the design; Scala values vs DFHDL values; CONST parameters vs Scala values (toScalaInt specializes)",
+  "Design domains: dataflow (DFDesign: .prev, bubbles), register-transfer (RTDesign) and event-driven (EDDesign), one syntax with different semantics",
+  "Registers as VAR.REG: reading the current value vs assigning .din",
+  "Implicit clock/reset domains and related domains (e.g. includeReset = false); a register's process follows where it's assigned",
+  "Bit-accurate widths as Scala types, checked by the compiler (resize/extend/truncate)",
+  "Hardware if/match as expressions (muxes)",
+]
+days_scratch = 18
+days_base = 7
+note = """From Scala 3, about 7 days: DFHDL is pre-1.0, with docs ahead of the release and few examples beyond the \
+user guide; its three domains, register/reset subtleties (registers without init are held in reset) and internal \
+errors as JVM stack traces take practice. From scratch, about 18: there's no DFHDL-targeted introduction to Scala \
+3 (braceless syntax, givens, enums, widths as types in error messages), on top of the domain concepts."""
+counting = """Method: as for Chisel (toolchains/chisel/features.toml), RT domain only (not the DF and ED domains' \
+.prev/.pipe/processes). vocabulary.new (54), from dfhdl.* per the user guide and designs/*/dfhdl: RTDesign IN OUT \
+VAR VAL CONST <> X Struct; Bit Boolean Bits UInt SInt until/to Encoded Manual b h d sd (the literal interpolators) \
+all; REG din init reg RTDomain RTRegion @timing.related includeReset; sel; := ++ x(hi, lo) (apply as bit \
+selection) resize truncate extend bits uint sint signed as toBits toUInt repeat .& .| .^ +^ rising falling clog2 \
+toScalaInt; commit (the mode of the plugin-injected main that writes the Verilog). Scala's if and match act on \
+DFHDL values with no new tokens or forms (a concept, not grammar). grammar.new (3): grammar_items. Base, Scala 3 \
+(42 hard keywords, plus soft keywords): vocabulary.base (58): reserved words (16): import class extends val def \
+new if else for match case true false this enum (for Encoded enumerations) end (soft, the end markers); no object \
+or App (the plugin generates the top's main); reserved symbols (7): = : => <- _ <: @; operators (20): + - * / % == \
+!= < <= > >= && || ! & | ^ ~ << >> (DFHDL overloads == and != with their usual meaning; * is also the import \
+wildcard and | pattern alternatives); library (15): Int Boolean String Seq fill tabulate until to map zip \
+zipWithIndex reduce foldLeft max require. grammar.base (25): import clauses (wildcard pkg.*); class definitions \
+(constructor and val parameters, extends, a colon-introduced body); case classes; enum definitions (parameterized \
+cases); val definitions (several names, type ascription); def definitions; parameter clauses (typed, with \
+defaults); type parameters and arguments (UInt[32], [T <: DFType]); named arguments; instance creation (new \
+C(args), or C(args) by universal apply); anonymous subclasses (new RTDomain: ...); application; member selection; \
+infix operations (precedence by first character, including alphanumeric methods such as Bit X N and x <> IN, and \
+infix types); prefix operators; function literals; placeholder syntax; if/else expressions; match expressions \
+(alternatives a | b, wildcard _); for loops with generators (tuple patterns); tuples; annotations (@a(args)); \
+significant indentation, with end markers, as the scoping rule; numeric literals; string literals (including \
+interpolated ones, id"...")."""
+sources = [
+  "https://dfianthdl.github.io/getting-started/hello-world/",
+  "https://dfianthdl.github.io/user-guide/type-system/",
+  "https://dfianthdl.github.io/user-guide/design-domains/",
+  "https://docs.scala-lang.org/scala3/book/introduction.html",
+  "https://docs.scala-lang.org/scala3/reference/soft-modifier.html",
+]
+
+[ecosystem]
+codegen = [
+  { option = "-b verilog.sv2009, the default (also verilog.v95/v2001/sv2005/sv2012/sv2017, vhdl.v93/v2008/v2019)", effect = "Backend dialect: the SystemVerilog dialects keep structs, enums and packed arrays as typedefs; the Verilog ones must lower them", used = true },
+  { option = "--drop-whole-vec-assign", effect = "Lowers whole-vector constant drives into element-wise loops", used = false },
+  { option = "--global-defs-name", effect = "Renames the shared <Top>_defs.svh declarations file", used = false },
+  { option = "@hw.annotation.flattenMode.transparent (on a nested domain or design)", effect = "The flattened domain's members keep their own names, without a domain-name prefix", used = true },
+]
+codegen_note = """Users would keep the default sv2009 for SystemVerilog tools and choose v2001 only for Verilog-only \
+front ends, or a VHDL backend. This repo's defaults are fair: the output is compact and keeps Scala names, and \
+Int <> CONST parameters stay SV parameters. The always-emitted dfhdl_defs.svh macros (in gen/include) aren't counted as \
+generated lines, being .svh."""
+
+[ecosystem.source-mapping]
+level = 0
+how = "None: the SV carries no source locations"
+note = """Names follow Scala vals and design classes, so mapping back is by name; no 0.23.3 option (CLI or \
+CompilerOptions) emits locations."""
+evidence = "build/ring/dfhdl/gen/Ring.sv; toolchains/dfhdl/README.md"
+
+[ecosystem.debug]
+level = 1
+how = "Readable SV with Scala names and struct and enum typedefs; waveforms from the external simulator (simulate mode)"
+note = """Hierarchy, val names (valid_0, ...) and types survive as SV structs and enums, so viewers that decode SV \
+types show them; DFHDL has no simulator or debugger of its own."""
+evidence = "build/riscv/dfhdl/gen/Riscv.sv; https://dfianthdl.github.io/user-guide/command-line/"
+
+[ecosystem.verification]
+level = 1
+how = "DFHDL testbench designs (portless designs using assert, report, print and finish), compiled to HDL and run by simulate mode on Verilator, GHDL, Icarus, NVC or Questa"
+note = """Tests are written in DFHDL and its assertions become SV/VHDL assertions in an external simulator; no \
+formal or coverage tooling (the Simulation docs page is empty)."""
+evidence = "https://dfianthdl.github.io/user-guide/command-line/; https://dfianthdl.github.io/user-guide/simulation/"
+
+[ecosystem.editor]
+level = 2
+how = "Scala's Metals language server (VS Code, recommended; Vim, Emacs, Sublime) or IntelliJ; in-browser examples on Scastie"
+note = """Width and type errors are Scala compile errors (via the DFHDL plugin), so Metals can report many hardware \
+mistakes as you type; no DFHDL-specific editor tooling or design views."""
+evidence = "https://dfianthdl.github.io/getting-started/initial-setup/"
+
+[ecosystem.errors]
+level = 2
+how = "Scala compile-time errors with DFHDL-specific messages; elaboration errors with file:line:col"
+note = """Width and sign mismatches are compile errors that explain the problem and suggest a fix (e.g. .resize), in \
+the source; but 0.23.3 also crashed with raw JVM stack traces and miscompiled in several cases we hit."""
+evidence = "toolchains/dfhdl/README.md"
+
+[ecosystem.libraries]
+level = 0
+how = "dfhdl.lib: a generic ROM, constant dividers, a priority encoder, matrix helpers; board and Pmod resource definitions; dfhdl-ips (interactive and VGA-monitor simulation hooks)"
+note = "No FIFOs, arbiters, bus interfaces or processors; components beyond primitives are hand-written."
+evidence = "https://github.com/DFiantHDL/DFHDL/tree/main/lib/src/main/scala/dfhdl/lib; https://github.com/DFiantHDL/dfhdl-ips"
+
+[ecosystem.docs]
+level = 1
+how = "dfianthdl.github.io: getting started, a user guide (type system, domains, state, interfaces, naming, compilation, command line), transitioning from Verilog, in-browser examples"
+note = """Good where written, with worked examples, but the Simulation page is empty, Errors is "TBD", and the site \
+tracks main, ahead of the release in places (annotation packages differed in 0.23.3); so taking the lower level."""
+evidence = "https://dfianthdl.github.io/user-guide/simulation/; https://dfianthdl.github.io/user-guide/errors/; toolchains/dfhdl/README.md"
+
+[ecosystem.maintenance]
+level = 1
+how = "GitHub DFiantHDL/DFHDL: 9 releases (0.17.0 to 0.23.3, the last in Sep 2026) and ~980 commits in the year to Nov 2026"
+note = """Very active but essentially one developer (Oron Port, nearly all commits, plus bots), with a small community \
+(~100 stars); pre-1.0 and fast-moving, and quiet since the Sep 2026 release."""
+evidence = "https://github.com/DFiantHDL/DFHDL/releases; https://github.com/DFiantHDL/DFHDL/graphs/contributors"
+
+[ecosystem.generated-code]
+level = 2
+how = "One SV module per design plus the shared dfhdl_defs.svh macros: enums and structs as typedefs, Scala names, always_comb/always_ff with if/case; source loops unrolled, comments dropped"
+note = "The riscv is close to hand-written: typedef enum Opcode, a packed struct per pipeline register (`ex <= '{op, id.pc, imm, read_0, ...}`), `unique case (ex.op)`, every val named as in the Scala. I took 2 over 3 because the ring's for loop is unrolled into dest_0..dest_3 behind a `$fatal` guard requiring N == 4 (so the parameters no longer generalize), source comments are dropped, and every file includes the DFHDL macro header (`EBY_U). It's the most compact non-source-like output (1.2x riscv tokens; 3.6x for the ring, from the unrolling), so size and readability agree."
+evidence = "build/ring/dfhdl/gen/Ring.sv, build/ring/dfhdl/gen/include/dfhdl_defs.svh, build/riscv/dfhdl/gen/Riscv.sv, build/riscv/dfhdl/gen/include/dfhdl_defs.svh"

@@ -1,0 +1,86 @@
+// core_jpeg's jpeg_bitbuffer, as the SystemVerilog design's (../../systemverilog/jpeg_bitbuffer.sv, whose header
+// describes it): the scan's bytes into an eight-byte circular buffer, and its next 32 bits out, from any bit position.
+// BEGIN-COMPONENT
+import "primitives/core.fil";
+import "common.fil";
+
+// BEGIN-CORE
+// BEGIN-STITCH
+comp JpegBitBuffer<'G: 1>(
+   img_start_i: ['G, 'G+1] 1,      // Empties the buffer.
+   inport_valid_i: ['G, 'G+1] 1,
+   inport_data_i: ['G, 'G+1] 8,
+   inport_last_i: ['G, 'G+1] 1,    // The scan has ended (with no byte).
+   outport_pop_i: ['G, 'G+1] 6,    // Bits consumed (when valid).
+) -> (
+   inport_accept_o: ['G, 'G+1] 1,
+   outport_valid_o: ['G, 'G+1] 1,
+   outport_data_o: ['G, 'G+1] 32,  // The next 32 bits, the first in bit 31.
+) {
+   // END-STITCH
+   // The pointers, in bits (byte [5:3], bit [2:0]), the bits buffered, and whether the scan has ended. Output is
+   // valid with at least 32 bits buffered, or any after the scan's end.
+   one := new Const[1, 1]<'G>();
+   eight6 := new Const[6, 8]<'G>();
+   wr_inc := new Add[6]<'G>(wr_ptr.out, eight6.out);
+   wr_ptr := new CtlReg[6]<'G>(img_start_i, push.out, wr_inc.out);
+   rd_inc := new Add[6]<'G>(rd_ptr.out, outport_pop_i);
+   rd_ptr := new CtlReg[6]<'G>(img_start_i, pop.out, rd_inc.out);
+   zero7 := new Const[7, 0]<'G>();
+   eight7 := new Const[7, 8]<'G>();
+   pop7 := new ZeroExtend[6, 7]<'G>(outport_pop_i);
+   added := new Mux[7]<'G>(push.out, eight7.out, zero7.out);
+   removed := new Mux[7]<'G>(pop.out, pop7.out, zero7.out);
+   plus := new Add[7]<'G>(count.out, added.out);
+   count_next := new Sub[7]<'G>(plus.out, removed.out);
+   moved := new Or[1]<'G>(push.out, pop.out);
+   count := new CtlReg[7]<'G>(img_start_i, moved.out, count_next.out);
+   drain := new CtlReg[1]<'G>(img_start_i, inport_last_i, one.out);
+   room := new Const[7, 56]<'G>();
+   accept := new Lte[7]<'G>(count.out, room.out);
+   push := new And[1]<'G>(inport_valid_i, accept.out);
+   word := new Const[7, 32]<'G>();
+   full := new Gte[7]<'G>(count.out, word.out);
+   empty := new Is[7, 0]<'G>(count.out);
+   not_empty := new Not[1]<'G>(empty.out);
+   rest := new And[1]<'G>(drain.out, not_empty.out);
+   valid := new Or[1]<'G>(full.out, rest.out);
+   no_pop := new Is[6, 0]<'G>(outport_pop_i);
+   popping := new Not[1]<'G>(no_pop.out);
+   pop := new And[1]<'G>(valid.out, popping.out);
+
+   // The buffer: eight bytes, written at the write pointer (not during an image start, as SV's), registers as
+   // Filament has no memories.
+   // BEGIN-LIBRARY
+   not_start := new Not[1]<'G>(img_start_i);
+   write := new And[1]<'G>(push.out, not_start.out);
+   wr_byte := new Slice[6, 5, 3]<'G>(wr_ptr.out);
+   wr_en := new Decode[3]<'G>(write.out, wr_byte.out);
+   bundle ram[8]: ['G, 'G+1] 8;
+   for i in 0..8 {
+      r := new DataReg[8]<'G>(wr_en.out{i}, inport_data_i);
+      ram{i} = r.out;
+   }
+   // END-LIBRARY
+
+   // The five bytes from the read pointer's, shifted to its bit.
+   rd_byte := new Slice[6, 5, 3]<'G>(rd_ptr.out);
+   bundle window[5]: ['G, 'G+1] 8;
+   for k in 0..5 {
+      offset := new Const[3, k]<'G>();
+      addr := new Add[3]<'G>(rd_byte.out, offset.out);
+      at := new Pick[8, 3]<'G>(addr.out, ram{0..8});
+      window{k} = at.out;
+   }
+   bytes := new ConcatBundle[8, 5]<'G>(window{0..5});  // (Element 0 in the MSBs.)
+   bit := new Slice[6, 2, 0]<'G>(rd_ptr.out);
+   aligned := new ShiftLeft[40, 3]<'G>(bytes.out, bit.out);
+   data := new Slice[40, 39, 8]<'G>(aligned.out);
+   // BEGIN-STITCH
+   inport_accept_o = accept.out;
+   outport_valid_o = valid.out;
+   outport_data_o = data.out;
+   // END-STITCH
+}
+// END-CORE
+// END-COMPONENT

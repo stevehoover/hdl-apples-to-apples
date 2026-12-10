@@ -1,0 +1,67 @@
+[undefined]
+mutation = "ring.c line 34: `!exits` -> `!exist`"
+bug_line = 34
+stage = "compiler"
+cites = "source"
+reported_line = 34
+level = 3
+message = """
+Elaborating dataflow of function: ring
+Traceback (most recent call last):
+  File "/home/steve/repos/hdl-apples-to-apples/tools/pipelinec/src/C_TO_LOGIC.py", line 2446, in C_AST_REF_TOKS_TO_CONST_C_TYPE
+    raise Exception(
+Exception: It looks like variable exist is not defined? /tmp/diag/pipelinec/undefined/src/ring.c:34:34
+"""
+note = "Raised as an uncaught Python exception: the clear, exactly located message (line and column of the misspelled use) comes last, after a ~78-line Python traceback through PipelineC's C_TO_LOGIC.py. Under 2 s."
+
+[width]
+mutation = "ring.c line 33: `next[i] = pkt;` -> `next[i].data.dest = pkt.data.data; next[i].data.data = pkt.data.data;` (dest forwarded from the 16-bit data)"
+bug_line = 33
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "Legal by C's semantics (implicit integer conversion to uint2_t): PipelineC accepts it silently and emits resize(..., 2) in the VHDL, so GHDL's Verilog just slices 2 bits. Verilator -Wall reports the same 26 warnings as the unmutated design (unused bits, file names), none about this."
+
+[syntax]
+mutation = "ring.c line 39: the `}` closing the for loop removed"
+bug_line = 39
+stage = "compiler"
+cites = "other"
+level = 1
+message = """
+Parsing C syntax...
+pycparser says you messed up: /tmp/diag/pipelinec/syntax/src/ring.c: At end of input
+"""
+note = "pycparser's error names the file but no line (\"At end of input\": the function's closing brace closed the loop instead). Under 2 s."
+
+[paren]
+mutation = "ring.c line 31: the `)` closing `(pkt.data.dest == i)` removed"
+bug_line = 31
+stage = "compiler"
+cites = "source"
+reported_line = 31
+level = 2
+message = """
+Parsing C syntax...
+pycparser says you messed up: /tmp/diag2/pipelinec/paren/src/ring.c:31:52: before: ;
+"""
+note = "pycparser locates it exactly (line and column of the `;` where the `)` should be) but says only \"before: ;\", not what's missing. Under 2 s."
+
+[multiple]
+mutation = "ring.c line 33 (inserted): `o.in_ready[i] = !pkt.valid;` after `o.in_ready[i] = !up.valid;`"
+bug_line = 33
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "Legal by C's semantics (the last assignment wins): PipelineC accepts it silently, and the first assignment simply disappears. Verilator -Wall reports the same 26 warnings as the unmutated design, and Yosys `check -assert` passes. ~3 s."
+
+[loop]
+mutation = "ring.c line 29: `ring_regs[(i + N - 1) % N]` -> `next[(i + N - 1) % N]` (the upstream stop's next-state value, not its register)"
+bug_line = 29
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "C's sequential semantics can't express the loop: stops 1-3 read the value the previous iteration just computed, and stop 0 reads `next[3]` before it is assigned (an uninitialized read), so the result is a broken design with no cycle. PipelineC says nothing (not even about the uninitialized read); the registers become unused and are dropped. Verilator -Wall adds only consequences (`clk` and `clock_enable` unused, an empty pin connection, more unused bits), no UNOPTFLAT; Yosys `check -assert` passes. ~4 s."

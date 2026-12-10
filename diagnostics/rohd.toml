@@ -1,0 +1,89 @@
+[undefined]
+mutation = "ring.dart line 37: `final exits = valid & ...` -> `final exits = vaild & ...`"
+bug_line = 37
+stage = "compiler"
+cites = "source"
+reported_line = 37
+level = 3
+message = """
+ring.dart:37:21: Error: The getter 'vaild' isn't defined for the type 'Ring'.
+ - 'Ring' is from 'ring.dart'.
+Try correcting the name to the name of an existing getter, or defining a getter or field named 'vaild'.
+      final exits = vaild & pkt.dest.eq(i);
+                    ^^^^^
+"""
+note = "Dart's front end (dart compile kernel), ~2 s. No did-you-mean; calls it a getter of Ring (Dart's implicit `this` lookup). The path is relative to build.sh's work/ copy."
+
+[width]
+mutation = "ring.dart line 40: `ringPkt[i] <= flop(clk, pkt)` -> `ringPkt[i] <= flop(clk, pkt.data)` (packets are copied whole: the 16-bit data driven into the 18-bit packet register, whose dest it would feed)"
+bug_line = 40
+stage = "compiler"
+cites = "source"
+reported_line = 40
+level = 2
+message = """
+Unhandled exception:
+Signal _q has the wrong width. Expected 18 but found 16.
+#0      LogicStructure.gets (package:rohd/src/signals/logic_structure.dart:242:7)
+#1      LogicStructure.<= (package:rohd/src/signals/logic_structure.dart:301:5)
+#2      new Ring (file:///tmp/diag/rohd/width/out/work/ring.dart:40:18)
+"""
+note = "Dart's type checker accepts it (Logic widths are runtime values); ROHD's `<=` throws during construction (elaboration). The widths are explained, but the signal named is `_q`, the flop's internal output, not ringPkt or pkt, and the location is only the third stack frame (in build.sh's work/ copy of the source)."
+
+[syntax]
+mutation = "ring.dart line 45: the `}` closing the per-stop `for` loop removed"
+bug_line = 45
+stage = "compiler"
+cites = "source"
+reported_line = 33
+level = 2
+message = """
+ring.dart:33:33: Error: Can't find '}' to match '{'.
+    for (var i = 0; i < n; i++) {
+                                ^
+"""
+note = "Points to the unmatched opening brace (the right block, 12 lines above the removed one), with no cascade. ~3 s."
+
+[paren]
+mutation = "ring.dart line 37: `final exits = valid & pkt.dest.eq(i);` -> `... = valid & (pkt.dest.eq(i);` (parentheses added, closing one removed)"
+bug_line = 37
+stage = "compiler"
+cites = "source"
+reported_line = 37
+level = 3
+message = """
+ring.dart:37:29: Error: Can't find ')' to match '('.
+      final exits = valid & (pkt.dest.eq(i);
+                            ^
+"""
+note = "Dart's front end (dart compile kernel), pointing at the unmatched paren, with no cascade; then `Bad state: Generating kernel failed!`. ~2 s."
+
+[multiple]
+mutation = "ring.dart line 39 (inserted): `inp[i].ready <= ~ringValid[up];` duplicated and edited to `inp[i].ready <= ~inp[i].valid;`"
+bug_line = 39
+stage = "compiler"
+cites = "source"
+reported_line = 39
+level = 2
+message = """
+Unhandled exception:
+Exception: This signal "Logic(1): ready, value: 1'bx" is already connected to "Logic(1): _ring_valid3_b, value: 1'bx", so it cannot be connected to "Logic(1): _valid_b, value: 1'bx".
+#0      Logic._assertConnectable (package:rohd/src/signals/logic.dart:454:7)
+#1      Logic.gets (package:rohd/src/signals/logic.dart:510:5)
+#2      Logic.<= (package:rohd/src/signals/logic.dart:588:5)
+#3      new Ring (file:///tmp/diag2/rohd/multiple/out/work/ring.dart:39:20)
+"""
+note = "Not legal in ROHD: `<=` connects a driver, and a Logic takes only one; ROHD throws during construction (elaboration). Clear about the conflict, and names `ready`, but the two drivers by ROHD's internal names for the inverters (`_ring_valid3_b`, `_valid_b`), and the location is only the fourth stack frame (in build.sh's work/ copy of the source). ~3 s."
+
+[loop]
+mutation = "ring.dart line 39: `ringValid[i] <= flop(clk, valid & ~exits, reset: reset);` -> `ringValid[i] <= valid & ~exits;` (the next stop reads this stop's current-cycle value instead of its register)"
+bug_line = 39
+stage = "lint"
+cites = "generated"
+level = 1
+message = """
+%Warning-UNOPTFLAT: /tmp/diag2/rohd/loop/out/gen/ring.sv:89:7: Signal unoptimizable: Circular combinational logic: 'ring_dut.ring.ring_valid2'
+   89 | logic ring_valid2;
+      |       ^~~~~~~~~~~
+"""
+note = "ROHD builds and emits the loop silently. Verilator's UNOPTFLAT follows a new UNUSEDSIGNAL for `reset` (a side effect of dropping the flop), with an example path through generated names (ring_valid2, _ring_valid2_or_valid, out3_valid, ...), which map back to ringValid recognizably; ROHD emits no `line directives. Yosys `check -assert` also fails, with 2 logic loops through ring.sv lines."

@@ -1,0 +1,2 @@
+# jpeg_idct_y (columns): 32-bit coefficients, results shifted by 15, transposed output index.
+params.JpegIdct = [32, 15, 1]

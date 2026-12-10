@@ -1,0 +1,221 @@
+name = "Pyrope"
+kind = "standalone"
+paradigms = ["sequential", "timeline-typed"]
+replication = ["host-loop"]
+links = { home = "https://masc-ucsc.github.io/docs/pyrope/", repo = "https://github.com/masc-ucsc/livehd" }
+
+[features.payload-generic]
+level = 1
+how = "mod ring<T>(..., in_data:[N]T) -> (..., out_data:[N]T@[0]) { reg ring_data:[N]T = nil ... }; ring<Unsigned(bits=16)>(...)"
+note = """The docs describe untyped mod inputs as templates specialized per call site (level 2), but LiveHD (c28a3f533) \
+can't type the ring's feedback register from them ("declare it `[N]T`"), and doesn't infer T from an `[N]T` port, \
+so the call binds it. Scalar payloads only: a tuple T fails ("whole-tuple operation ... cannot be scalarized"), \
+generic or not. Same netlist as the base."""
+evidence = "designs/ring/pyrope@generic/ring.prp"
+
+[features.timing-abstraction]
+level = 2
+how = "stage[2] x = a * b; pipe[3] f(...); out:U8@[2]"
+note = """Language-level stages: `stage[N]`/`pipe[N]` insert the flops (left to synthesis to retime) and `@[N]` \
+cycle annotations are checked. Range latencies (`pipe[A..<B]`) and `retime` go further, but `retime` isn't \
+implemented in LiveHD."""
+evidence = "https://masc-ucsc.github.io/docs/pyrope/06c-pipelining/"
+
+[features.flow-control]
+level = 0
+how = "in_ready[i] = not from_ring"
+note = """Valid/ready are ordinary signals today. Fluid blocks (inferred valid, explicit retry) would be level 2, but \
+the docs say they're not implemented in LiveHD (they parse but don't lower)."""
+evidence = "https://masc-ucsc.github.io/docs/pyrope/06d-fluid/"
+
+[features.declarations]
+level = 2
+how = "const valid = from_ring or in_valid[i]; reg ring_valid:[N]Bool = false"
+note = """const/mut values are introduced at definition with inferred types and widths. Registers are introduced at \
+their reset value; the ring's feedback registers need explicit types (LiveHD can't bound a value read back from them)."""
+evidence = "designs/ring/pyrope/ring.prp"
+
+[features.metaprogramming]
+level = 1
+how = "comptime const N = 4; mod m<N=8>(a:Unsigned(bits=N)); for i in 0..<N"
+note = "comptime evaluation, generics (comptime macro substitution) and unrolled loops, within Pyrope; no host language or I/O."
+evidence = "https://masc-ucsc.github.io/docs/pyrope/06-functions/"
+
+[features.type-safety]
+level = 2
+how = "wrap y:U8 = a + b; x#[0..<4]"
+note = """Values are range-checked: a result that may not fit its destination is an error unless truncated explicitly \
+(`wrap`, `sat`, bit selection). Value-preserving widening is implicit (integers have unbounded precision)."""
+evidence = "https://masc-ucsc.github.io/docs/pyrope/04-variables/"
+
+[features.implicit-clock]
+level = 1
+how = "reg r:U8 = 0"
+note = "Registers use the implicit `clock`/`reset` (added as ports by lhd); attributes override them per register."
+evidence = "designs/ring/pyrope/ring.prp"
+
+[features.clock-gating]
+level = 1
+how = "const gclk = Clock(clock_pin=clk, enable=en); reg r::[clock_pin=gclk]"
+note = """Clock(clock_pin=..., enable=...) is the language's clock gate (the enable latched while the clock is low). A \
+stateful child called under a runtime if (if en { x = child(...) }) gets a gated clock derived from the condition, \
+close to automatic, but from call conditions, not validity, and the child's outputs are only seen in cycles it's \
+called, which doesn't fit the ring: 1."""
+evidence = "designs/ring/pyrope@low-power/ring.prp"
+
+[features.native-sim]
+level = 2
+how = "test ring.t { mut dut = ring; tick 8 { ... step } }; lhd sim"
+note = "`test` blocks are written in Pyrope and run by LiveHD's own (LLVM-compiled) simulator."
+evidence = "https://masc-ucsc.github.io/docs/livehd/02-usage/"
+
+[learning]
+base = ""
+base_relation = ""
+vocabulary = { base = 0, new = 64 }
+grammar = { base = 0, new = 25 }
+grammar_items = [
+  "lambda definitions: comb, pipe[N] or mod name(inputs) -> (outputs) { ... }, optionally pub",
+  "cycle annotations: @[N] on outputs (out:T@[N]) and references",
+  "declarations: const, mut, wire or reg name[:T] = value (nil for none; reg's value is its reset), with comptime and pub modifiers",
+  "wrap and sat prefixes on narrowing assignments and declarations",
+  "assignment statements: x = e, and compound assignments",
+  "type declarations: type T = ...",
+  "enum declarations: enum E = (A, B, C)",
+  "import statements",
+  "if/elif/else, as statement or expression",
+  "match with == v, in (...) and else arms, as statement or expression",
+  "for loops: for i in range { ... }",
+  "scoping: braces, with newline-terminated statements",
+  "binary infix operators (precedence, with the word operators and, or, in)",
+  "unary operators (not, ~, -)",
+  "tuples: named and positional ((a=x, b=y), (x, y)), with splicing (...t)",
+  "type expressions: tuple types (name:T, ...), arrays [N]T, U32, Unsigned(bits=N)",
+  "element indexing: t[i]",
+  "bit selection and reductions: v#[3..<7], v#sext[0..<12], v#|[..]",
+  "ranges: 0..<N, 0..=N, 2..+3",
+  "calls: named arguments f(a=x), punning by name, UFCS x.f()",
+  "field and member access: t.f, Kind.Op, std.clog2",
+  "integer literals: 0ub1010, 0sb1?0, 0xffff_f000",
+  "attributes: x:T:[name=value]",
+  "stage[N] at pipe calls",
+  "type conversions: T(x)",
+]
+concepts = { base = [], new = [
+  "the top-level body runs every cycle, with sequential (last-write-wins) semantics",
+  "register semantics: reset value at declaration, writes take effect at the cycle boundary, yet a read after a write in the same cycle sees the new value",
+  "declaration kinds: immutable vs mutable vs single-driver wire (backward edges) vs register, and const vs comptime",
+  "lambda kinds as latency contracts (comb, pipe[N], mod), with output cycles (@[N]) checked by the compiler",
+  "stages: stage[N] inserts flip-flops at a call; @[N] annotations only check",
+  "unlimited-precision integers with range types: narrowing needs wrap or sat; no bool/integer mixing",
+  "tuples as the core data structure (named vs positional, splicing)",
+  "comptime evaluation, generics and fully unrolled loops",
+  "clock and reset bound by type, implicitly, with attributes to override",
+] }
+days_scratch = 12
+days_base = 12
+note = """About 12 days, a little more than SystemVerilog: the language is small and approachable, with an \
+extensive manual and a quick intro, but the docs run ahead of LiveHD (fluid and retime are unimplemented), the \
+semantics have traps (a register read after a same-cycle write gives the new value), the compiler needs \
+workarounds, older material is stale, and the toolchain builds from source (about an hour)."""
+counting = """Method: as for SystemVerilog (toolchains/systemverilog/features.toml). No base: Pyrope aims to look \
+like a modern software language in general, not a particular one. vocabulary (64): 26 reserved words (import if \
+elif else for in match type enum pub comptime const mut reg wire stage wrap sat comb mod pipe not and or true \
+false), 5 type names (Bool, Unsigned, Signed, and the U<n> and S<n> families such as U32), 3 other predefined \
+names (nil, std.clog2, sext as in v#sext[..]), 20 operators (= + - * / % << >> == != < <= > >= & | ^ ~, ++ \
+concatenation, and compound assignments as one), 10 punctuation (-> outputs, @ cycles, # bit selection, #| and #& \
+reductions, ..< ..= ..+ ranges, ... splicing, . fields and UFCS). grammar (25): grammar_items. Not counted: test, \
+tick, step, formal (verification), fluid (unimplemented), while, loop, break, continue, return, as, impl, ref, \
+unique, implies, has, does, equals, case, zext, Clock and Reset (bound implicitly), String, past[N], and attribute \
+names (clock_pin, reset_pin, ordering, ...). The full language: the 47 keywords of prpparse's prp_keywords.def \
+(tree-sitter-pyrope a87bb93, the parser of LiveHD c28a3f5) + 6 reserved type words (Unsigned, Signed, Bool, \
+String, Clock, Reset; U<n> and S<n> are reserved too), and 44 operator tokens (prp_tokens.def, excluding brackets \
+and separators)."""
+sources = [
+  "https://github.com/masc-ucsc/tree-sitter-pyrope/blob/a87bb9307b8cc0ca42a82f1c771fe84e31a8f46d/prpparse/prp_keywords.def",
+  "https://github.com/masc-ucsc/tree-sitter-pyrope/blob/a87bb9307b8cc0ca42a82f1c771fe84e31a8f46d/prpparse/prp_tokens.def",
+  "https://github.com/masc-ucsc/tree-sitter-pyrope/blob/a87bb9307b8cc0ca42a82f1c771fe84e31a8f46d/prpparse/token.hpp",
+  "https://masc-ucsc.github.io/docs/pyrope/01b-quick_intro/",
+  "https://masc-ucsc.github.io/docs/pyrope/06c-pipelining/",
+]
+
+[ecosystem]
+codegen = [
+  { option = "--set compile.cgen.srcmap=true", effect = "Writes an ECMA-426 source map (.v.map) and appends a //# sourceMappingURL comment, the Verilog being otherwise unchanged. It maps 81 of the ring's 279 lines, and with --emit verilog:PATH the map stays in the workdir's cgen_NNN directory, so the URL dangles", used = false },
+  { option = "--set compile.upass.inline=true", effect = "Inlines comb calls instead of emitting each as a sub-module (what LiveHD's O2 recipe does): the riscv goes from 4 modules and 633 lines to 1 and 576", used = false },
+  { option = "--set compile.flatten=true", effect = "Splices every instance into the top before optimization (the riscv: 1 module, 574 lines)", used = false },
+  { option = "--set compile.sweep=true", effect = "Removes flop bits that are constant or unobservable (no change on these designs)", used = false },
+]
+codegen_note = """For downstream tools a user would keep the defaults (comb and mod boundaries stay modules, which helps \
+debug) or flatten for a one-module netlist; the source map only helps a tool that reads source maps, which the usual \
+simulators don't. For the metrics, keep build.sh's defaults; optionally add compile.cgen.srcmap=true (copying the \
+map out of the workdir), which leaves the measured code unchanged (the URL is a comment) and lets the source-mapping \
+column show "source maps"."""
+
+[ecosystem.source-mapping]
+level = 1
+how = "An opt-in ECMA-426 source map (compile.cgen.srcmap); no locations by default"
+note = """Between 0 and 2: the default output has no locations, and the opt-in map is level 2's mechanism, but no \
+simulator or linter reads it (their messages cite the Verilog), it covers about a third of the lines, and lhd leaves \
+it in the workdir; so 1."""
+evidence = "https://github.com/masc-ucsc/livehd/tree/c28a3f5338141f72f7cc8dac56424f47c8785ae1/inou/cgen; build/ring/pyrope/gen/ring.v"
+
+[ecosystem.debug]
+level = 0
+how = "The generated Verilog in any viewer; lhd sim --set sim.vcd=true would dump a VCD of Pyrope test blocks"
+note = """Between 0 and 1: ports, registers and tuple fields keep their names (pc, id.valid, ring_valid_dout_...), \
+but intermediate values become operator names (mux_60, and_88, __array_view_dout_0): only 51-53% of the core's \
+names survive, so 0. The native simulator's VCD would be the source-level path, but lhd sim segfaulted \
+here, also on a generated 6-cycle counterexample test."""
+evidence = "build/ring/pyrope/gen/ring.v; build/riscv/pyrope/gen/riscv.v; toolchains/pyrope/README.md"
+
+[ecosystem.verification]
+level = 2
+how = "test blocks in Pyrope (lhd sim); assert/assume/cassert proved by lhd formal verify (BMC and induction with cvc5, bitwuzla or ABC); lhd lec equivalence checking against Verilog or Pyrope"
+note = """Formal works: a counter's false assert was refuted, with a generated counterexample test. But lhd sim \
+crashed at this commit (so test blocks don't run), design-body asserts aren't checked in simulation, and cover, \
+temporal operators and random stimulus are TBD."""
+evidence = "https://masc-ucsc.github.io/docs/pyrope/05-assert/; https://masc-ucsc.github.io/docs/livehd/07-formal/; https://masc-ucsc.github.io/docs/pyrope/15-tbd/"
+
+[ecosystem.editor]
+level = 2
+how = "lhd pyrope lsp (diagnostics, definition, declaration, hover); the tree-sitter-pyrope grammar; lhd pyrope fmt"
+note = """The language server works (probed: diagnostics with hints), but nothing is packaged for editors (no VS \
+Code Marketplace entry), so a user wires up a generic LSP client and tree-sitter highlighting by hand."""
+evidence = "https://github.com/masc-ucsc/livehd/tree/c28a3f5338141f72f7cc8dac56424f47c8785ae1/lsp; https://github.com/masc-ucsc/tree-sitter-pyrope"
+
+[ecosystem.errors]
+level = 2
+how = "JSON-lines diagnostics with a code, category, byte/line/column span and a hint"
+note = """Hints suggest fixes ("declare it as `name:T@[N]` (N=0 is a combinational feedthrough), or opt out with \
+`name:T@[]`"; "declare it with `mut`/`const`/`reg` before use"); some limitations surface as internal-sounding \
+errors ("unresolved reference ... it has no driver") or crashes."""
+evidence = "toolchains/pyrope/README.md; https://masc-ucsc.github.io/docs/livehd/02-usage/"
+
+[ecosystem.libraries]
+level = 0
+how = "The built-in std namespace (std.clog2, std.readmemh/readmemb); LiveHD's cgen_memory wrappers for memories"
+note = """The import("prp") standard library (FIFOs, utilities) is documented as a wish-list, not implemented, and \
+there's no component ecosystem."""
+evidence = "https://masc-ucsc.github.io/docs/pyrope/13-stdlib/; https://masc-ucsc.github.io/docs/pyrope/15-tbd/"
+
+[ecosystem.docs]
+level = 1
+how = "masc-ucsc.github.io/docs: Pyrope chapters (quick intro, types, pipelining, memories, verification), LiveHD usage and internals, and an implementation-status (TBD) page"
+note = """A current reference (audited against LiveHD in Sep 2026, listing what isn't implemented), but few tutorials \
+or worked examples beyond the quick intro, much describes features ahead of the compiler, and the Pyrope index \
+(/docs/pyrope/) is a 404."""
+evidence = "https://masc-ucsc.github.io/docs/pyrope/01b-quick_intro/; https://masc-ucsc.github.io/docs/pyrope/15-tbd/; https://github.com/masc-ucsc/docs"
+
+[ecosystem.maintenance]
+level = 1
+how = "GitHub masc-ucsc/livehd: ~3,060 commits in the year to Nov 2026 (Jose Renau ~2,070, a student ~750, a few others); no releases or tags"
+note = """Very active, but one research group with essentially two developers and no releases (users pin a commit and \
+rebuild for an hour), so not level 2."""
+evidence = "https://github.com/masc-ucsc/livehd/commits/master; https://github.com/masc-ucsc/docs"
+
+[ecosystem.generated-code]
+level = 0
+how = "LiveHD cgen netlist: a reg per operator node (and_88, eq_204, hotmux_664), arrays as hex-named memories read through array views, comb functions as modules; the riscv needs the cgen_memory_2rd_1wr.v runtime"
+note = "In the ring nothing between ports and registers keeps a source name: registers are `__lhdmem_h72696e675f76616c6964_e_data` (hex for ring_valid) and the logic is mux_60/and_132 nodes. The riscv is better (alu, forward and taken modules; struct fields as escaped `\\ex.kind`, `\\wb.rd`), but one-hot `unique case (1'b1)` hotmuxes and node names dominate, so I took 0 over 1. Size (4-17x) understates the problem for the riscv; inlining, flattening and the source map change module count or add a map, not readability."
+evidence = "build/ring/pyrope/gen/ring.v, build/riscv/pyrope/gen/riscv.v, build/riscv/pyrope/gen/include/cgen_memory_2rd_1wr.v"

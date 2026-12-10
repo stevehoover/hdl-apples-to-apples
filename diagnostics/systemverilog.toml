@@ -1,0 +1,98 @@
+# Compiler: Verilator 5.055 lint of the source (`verilator --lint-only -Wall`, with the adapter); SystemVerilog has no
+# generation step. Notes also give what yosys-slang (`read_slang`, as the flow's synthesis reads code) reports.
+# Verilator's DECLFILENAME warning on adapter.sv, present without any bug, is ignored.
+
+[undefined]
+mutation = "ring.sv line 23: `assign exits = valid && ...` -> `assign exits = vaild && ...`"
+bug_line = 23
+stage = "compiler"
+cites = "source"
+reported_line = 23
+level = 3
+message = """
+%Error: undefined/src/ring.sv:23:22: Can't find definition of variable: 'vaild'
+                                   : ... Suggested alternative: 'valid'
+   23 |       assign exits = vaild && pkt.dest == DW'(i);
+      |                      ^~~~~
+"""
+note = "Suggests the right name. yosys-slang: `ring.sv:23: ERROR: use of undeclared identifier 'vaild'` (no suggestion). Both instant."
+
+[width]
+mutation = "ring.sv line 21: `{in_dest[i], in_data[i]}` -> `{in_data[i], in_data[i]}` (the input packet's dest field built from the data)"
+bug_line = 21
+stage = "compiler"
+cites = "source"
+reported_line = 21
+level = 2
+message = """
+%Warning-WIDTHEXPAND: width/src/ring.sv:21:23: Operator COND expects 32 bits on the Conditional True, but Conditional True's ARRAYSEL generates 18 bits.
+                                             : ... note: In instance 'ring_dut.ring'
+   21 |       assign pkt = up ? ring_pkt[UP] : {in_data[i], in_data[i]};
+      |                       ^
+"""
+note = "Legal SystemVerilog (silent truncation), so only lint warnings. The first one is confusing: it blames the correct branch (ring_pkt[UP], 18 bits) for not matching the buggy 32-bit concatenation. The next, WIDTHTRUNC at 21:18 ('expects 18 bits on the Assign RHS, but Assign RHS's COND generates 32 bits'), is clearer; UNUSEDSIGNAL on in_dest follows. Widths are of the whole packet (18 vs 32), not the dest field (2 vs 16). yosys-slang reports nothing ('Build succeeded: 0 errors, 0 warnings')."
+
+[syntax]
+mutation = "ring.sv line 28: the always_ff block's `end` removed"
+bug_line = 28
+stage = "compiler"
+cites = "source"
+reported_line = 29       # In the mutated file (the line after the removed one).
+level = 2
+message = """
+%Warning-IEEEMAYDEPRECATE: syntax/src/ring.sv:29:7: Feature may be deprecated in future IEEE standard
+   29 |       assign out_valid[i] = exits;
+      |       ^~~~~~
+"""
+note = "The first report is a misleading warning: the following continuous assigns are now parsed as procedural assigns inside always_ff. The error comes 5 lines later: `ring.sv:34:1: syntax error, unexpected endmodule`. yosys-slang is similar but more helpful: first `ring.sv:29: ERROR: lvalue of procedural assign/deassign must be a variable ...` (lines 29, 30), then `ring.sv:34: ERROR: expected 'end'` with notes 'last complete block started here' (25) 'and ended here' (32) and 'to match this begin' (16)."
+
+[paren]
+mutation = "ring.sv line 17: `localparam int UP = (i + N - 1) % N;` -> `... = (i + N - 1 % N;` (the closing `)` deleted)"
+bug_line = 17
+stage = "compiler"
+cites = "source"
+reported_line = 17
+level = 2
+message = """
+%Error: paren/src/ring.sv:17:41: syntax error, unexpected ';'
+   17 |       localparam int UP = (i + N - 1 % N;
+      |                                         ^
+"""
+note = "At the right spot, but names only the unexpected token, not the missing `)`. Single error, instant. yosys-slang is better: first `ring.sv:17: ERROR: expected ')'` with `NOTE: to match this '('` (at the opening parenthesis), then 6 cascading `[-Windex-oob]` errors at lines 20-21 ('cannot refer to element 4 of logic[3:0]'): it recovers by closing the parenthesis at the `;`, so UP = i + N - (1 % N), up to 6."
+
+[multiple]
+mutation = "ring.sv line 24: `assign in_ready[i] = ! up;` duplicated and edited, as line 25: `assign in_ready[i] = ! valid;`"
+bug_line = 25
+stage = "compiler"
+cites = "source"
+reported_line = 25       # The second of two "offending driver" locations; the headline cites adapter.sv:2 (ring_dut's in_ready port).
+level = 2
+message = """
+%Warning-MULTIDRIVEN: multiple/src/adapter.sv:2:65: Bit [0] of signal 'in_ready' have multiple combinational drivers. This can cause performance degradation.
+                      multiple/src/ring.sv:24:26: ... Location of offending driver
+   24 |       assign in_ready[i] = ! up;
+      |                          ^
+                      multiple/src/ring.sv:25:26: ... Location of offending driver
+   25 |       assign in_ready[i] = ! valid;
+      |                          ^
+"""
+note = "Two continuous assignments to a variable are illegal in SystemVerilog, but Verilator only warns, framing it as a performance issue, under a headline located at the adapter's port; both drivers are shown, though. One warning per bit (4). yosys-slang accepts it ('Build succeeded: 0 errors, 0 warnings'); Yosys `check -assert` then fails with 'multiple conflicting drivers for ring_dut.\\ring.in_ready [0]' (per bit, citing cells, no source location)."
+
+[loop]
+mutation = "ring.sv line 21: `up ? ring_pkt[UP] : ...` -> `up ? stop[UP].pkt : ...` (the upstream stop's current packet, its register's next state, instead of the register)"
+bug_line = 21
+stage = "compiler"
+cites = "source"
+reported_line = 19       # `pkt_t pkt;`, the declaration of the signal in the loop.
+level = 3
+message = """
+%Warning-UNOPTFLAT: loop/src/ring.sv:19:13: Signal unoptimizable: Circular combinational logic: 'ring_dut.ring.stop[1].pkt'
+   19 |       pkt_t pkt;
+      |             ^~~
+                    loop/src/ring.sv:19:13:      Example path: ring_dut.ring.stop[1].pkt
+                    loop/src/ring.sv:19:13:      Example path: ASSIGNW
+                    loop/src/ring.sv:19:13:      Example path: ring_dut.ring.stop[2].pkt
+                    loop/src/ring.sv:19:13:      Example path: ASSIGNW
+                    loop/src/ring.sv:19:13:      Example path: ring_dut.ring.stop[3].pkt
+"""
+note = "Names the loop and the signals around it, but locates it at pkt's declaration (2 lines above the bug by the code's layout; the path's assignments are also given at the declaration). Preceded by UNUSEDSIGNAL on ring_pkt (line 14), now unread. yosys-slang accepts it; Yosys `check -assert` then reports 18 'found logic loop' warnings (per bit), each citing the mux at the bug's line (`ring.sv:21.20-21.64`) and pkt's declaration (19.13)."

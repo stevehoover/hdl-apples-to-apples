@@ -1,0 +1,1112 @@
+// core_jpeg's jpeg_core (../SPEC.md) in Pyrope: the whole baseline JPEG decoder, JPEG file bytes in and RGB pixels
+// with their coordinates out, as a pipeline of `mod`s called by the top:
+//
+//   jpeg_input      markers and segments: DQT bodies to jpeg_dqt, the frame header's fields to the stages, scan bytes
+//   jpeg_bitbuffer  the scan's next 32 bits, from any bit position
+//   jpeg_mcu_proc   Huffman decoding of each block's coefficients (calling jpeg_dht, the standard tables generated
+//                   from T.81 Annex K, and jpeg_mcu_id, each block's kind and position)
+//   jpeg_dqt        dequantization, and zig-zag order to row-major
+//   jpeg_idct       the 2-D IDCT (block buffers and idct, for rows and for columns)
+//   jpeg_output     YCbCr to RGB (4:2:0 chroma upsampled) and the pixel output
+//
+// Flow control: the bit buffer holds back scan bytes when full; a block's decoding starts only when the IDCT can
+// take it; the output stage holds back IDCT blocks when its buffers are full. Each backward signal is a `wire`,
+// driven once its stage is called. One file, because build.sh compiles each .prp on its own. Reused as a team reuses
+// its own modules: jpeg_input (jpeg-input), jpeg_idct with block_buffer and idct (jpeg-idct2d, jpeg-idct) and
+// jpeg_output with buffer and fifo (jpeg-output), their logic unchanged; only their code-tier markers changed (their
+// headers and output wiring are stitching here), their `pub` dropped, the shared enums (Mode, Kind) declared once,
+// and block_buffer's state enum renamed Read and declared in it (enums are file-wide, and jpeg_input has a State).
+// The entropy decoding is new. The new `mod`s declare the clock and reset as the reused ones do (`clk_i:Clock`,
+// `rst_i:Reset`), so calls pass them punned (`jpeg_dqt(clk_i, rst_i, ...)`), as other arguments named as the
+// parameters. Throughout, reset (and an image start) clears only control state, and the RAMs are register arrays
+// with `ordering="old"` (Verilog's register timing).
+// The original's writable Huffman tables (SUPPORT_WRITABLE_DHT) aren't implemented: the host uses the standard
+// ones, and DHT segments are accepted and ignored, as there. jpeg_core only connects the stages: its core is
+// stitching.
+
+// BEGIN-COMPONENT
+// BEGIN-CORE
+enum Mode:U2 = (Monochrome, Ycbcr444, Ycbcr420, Unsupported)
+enum Kind:U2 = (Y, Cb, Cr, Eoi)  // A block id's bits 31:30 (Eoi: the blocks after an image's last), y 29:16, x 15:0.
+
+// ---- jpeg_input: the jpeg-input design's (../../jpeg-input/pyrope/jpeg_input.prp), its header now stitching. ----
+
+// A state register over the input's bytes, with the segment being read and its bytes left beside it, and the frame
+// header (SOF0) as one tuple register.
+enum State = (Idle, Markers, Length_high, Length_low, Body, Scan)  // (Idle: waiting for SOI; Scan: entropy-coded data.)
+enum Segment = (Skipped, Dqt, Dht, Sof, Sos)
+
+type Header = (height:U16, width:U16, components:U8, y:U8, cb:U8, cr:U8, y_table:U2, cb_table:U2, cr_table:U2,
+               mode:Mode)
+comptime const cleared:Header = (height=0, width=0, components=0, y=0, cb=0, cr=0, y_table=0, cb_table=0, cr_table=0,
+                                 mode=Mode.Unsupported)
+
+// The segment a marker's code starts, if any (Skipped: SOF2, DRI, RSTn, APPn and COM).
+comb segment_of(code:U8) -> (some:Bool, seg:Segment) {
+  some = true
+  if code == 0xDB { seg = Segment.Dqt }
+  elif code == 0xC4 { seg = Segment.Dht }
+  elif code == 0xC0 { seg = Segment.Sof }
+  elif code == 0xDA { seg = Segment.Sos }
+  elif code == 0xC2 or code == 0xDD or code == 0xFE or (0xD0 <= code <= 0xD7) or code#[4..<8] == 0xE {
+    seg = Segment.Skipped
+  } else {
+    some = false
+    seg = Segment.Skipped
+  }
+}
+
+// The chroma mode of a frame's components (sampling factors: Y, Cb, Cr).
+comb mode_of(components:U8, y:U8, cb:U8, cr:U8) -> (mode:Mode) {
+  if components == 1 { mode = Mode.Monochrome }
+  elif components == 3 and cb == 0x11 and cr == 0x11 and y == 0x11 { mode = Mode.Ycbcr444 }
+  elif components == 3 and cb == 0x11 and cr == 0x11 and y == 0x22 { mode = Mode.Ycbcr420 }
+  else { mode = Mode.Unsupported }
+}
+
+// BEGIN-STITCH
+mod jpeg_input(clk_i:Clock, rst_i:Reset, inport_valid_i:Bool, inport_data_i:[4]U8, inport_strb_i:[4]Bool,
+    inport_last_i:Bool, dqt_cfg_accept_i:Bool, dht_cfg_accept_i:Bool, data_accept_i:Bool)
+    -> (inport_accept_o:Bool@[0], img_start_o:Bool@[0], img_end_o:Bool@[0], img_width_o:U16@[0],
+        img_height_o:U16@[0], img_mode_o:U2@[0], img_dqt_table_y_o:U2@[0], img_dqt_table_cb_o:U2@[0],
+        img_dqt_table_cr_o:U2@[0], dqt_cfg_valid_o:Bool@[0], dqt_cfg_data_o:U8@[0], dqt_cfg_last_o:Bool@[0],
+        dht_cfg_valid_o:Bool@[0], dht_cfg_data_o:U8@[0], dht_cfg_last_o:Bool@[0], data_valid_o:Bool@[0],
+        data_data_o:U8@[0], data_last_o:Bool@[0]) {
+  // END-STITCH
+  // The input's bytes, one per cycle (a word with last ends at its first byte), and the one before.
+  reg lane:U2 = 0
+  reg prev:U8 = 0
+  const byte:U8 = if inport_strb_i[lane] { inport_data_i[lane] } else { 0 }
+  const marker = prev == 0xFF  // byte is a marker's code.
+  const eoi = marker and byte == 0xD9
+
+  reg state:State = State.Idle
+  reg seg:Segment = Segment.Skipped
+  reg left:U16 = 0  // The segment body's bytes left.
+  reg idx:U6 = 0    // The body byte's index.
+
+  // Segment bodies are streams: DQT and DHT tables, and the scan's data (unstuffed).
+  const in_body = state == State.Body
+  const to_dqt = in_body and seg == Segment.Dqt
+  const to_dht = in_body and seg == Segment.Dht
+  const in_scan = state == State.Scan
+  const ready = (not to_dqt or dqt_cfg_accept_i) and (not to_dht or dht_cfg_accept_i)
+    and (not in_scan or data_accept_i or (marker and byte == 0))
+  const take = inport_valid_i and ready
+  inport_accept_o = ready and (lane == 3 or inport_last_i)
+  if take {
+    if inport_last_i {
+      lane = 0
+      prev = 0
+    } else {
+      wrap lane = lane + 1
+      prev = byte
+    }
+  }
+
+  const opens = segment_of(code=byte)
+  match state {
+    == State.Idle { if marker and byte == 0xD8 { state = State.Markers } }
+    == State.Markers {
+      if eoi { state = State.Idle }
+      elif marker and opens.some {
+        state = State.Length_high
+        seg = opens.seg
+      }
+    }
+    == State.Length_high { if inport_valid_i { state = State.Length_low } }
+    == State.Length_low {
+      wrap left = byte - 2  // (Only the length's low byte counts.)
+      idx = 0
+      if inport_valid_i { state = State.Body }
+    }
+    == State.Body {
+      if take {
+        wrap left = left - 1
+        wrap idx = idx + 1
+        if left <= 1 { state = if seg == Segment.Sos { State.Scan } else { State.Markers } }
+      }
+    }
+    == State.Scan { if eoi { state = State.Idle } }
+  }
+  if take and inport_last_i { state = State.Idle }
+
+  dqt_cfg_valid_o = to_dqt and inport_valid_i
+  dht_cfg_valid_o = to_dht and inport_valid_i
+  dqt_cfg_last_o = inport_last_i or left == 1
+  dht_cfg_last_o = inport_last_i or left == 1
+
+  // The scan's data is a byte behind; last comes on its own, with EOI.
+  reg held:Bool = false
+  reg held_byte:U8 = nil
+  if inport_valid_i and data_accept_i {
+    held = in_scan and not (marker and byte == 0) and not eoi
+    held_byte = byte
+  } elif not in_scan {
+    held = false
+  }
+  data_valid_o = held and inport_valid_i and not eoi
+  data_last_o = held and inport_valid_i and eoi
+
+  // The frame header: cleared at reset and at an SOF0 marker, then loaded from the segment by index.
+  reg header:Header = nil
+  if rst_i or (marker and byte == 0xC0) {
+    header = cleared
+  } elif in_body and seg == Segment.Sof {  // (Also in input gaps, as the original.)
+    match idx {
+      == 1 { header.height = byte << 8 }
+      == 2 { header.height#[0..<8] = byte }
+      == 3 { header.width = byte << 8 }
+      == 4 { header.width#[0..<8] = byte }
+      == 5 { header.components = byte }
+      == 7 { header.y = byte }
+      == 8 { header.y_table = byte#[0..<2] }
+      == 10 { header.cb = byte }
+      == 11 { header.cb_table = byte#[0..<2] }
+      == 13 { header.cr = byte }
+      == 14 { header.cr_table = byte#[0..<2] }
+      else {}
+    }
+    if take and left <= 1 and not inport_last_i {
+      header.mode = mode_of(components=header.components, y=header.y, cb=header.cb, cr=header.cr)
+    }
+  }
+
+  // An image starts at SOI and ends at EOI.
+  const soi = state == State.Idle and marker and byte == 0xD8
+  reg started:Bool = false
+  reg ended:Bool = true
+  if inport_valid_i and marker and byte == 0xDA { started = false } elif soi { started = true }
+  img_end_o = ended or (inport_valid_i and eoi)
+  if soi { ended = false } elif inport_valid_i and eoi { ended = true }
+
+  // BEGIN-STITCH
+  img_start_o = started
+  img_width_o = header.width
+  img_height_o = header.height
+  img_mode_o = header.mode#[..]
+  img_dqt_table_y_o = header.y_table
+  img_dqt_table_cb_o = header.cb_table
+  img_dqt_table_cr_o = header.cr_table
+  dqt_cfg_data_o = byte
+  dht_cfg_data_o = byte
+  data_data_o = held_byte
+  // END-STITCH
+}
+
+// ---- jpeg_bitbuffer: the scan's bytes into an eight-byte circular buffer, and its next 32 bits out, from any bit
+// position: the decoder consumes a Huffman code and its coefficient's bits (up to 31) at once. Output is valid with
+// at least 32 bits buffered, or any after the scan's end. ----
+// BEGIN-STITCH
+mod jpeg_bitbuffer(clk_i:Clock, rst_i:Reset, img_start_i:Bool, inport_valid_i:Bool, inport_data_i:U8,
+    inport_last_i:Bool, outport_pop_i:U6) -> (inport_accept_o:Bool@[0], outport_valid_o:Bool@[0],
+    outport_data_o:U32@[0]) {
+  // (inport_last_i: the scan has ended, with no byte; outport_pop_i: bits consumed, when valid; outport_data_o: the
+  // next 32 bits, the first in bit 31.)
+  // END-STITCH
+  reg ram:[8]U8:[ordering="old"] = nil
+  reg wr_ptr:U6 = 0  // In bits: byte [5:3], bit [2:0].
+  reg rd_ptr:U6 = 0
+  reg count:U7 = 0   // Bits buffered.
+  reg drain:Bool = false  // The scan has ended.
+
+  inport_accept_o = count <= 56
+  outport_valid_o = count >= 32 or (drain and count != 0)
+  const push = inport_valid_i and inport_accept_o
+  const pop = outport_valid_o and outport_pop_i != 0
+  if rst_i or img_start_i {  // (Reset too: the RAM isn't written during reset.)
+    wr_ptr = 0
+    rd_ptr = 0
+    count = 0
+    drain = false
+  } else {
+    if push {
+      ram[wr_ptr#[3..<6]] = inport_data_i
+      wrap wr_ptr += 8
+    }
+    if pop { wrap rd_ptr += outport_pop_i }
+    if push or pop { wrap count = count + (if push { 8 } else { 0 }) - (if pop { outport_pop_i } else { 0 }) }
+    if inport_last_i { drain = true }
+  }
+
+  // The five bytes from the read pointer's, shifted to its bit.
+  mut window = 0
+  for k in 0..<5 { window = (window << 8) | ram[(rd_ptr#[3..<6] + k)#[0..<3]] }
+  outport_data_o = ((window << rd_ptr#[0..<3]) >> 8)#[0..<32]
+}
+
+// ---- jpeg_dht in the host's configuration (SUPPORT_WRITABLE_DHT = 0): the four standard Huffman tables of ITU
+// T.81 Annex K, generated at compile time from the standard's own definitions (huffman), and a lookup registered
+// for a cycle. (The original's DHT configuration port only accepts and ignores DHT segments here, so it's left out:
+// jpeg_core accepts them itself.) ----
+
+// The tables (T.81 K.3-K.6): BITS, the number of codes of each length 1-16, and HUFFVAL, the symbols in code order,
+// the first listed first. In the AC tables, the symbols of the 16-bit codes are left out: they're every other
+// run/size symbol, in increasing order (huffman).
+comptime const Y_DC_BITS = (0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0)
+comptime const Y_DC_HUFFVAL = 0x00_01_02_03_04_05_06_07_08_09_0A_0B
+comptime const Y_AC_BITS = (0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 125)
+comptime const Y_AC_HUFFVAL = 0x01_02_03_00_04_11_05_12_21_31_41_06_13_51_61_07_22_71_14_32_81_91_A1_08_23_42_B1_C1_15_52_D1_F0_24_33_62_72_82
+comptime const C_DC_BITS = (0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0)
+comptime const C_DC_HUFFVAL = 0x00_01_02_03_04_05_06_07_08_09_0A_0B
+comptime const C_AC_BITS = (0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 119)
+comptime const C_AC_HUFFVAL = 0x00_01_02_03_11_04_05_21_31_06_12_41_51_07_61_71_13_22_32_81_08_14_42_91_A1_B1_C1_09_23_33_52_F0_15_62_72_D1_0A_16_24_34_E1_25_F1
+
+// A Huffman table (T.81 Annex C), its codes built at compile time: the symbols, in HUFFVAL's order, take consecutive
+// codes of each length in turn, and each length's first code is the previous length's next one, doubled. A lookup
+// compares the next 16 bits with every code (they're prefix-free, so at most one matches). The symbols are kept in
+// one integer, a byte each (the listed ones, then the rest appended), as comptime integers fold where a growing
+// array doesn't lower (toolchains/pyrope/README.md).
+// BEGIN-STITCH
+comb huffman<BITS, HUFFVAL>(code:U16) -> (width:U5, symbol:U8) {
+  // END-STITCH
+  mut n = 0
+  for b in BITS { n += b }
+  const listed = n - BITS[15]  // (Only the 16-bit codes' symbols are left out.)
+  mut seen = 0
+  for k in 0..<listed { seen |= 1 << ((HUFFVAL >> (8 * k)) & 0xFF) }
+  mut symbols = HUFFVAL
+  mut m = listed
+  for s in 0..<256 {  // Run/size symbols: a run of zeros (s[7:4]) and a coefficient's size 1-10.
+    if m < n and 1 <= s % 16 <= 10 and (seen >> s) & 1 == 0 {
+      symbols = (symbols << 8) | s
+      m += 1
+    }
+  }
+  width = 0
+  symbol = 0
+  mut c = 0
+  mut k = 0
+  for len in 1..=16 {
+    for j in 0..<BITS[len - 1] {
+      if code >> (16 - len) == c {
+        width = len
+        symbol = (symbols >> (8 * (n - 1 - k))) & 0xFF
+      }
+      c += 1
+      k += 1
+    }
+    c <<= 1
+  }
+}
+
+// BEGIN-STITCH
+mod jpeg_dht(clk_i:Clock, rst_i:Reset, lookup_req_i:Bool, lookup_table_i:U2, lookup_input_i:U16)
+    -> (lookup_valid_o:Bool@[], reg lookup_width_o:U5@[0] = nil, reg lookup_value_o:U8@[0] = nil) {
+  // (lookup_table_i: luminance DC, luminance AC, chrominance DC, chrominance AC; the result a cycle later: the
+  // matching code's length, 0 if none matches, and its symbol.)
+  const y_dc = huffman<BITS=Y_DC_BITS, HUFFVAL=Y_DC_HUFFVAL>(code=lookup_input_i)
+  const y_ac = huffman<BITS=Y_AC_BITS, HUFFVAL=Y_AC_HUFFVAL>(code=lookup_input_i)
+  const c_dc = huffman<BITS=C_DC_BITS, HUFFVAL=C_DC_HUFFVAL>(code=lookup_input_i)
+  const c_ac = huffman<BITS=C_AC_BITS, HUFFVAL=C_AC_HUFFVAL>(code=lookup_input_i)
+  // END-STITCH
+  reg valid:Bool = false
+  valid = lookup_req_i
+  lookup_valid_o = valid
+  if lookup_req_i {
+    match lookup_table_i {
+      == 0 {
+        lookup_width_o = y_dc.width
+        lookup_value_o = y_dc.symbol
+      }
+      == 1 {
+        lookup_width_o = y_ac.width
+        lookup_value_o = y_ac.symbol
+      }
+      == 2 {
+        lookup_width_o = c_dc.width
+        lookup_value_o = c_dc.symbol
+      }
+      == 3 {
+        lookup_width_o = c_ac.width
+        lookup_value_o = c_ac.symbol
+      }
+    }
+  }
+}
+
+// ---- jpeg_mcu_id: the kind (Y, Cb, Cr) and position of each block, in the scan's order of blocks within MCUs
+// (monochrome: Y; 4:4:4: Y Cb Cr; 4:2:0: four Y blocks, a 2x2 square, then Cb and Cr), and the end of the image: the
+// block after the last row's last MCU, for which it reports an end-of-image (Eoi) block. ----
+// BEGIN-STITCH
+mod jpeg_mcu_id(clk_i:Clock, rst_i:Reset, img_start_i:Bool, img_end_i:Bool, img_width_i:U16, img_mode_i:Mode,
+    start_of_block_i:Bool, end_of_block_i:Bool)
+    -> (block_id_o:U32@[0], reg end_of_image_o:Bool@[0] = false) {
+  // (block_id_o: {kind, row [13:0], column [15:0]}, in blocks.)
+  // END-STITCH
+  // The block's kind, and in 4:2:0 its index in the MCU (0-3: Y, 4: Cb, 5: Cr).
+  reg kind:Kind = Kind.Y
+  reg mcu_idx:U3 = 0
+  if img_start_i {
+    kind = Kind.Y
+    mcu_idx = 0
+  } elif start_of_block_i and end_of_image_o {
+    kind = Kind.Eoi
+    mcu_idx = 0
+  } elif img_mode_i == Mode.Monochrome {
+    kind = Kind.Y
+  } elif img_mode_i == Mode.Ycbcr444 and end_of_block_i {
+    kind = if kind == Kind.Y { Kind.Cb } elif kind == Kind.Cb { Kind.Cr } else { Kind.Y }
+  } elif img_mode_i == Mode.Ycbcr420 and end_of_block_i {
+    wrap mcu_idx = if mcu_idx == 5 { 0 } else { mcu_idx + 1 }
+    kind = if mcu_idx == 3 { Kind.Cb } elif mcu_idx == 4 { Kind.Cr } else { Kind.Y }
+  }
+
+  // The block's position. Monochrome and 4:4:4 step a block at a time (at the end of an MCU's last block); 4:2:0
+  // places each Y block in its MCU's 2x2 square as it starts, from y_count (the Y blocks started in the MCU row, four
+  // per MCU) and mcu_row (the MCU row's top block row). The image ends at the end of the last block row (in 4:2:0,
+  // as the last MCU's Cr block starts).
+  reg block_x:U16 = 0
+  reg block_y:U16 = 0
+  reg y_count:U16 = 0
+  reg mcu_row:U16 = 0
+  const blocks_x = (img_width_i + 7)#[0..<16] >> 3  // Blocks across.
+  const next_x = (block_x + 1)#[0..<16]
+  const y_next = (y_count + 1)#[0..<16]
+  const row_end = next_x == blocks_x
+  const mcu_row_end = y_next == 2 * blocks_x
+  if img_start_i {
+    block_x = 0
+    block_y = 0
+    y_count = 0
+    mcu_row = 0
+    end_of_image_o = false
+  } elif end_of_block_i and (img_mode_i == Mode.Monochrome or (img_mode_i == Mode.Ycbcr444 and kind == Kind.Cr)) {
+    block_x = if row_end { 0 } else { next_x }
+    if row_end { wrap block_y += 1 }
+    if img_end_i and row_end { end_of_image_o = true }
+  } elif start_of_block_i and img_mode_i == Mode.Ycbcr420 and kind == Kind.Y {
+    block_x = ((y_count >> 2) << 1) + mcu_idx#[0]
+    wrap block_y = mcu_row + mcu_idx#[1]
+    if mcu_idx < 4 {
+      y_count = if mcu_row_end { 0 } else { y_next }
+      if mcu_row_end { wrap mcu_row += 2 }
+    }
+  } elif start_of_block_i and img_mode_i == Mode.Ycbcr420 and kind == Kind.Cr and img_end_i and row_end {
+    end_of_image_o = true
+  }
+  block_id_o = (block_x, block_y#[0..<14], kind#[..])#[..]
+}
+
+// ---- jpeg_mcu_proc: Huffman decoding of the scan, block by block, from the bit buffer. A block starts when the
+// dequantizer has space for it; then for each code: fetch (the bit buffer's next 32 bits), look the code up in its
+// table (jpeg_dht, a cycle), and output its coefficient, popping the code and the coefficient's bits. The first code
+// is the DC difference from the component's previous DC; the rest are AC coefficients after runs of zeros, to the
+// end of the block. jpeg_mcu_id gives each block's id; after the image's last block, end-of-image blocks follow. ----
+
+// The coefficient's bits, sign-extended as T.81 F.2.2.1's EXTEND does (a leading 0 is negative).
+comb extend(v:U16, n:U4) -> (x:U16) {
+  if n != 0 and v#[n - 1] == 0 { wrap x = v - (1 << n) + 1 } else { x = v }
+}
+
+// BEGIN-STITCH
+mod jpeg_mcu_proc(clk_i:Clock, rst_i:Reset, img_start_i:Bool, img_end_i:Bool, img_width_i:U16, img_mode_i:Mode,
+    inport_valid_i:Bool, inport_data_i:U32, outport_blk_space_i:Bool)
+    -> (inport_pop_o:U6@[0], outport_valid_o:Bool@[0], outport_data_o:U16@[0], outport_idx_o:U6@[0],
+        outport_id_o:U32@[0], outport_eob_o:Bool@[0]) {
+  // (inport: the bit buffer's next 32 bits, and the bits consumed; outport: a coefficient, at its position in zig-zag
+  // order, of this block, and the block's end.)
+  // END-STITCH
+  enum Step:U3 = (Idle, Fetch, Lookup, Output, End_block, End_image)
+  reg state:Step = Step.Idle
+  reg first:Bool = true  // A block starts; its first code (the DC's) is next.
+  reg coeff_idx:U7 = 0   // The next coefficient's (64 at the block's end; at most 79).
+
+  // The lookup: the code's length and symbol (run of zeros [7:4], coefficient size in bits [3:0]), and the 16 bits
+  // after the code.
+  reg width:U5 = nil
+  reg symbol:U8 = nil
+  reg rest:U16 = nil
+  const size = symbol#[0..<4]
+
+  // BEGIN-STITCH
+  wire start:Bool = nil
+  const id = jpeg_mcu_id(clk_i, rst_i, img_start_i, img_end_i, img_width_i, img_mode_i, start_of_block_i=start,
+    end_of_block_i=state == Step.End_block)
+  outport_id_o = id.block_id_o
+  // END-STITCH
+  const kind:Kind = id.block_id_o#[30..<32]  // Y, Cb, Cr or end of image.
+  // BEGIN-STITCH
+  const dht = jpeg_dht(clk_i, rst_i, lookup_req_i=state == Step.Fetch and inport_valid_i,
+    lookup_table_i=(U1(not first), U1(kind != Kind.Y))#[..], lookup_input_i=inport_data_i#[16..<32])
+  // END-STITCH
+
+  // The sequence: a block's codes, or after the image's last block, end-of-image blocks (until the image ends).
+  start = state == Step.Idle and outport_blk_space_i and (id.end_of_image_o or inport_valid_i)
+  if img_start_i {
+    state = Step.Idle
+  } else {
+    match state {
+      == Step.Idle { if start { state = if id.end_of_image_o { Step.End_image } else { Step.Fetch } } }
+      == Step.Fetch {
+        if coeff_idx >= 63 { state = Step.End_block } elif inport_valid_i { state = Step.Lookup }
+      }
+      == Step.Lookup { if dht.lookup_valid_o { state = Step.Output } }
+      == Step.Output { state = Step.Fetch }
+      == Step.End_block { state = Step.Idle }
+      == Step.End_image { if not img_end_i { state = Step.Idle } }
+    }
+  }
+  if state == Step.Idle { first = true } elif state == Step.Output { first = false }
+
+  if state == Step.Lookup and dht.lookup_valid_o {
+    width = dht.lookup_width_o
+    symbol = dht.lookup_value_o
+    wrap rest = inport_data_i >> (16 - dht.lookup_width_o)
+  }
+  inport_pop_o = if state == Step.Output { width + size } else { 0 }
+
+  // The coefficient: a DC coefficient's added to its component's previous DC (reset at each image's start).
+  reg coeff:U16 = nil
+  reg dc:U16 = nil
+  reg dc_pred:[4]U16:[ordering="old"] = nil  // By kind (an Eoi block's isn't written, as in the original.)
+  const preds = dc_pred  // (Read whole, and written by constant index: registers, not a memory wrapper.)
+  const value = extend(v=rest >> (16 - size), n=size) + (if coeff_idx == 0 { preds[kind] } else { 0 })
+  if state == Step.Output { wrap coeff = value }
+  if state == Step.Output and coeff_idx == 0 { wrap dc = value }
+  for c in 0..<3 {
+    if img_start_i { dc_pred[c] = 0 } elif state == Step.End_block and kind#[..] == c { dc_pred[c] = dc }
+  }
+
+  // The coefficient index: a step per code after the DC's, plus an AC code's run of zeros (ZRL, F0: 15 and its own
+  // step), or to 64 at an end of block (EOB, 00).
+  if img_start_i or state == Step.End_block {
+    coeff_idx = 0
+  } elif state == Step.Fetch and not first and inport_valid_i {
+    wrap coeff_idx += 1
+  } elif state == Step.Output and coeff_idx != 0 {
+    wrap coeff_idx = if symbol == 0 { 64 } else { coeff_idx + symbol#[4..<8] }
+  }
+
+  // Output, the cycle after Output (an EOB code's: not valid), or each cycle of an end-of-image block.
+  reg push:Bool = false
+  push = state == Step.Output or state == Step.End_image
+  outport_valid_o = push and coeff_idx < 64
+  outport_data_o = coeff
+  outport_idx_o = coeff_idx#[0..<6]
+  outport_eob_o = state == Step.End_block or (state == Step.End_image and push)
+}
+
+// ---- jpeg_dqt: the quantization tables (DQT segments' bodies, written into a 4 x 64-byte RAM) and a two-stage
+// pipeline that dequantizes each coefficient (times its table's entry, read from the RAM in the first stage) and moves
+// it from zig-zag order to its row-major position in the block. ----
+
+// Zig-zag order (T.81 Figure 5): the k-th coefficient's row-major position is ZIGZAG[k]. The scan runs along the
+// anti-diagonals (row + column = d), down-left on odd ones and up-right on even ones.
+comb zigzag() -> (order:[64]U6) {
+  mut k = 0
+  for d in 0..<15 {
+    for i in 0..<8 {
+      if 0 <= d - i <= 7 {
+        order[k] = if d % 2 == 1 { i * 8 + d - i } else { (d - i) * 8 + i }
+        k += 1
+      }
+    }
+  }
+}
+comptime const ZIGZAG = zigzag()
+
+// BEGIN-STITCH
+mod jpeg_dqt(clk_i:Clock, rst_i:Reset, img_start_i:Bool, img_dqt_table_y_i:U2, img_dqt_table_cb_i:U2,
+    img_dqt_table_cr_i:U2, cfg_valid_i:Bool, cfg_data_i:U8, cfg_last_i:Bool, inport_valid_i:Bool, inport_data_i:U16,
+    inport_idx_i:U6, inport_id_i:U32, inport_eob_i:Bool, outport_accept_i:Bool)
+    -> (inport_blk_space_o:Bool@[0], outport_valid_o:Bool@[], reg outport_data_o:U16@[0] = nil,
+        reg outport_idx_o:U6@[0] = nil, reg outport_id_o:U32@[0] = nil, outport_eob_o:Bool@[]) {
+  // (cfg: a DQT segment's body, per table its number then 64 entries; inport: a coefficient at its zig-zag position,
+  // of a block whose kind is its id's [31:30], or the block's end; outport_accept_i: the IDCT can take a block;
+  // inport_blk_space_o: a block may start, as the IDCT can take it and no block end is in flight.)
+  // END-STITCH
+  // The tables: a segment's bytes are numbered from its first table's number (0xFF), as the original does, so that
+  // a second table in the same segment overwrites the first's.
+  reg tables:[256]U8:[ordering="old"] = nil
+  reg cfg_idx:U8 = 0xFF
+  reg cfg_table:U2 = nil
+  if cfg_valid_i { wrap cfg_idx = if cfg_last_i { 0xFF } else { cfg_idx + 1 } }
+  if cfg_valid_i and cfg_idx == 0xFF { cfg_table = cfg_data_i#[0..<2] }
+  if cfg_valid_i and cfg_idx != 0xFF { tables[(cfg_idx#[0..<6], cfg_table)#[..]] = cfg_data_i }
+
+  // Stage 1: the coefficient, and its table's entry (by its block's kind: Y, Cb or Cr; end-of-image blocks use
+  // table 0) read from the RAM.
+  const kind:Kind = inport_id_i#[30..<32]
+  mut table_sel:U2 = 0
+  match kind {
+    == Kind.Y { table_sel = img_dqt_table_y_i }
+    == Kind.Cb { table_sel = img_dqt_table_cb_i }
+    == Kind.Cr { table_sel = img_dqt_table_cr_i }
+    == Kind.Eoi { table_sel = 0 }
+  }
+  reg valid1:Bool = false
+  reg data1:U16 = nil
+  reg idx1:U6 = nil
+  reg id1:U32 = nil
+  reg entry1:U8 = nil
+  reg valid2:Bool = false
+  reg eob:U2 = 0  // Per stage.
+  valid1 = inport_valid_i and not img_start_i
+  valid2 = valid1 and not img_start_i
+  wrap eob = (eob << 1) | U1(inport_eob_i)
+  if inport_valid_i {
+    data1 = inport_data_i
+    idx1 = inport_idx_i
+    id1 = inport_id_i
+    entry1 = tables[(inport_idx_i, table_sel)#[..]]
+  }
+  // Stage 2: the dequantized coefficient at its position.
+  if valid1 {
+    wrap outport_data_o = data1 * entry1
+    outport_idx_o = ZIGZAG[idx1]
+    outport_id_o = id1
+  }
+  outport_valid_o = valid2
+  outport_eob_o = eob#[1] == 1
+  inport_blk_space_o = outport_accept_i and eob == 0
+}
+
+// ---- jpeg_idct: the jpeg-idct2d design's (../../jpeg-idct2d/pyrope/jpeg_idct.prp), its header now stitching. ----
+// Dequantized coefficients arrive one at a time, by position in their 8x8 block, and each block's 64 results leave
+// in column-major order with the block's id:
+//
+//   coefficients -> block_buffer (4 blocks) -> idct (rows) -> block_buffer (2 blocks, read by column)
+//                -> idct (columns)          -> results, with the block's id from a FIFO of eight
+//
+// One generic `mod`, block_buffer, is both the input buffer and the transpose buffer (generics: the value type, the
+// block count, the read direction, and whether unwritten values read as 0); idct is the jpeg-idct design's 1-D IDCT
+// (../../jpeg-idct/pyrope/jpeg_idct.prp), called for rows and for columns. The id FIFO is inline.
+
+// Blocks of 64 values, written one at a time by row-major position and read four per cycle, a row (or with
+// TRANSPOSE, a column) every eight cycles, in the order idct takes them (out_idx 0-7): even-numbered values of the
+// row at indexes 0, 2, 5 and 7, odd-numbered at 1, 3, 4 and 6. BLOCKS blocks (a power of 2) are written and read in
+// turn: a block is complete at in_last, and its read-out (two cycles after it's complete and out_ready, then 64
+// cycles) frees it. With SPARSE, values not written since the block was last read out read as 0.
+// BEGIN-STITCH
+mod block_buffer<D, BLOCKS, TRANSPOSE, SPARSE>(flush:Bool, in_valid:Bool, in_data:D, in_idx:U6, in_last:Bool,
+    out_ready:Bool) -> (in_accept:Bool@[0], out_valid:Bool@[0], out_data:[4]D@[0], out_idx:U3@[0]) {
+// END-STITCH
+  enum Read:U2 = (Idle, Setup, Active)  // (Numbered, as the SystemVerilog's 2-bit encoding; enums default to one-hot.)
+
+  // Bank k holds values 2k and 2k+1 of each row (TRANSPOSE: of each column), so that a cycle reads one from each.
+  // A value's address in its bank: its block, then its row (column) and which of the pair it is.
+  comb bank(idx:U6) -> (k:U2) {
+    if TRANSPOSE { k = idx#[4..<6] } else { k = idx#[1..<3] }
+  }
+  comb offset(idx:U6) -> (o:U4) {
+    if TRANSPOSE { o = idx#[0..<4] } else { o = (idx#[0], idx#[3..<6])#[..] }
+  }
+  // The value bank k outputs at read-out position pos (row or column pos[5:3], index pos[2:0]).
+  comb value(pos:U6, k:U2) -> (v:U6) {
+    const odd:U1 = pos#[0] ^ pos#[2]
+    if TRANSPOSE { v = (pos#[3..<6], odd, k)#[..] } else { v = (odd, k, pos#[3..<6])#[..] }
+  }
+
+  // Blocks complete and not yet read out, and the blocks being written and read.
+  reg state:Read = Read.Idle
+  reg complete:Unsigned(bits=BLOCKS) = 0
+  reg wr_blk:Unsigned(bits=std.clog2(BLOCKS)) = 0
+  reg rd_blk:Unsigned(bits=std.clog2(BLOCKS)) = 0
+  reg rd_pos:U6 = 0
+  in_accept = complete#[wr_blk] == 0
+  const wr = in_valid and in_accept
+  const rd_done = state == Read.Active and rd_pos == 63
+  if flush {
+    state = Read.Idle
+    complete = 0
+    wr_blk = 0
+    rd_blk = 0
+    rd_pos = 0
+  } else {
+    if in_last and in_accept {
+      complete#[wr_blk] = 1
+      wrap wr_blk += 1
+    }
+    if rd_done {
+      complete#[rd_blk] = 0
+      wrap rd_blk += 1
+    }
+    match state {
+      == Read.Idle { if complete#[rd_blk] == 1 and out_ready { state = Read.Setup } }
+      == Read.Setup { state = Read.Active }
+      == Read.Active {
+        wrap rd_pos += 1
+        if rd_pos == 63 { state = Read.Idle }
+      }
+    }
+  }
+  out_valid = state == Read.Active
+  out_idx = rd_pos#[0..<3]
+
+  // The banks, read (while reading a block) a cycle ahead: in Setup the first position, then each next one. (Register
+  // arrays are memories, read in program order unless `ordering="old"`: rd_data's read below would see its write.)
+  reg mem:[4][BLOCKS * 16]D:[ordering="old"] = nil
+  reg rd_data:[4]D:[ordering="old"] = nil
+  const rd_next:U6 = (rd_pos + U1(state == Read.Active))#[0..<6]
+  const rd_addr = rd_blk * 16 + offset(idx=value(pos=rd_next, k=0))
+  if wr { mem[bank(idx=in_idx)][wr_blk * 16 + offset(idx=in_idx)] = in_data }
+  if state != Read.Idle {
+    for k in 0..<4 { rd_data[k] = mem[k][rd_addr] }
+  }
+
+  if SPARSE {
+    // Which values each block has had written since its last read-out, read alongside the banks.
+    reg written:[BLOCKS]U64:[ordering="old"] = 0
+    reg rd_written:U4 = nil
+    if flush {
+      for b in 0..<BLOCKS { written[b] = 0 }
+    } else {
+      if rd_done { written[rd_blk] = 0 }
+      if wr { written[wr_blk]#[in_idx] = 1 }
+    }
+    if state != Read.Idle {
+      for k in 0..<4 { rd_written#[k] = written[rd_blk]#[value(pos=rd_next, k=k)] }
+    }
+    const data = rd_data  // (Indexing rd_data itself here makes it a memory wrapper whose words lose their enables.)
+    for k in 0..<4 { out_data[k] = if rd_written#[k] == 1 { data[k] } else { 0 } }
+  } else {
+    out_data = rd_data
+  }
+}
+
+// core_jpeg's 1-D IDCT: the jpeg-idct design's (../../jpeg-idct/pyrope/jpeg_idct.prp, whose header describes it).
+// BEGIN-STITCH
+mod idct<D, SHIFT, TRANSPOSED>(img_start:Bool, valid:Bool, idx:U3, data:[4]D)
+    -> (out_valid:Bool@[0], out_data:S32@[0], out_idx:U6@[0]) {
+// END-STITCH
+  // Each input's valid (bit i: i + 1 cycles on) and idx, through four stages. Only the sequencing (valid_d,
+  // valid_q, ptr) is reset: the datapath only ever holds the row in flight.
+  reg valid_d:U4 = 0
+  reg idx_d:[4]U3 = nil
+  // Five multipliers: registered operands (data and coefficients), products, and products delayed.
+  reg i0:S32 = nil
+  reg a:[5]S32 = nil
+  reg c:[5]U12 = nil
+  reg p:[5]S32 = nil
+  reg m:[5]S32 = nil
+  // The butterflies' registers, each holding several of the algorithm's values in turn.
+  reg t0:S32 = nil
+  reg t1:S32 = nil
+  reg t2:S32 = nil
+  reg t3:S32 = nil
+  reg t4:S32 = nil
+  reg t5:S32 = nil
+  reg t6:S32 = nil
+  reg t7:S32 = nil
+  reg s5:S32 = nil
+  reg s6:S32 = nil
+  reg s7:S32 = nil
+  reg t6_5:S32 = nil
+  reg t5_6:S32 = nil
+  // The results.
+  reg y:[8]S32 = nil
+  reg y7_next:S32 = nil
+  reg valid_q:U7 = 0
+  reg ptr:U6 = 0
+
+  // (A reg array read after its write gives the new value, so the stages come last to first, each reading the
+  // arrays before the stage feeding them writes them.)
+  const idx2 = idx_d[2]
+  const idx3 = idx_d[3]
+
+  // Output: the results in order, from seven cycles after the row's index 0 reached idx3, with a running index.
+  out_valid = valid_q#[6] == 1
+  out_data = y[ptr#[0..<3]]
+  if TRANSPOSED { out_idx = (ptr#[3..<6], ptr#[0..<3])#[..] } else { out_idx = ptr }
+  if img_start {
+    valid_q = 0
+    ptr = 0
+  } else {
+    wrap valid_q = (valid_q << 1) | valid_d#[3]
+    if out_valid { wrap ptr += 1 }
+  }
+
+  // The results, scaled, as they're ready: 0, 3, 4 and 7 at index 3 (7 kept back until index 6, when the previous
+  // row's has been output), the rest at index 7.
+  if valid_d#[3] == 1 {
+    match idx3 {
+      == 3 {
+        y[0] = (t0 + t7)#sext[0..<32] >> SHIFT
+        y7_next = (t0 - t7)#sext[0..<32] >> SHIFT
+        y[3] = (t3 + t4)#sext[0..<32] >> SHIFT
+        y[4] = (t3 - t4)#sext[0..<32] >> SHIFT
+      }
+      == 6 { y[7] = y7_next }
+      == 7 {
+        y[1] = (t1 + s6)#sext[0..<32] >> SHIFT
+        y[6] = (t1 - s6)#sext[0..<32] >> SHIFT
+        y[2] = (t2 + s5)#sext[0..<32] >> SHIFT
+        y[5] = (t2 - s5)#sext[0..<32] >> SHIFT
+      }
+      else {}
+    }
+  }
+
+  // The butterflies, by the products' index.
+  match idx2 {
+    == 0 { wrap t3 = m[0] + m[1] }
+    == 1 {
+      wrap s7 = m[0] + m[1]
+      wrap s6 = m[2] + m[3]
+      t0 = m[4]
+    }
+    == 2 {
+      wrap t0 = t0 + t3
+      wrap t3 = t0 - t3
+      wrap t7 = s6 + s7
+    }
+    == 3 { wrap t4 = (m[0] - m[1]) + (m[2] - m[3]) }
+    == 4 {
+      wrap t0 = m[0] - m[1]
+      wrap s5 = m[2] - m[3]
+    }
+    == 5 {
+      wrap t3 = m[0] - m[1]
+      t4 = m[4]
+      wrap t5 = t0 - s5
+      wrap t6 = s7 - s6
+    }
+    == 6 {
+      wrap t1 = t4 + t3
+      wrap t2 = t4 - t3
+      wrap t6_5 = t6 - t5
+      wrap t5_6 = t5 + t6
+    }
+    == 7 {  // x / sqrt(2) as x * 181 / 256, the product wrapped to 32 bits as in the original.
+      mut prod:S32 = nil
+      wrap prod = t6_5 * 181
+      s5 = prod / 256
+      wrap prod = t5_6 * 181
+      s6 = prod / 256
+    }
+  }
+
+  // The multipliers. The data are the row's even coefficients (0, 2, 4, 6) at indexes 0, 2 and 5, its odd ones at
+  // 1, 3 and 4; the coefficients are cos(k pi/16) x 4096. Each multiplier's operands load only at the indexes whose
+  // products are used, and hold otherwise.
+  m = p
+  for i in 0..<5 { p[i] = (a[i] * c[i])#sext[0..<32] }
+  match idx {
+    == 0 {
+      wrap i0 = data[0] + data[2]
+      a[0] = data[1]; a[1] = data[3]; c[0] = 3784; c[1] = 1567
+    }
+    == 1 {
+      a = [data[0], data[3], data[2], data[1], i0]
+      c = [4017, 799, 2276, 3406, 2896]
+    }
+    == 2 { wrap i0 = data[0] - data[2] }
+    in (3, 4) {
+      a[0] = data[0]; a[1] = data[3]; a[2] = data[2]; a[3] = data[1]
+      c[0] = 799; c[1] = 4017; c[2] = 3406; c[3] = 2276
+    }
+    == 5 {
+      a[0] = data[1]; a[1] = data[3]; a[4] = i0
+      c[0] = 1567; c[1] = 3784; c[4] = 2896
+    }
+    else {}
+  }
+
+  wrap valid_d = (valid_d << 1) | U1(valid)
+  for i in 1..<4 { idx_d[4 - i] = idx_d[3 - i] }
+  idx_d[0] = idx
+}
+
+// BEGIN-STITCH
+mod jpeg_idct(clk_i:Clock, rst_i:Reset, img_start_i:Bool, img_end_i:Bool, inport_valid_i:Bool,
+    inport_data_i:S16, inport_idx_i:U6, inport_eob_i:Bool, inport_id_i:U32, outport_accept_i:Bool)
+    -> (inport_accept_o:Bool@[0], outport_valid_o:Bool@[0], outport_data_o:S32@[0], outport_idx_o:U6@[0],
+        outport_id_o:U32@[0]) {
+  // END-STITCH
+  // The pipeline: coefficients to rows to columns. (The children's clock and reset are passed by name: declared
+  // ones end the implicit forwarding, toolchains/pyrope/README.md.)
+  // BEGIN-STITCH
+  const blocks = block_buffer<D=S16, BLOCKS=4, TRANSPOSE=false, SPARSE=true>(clock=clk_i, reset=rst_i,
+    flush=img_start_i, in_valid=inport_valid_i, in_data=inport_data_i, in_idx=inport_idx_i, in_last=inport_eob_i,
+    out_ready=outport_accept_i)
+  inport_accept_o = blocks.in_accept
+  const rows = idct<D=S16, SHIFT=11, TRANSPOSED=false>(clock=clk_i, reset=rst_i, img_start=img_start_i,
+    valid=blocks.out_valid, idx=blocks.out_idx, data=blocks.out_data)
+  const transpose = block_buffer<D=S32, BLOCKS=2, TRANSPOSE=true, SPARSE=false>(clock=clk_i, reset=rst_i,
+    flush=img_start_i, in_valid=rows.out_valid, in_data=rows.out_data, in_idx=rows.out_idx,
+    in_last=rows.out_valid and rows.out_idx == 63, out_ready=true)  // (Never full: it drains as fast as it fills.)
+  const cols = idct<D=S32, SHIFT=15, TRANSPOSED=true>(clock=clk_i, reset=rst_i, img_start=img_start_i,
+    valid=transpose.out_valid, idx=transpose.out_idx, data=transpose.out_data)
+  outport_valid_o = cols.out_valid
+  outport_data_o = cols.out_data
+  outport_idx_o = cols.out_idx
+  // END-STITCH
+
+  // Block ids, from each block's end of input to its last result: a FIFO of eight (pointers with a wrap bit). Ends
+  // of blocks the input buffer doesn't accept are pushed too, as in the original; when it's empty, its output is
+  // whatever its read pointer addresses.
+  // BEGIN-LIBRARY
+  reg ids:[8]U32:[ordering="old"] = nil
+  reg id_wr:U4 = 0
+  reg id_rd:U4 = 0
+  const ids_full = id_wr == (id_rd ^ 8)
+  const ids_empty = id_wr == id_rd
+  outport_id_o = ids[id_rd#[0..<3]]
+  if img_start_i {
+    id_wr = 0
+    id_rd = 0
+  } else {
+    if inport_eob_i and not ids_full {
+      ids[id_wr#[0..<3]] = inport_id_i
+      wrap id_wr += 1
+    }
+    if cols.out_valid and cols.out_idx == 63 and not ids_empty { wrap id_rd += 1 }
+  }
+  // END-LIBRARY
+}
+
+// ---- jpeg_output: the jpeg-output design's (../../jpeg-output/pyrope/jpeg_output.prp), its header and its outputs'
+// wiring now stitching. ----
+// The decoder's output stage. The 2-D IDCT's samples (each block's 64 in column order, with the block's id: its kind
+// and position) are written by position into three block buffers, Y, Cb and Cr (`buffer`: a RAM, a level count and
+// a one-sample output stage), and each Y block's id into a FIFO (`fifo`). Once a block is buffered in all three
+// (4:2:0: a whole MCU), its pixels are read out one per cycle in raster order (in 4:2:0, each chroma sample for a
+// 2x2 of pixels), converted to RGB and registered as the output, with their coordinates from the id. Behavior is the
+// original's, quirks included (noted "Original:"); reset clears only control state.
+
+// A block buffer: a RAM of BLOCKS 64-sample blocks, each sample written at its position in the block that the write
+// count has reached, and read out in order (raster order; for 4:2:0 chroma, an MCU's pixels in turn) through an
+// output stage: the RAM's registered read and a skid register, which keeps a sample offered but not taken.
+// BEGIN-STITCH
+mod buffer<BLOCKS, CHROMA>(flush:Bool, upsample:Bool, push:Bool, push_idx:U6, push_data:U32, pop:Bool)
+    -> (data:U32@[0], reg level:U32@[0] = 0) {
+// END-STITCH
+  // `data`: the next sample (or, if there's none, the RAM's last read). `level`: samples written and not yet popped
+  // (4:2:0 chroma: pixels, four per sample), 32 bits as the original's, since after an image's last pixel a 4:2:0
+  // chroma level grows unbounded. `upsample`: 4:2:0 chroma read order and levels.
+  comptime const AW = std.clog2(BLOCKS * 64)
+  reg ram:[BLOCKS * 64]U32:[ordering="old"] = nil
+  reg wr_ptr:Unsigned(bits=AW) = 0
+  reg rd_ptr:Unsigned(bits=AW) = 0
+  reg rd_data:U32 = nil
+  reg skid_data:U32 = nil
+  reg rd_valid:Bool = false
+  reg skid:Bool = false
+  const valid = rd_valid or skid
+
+  if flush {
+    level = 0
+  } elif push or (pop and valid) {
+    const added = if not push { 0 } elif upsample { 4 } else { 1 }
+    wrap level = level + added - U1(pop and valid)
+  }
+
+  // A read is taken (the address advances) when there's a sample to read and the output stage is free or being
+  // popped. (Original: a chroma buffer reads while its level counts more than one sample, including the one in its
+  // output stage; the Y buffer while its write count is ahead of its reads.)
+  const read_ok = if CHROMA { level > 1 } else { wr_ptr != rd_ptr }
+  const advance = read_ok and (not valid or pop)
+
+  // 4:2:0 chroma: pixel p of an MCU (in Y block p[7:6], row p[5:3], column p[2:0]) reads row {p[7], p[5:4]} and
+  // column {p[6], p[2:1]} of the chroma block in slot `mcu`, which advances every 256 pixels. up_addr holds the next
+  // read's position. (Original: a flush doesn't clear it, so an image's first read can use the last's.)
+  comb chroma_pos(p:U8) -> (pos:U6) { pos = (p#[1..<3], p#[6], p#[4..<6], p#[7])#[..] }
+  reg pix:U8 = 0
+  reg mcu:Unsigned(bits=AW - 6) = 0
+  reg up_addr:U6 = 0
+  if flush {
+    wr_ptr = 0
+    rd_ptr = 0
+    pix = 0
+    mcu = 0
+  } else {
+    if push { wrap wr_ptr += 1 }
+    if advance {
+      wrap rd_ptr += 1
+      wrap pix += 1
+      if pix == 255 { wrap mcu += 1 }
+    }
+  }
+  if advance { up_addr = chroma_pos(p=(pix + 1)#[0..<8]) }
+
+  // The RAM: written whenever a sample comes (a flush doesn't stop it), and read every cycle, registered. (Original:
+  // the read isn't held, and a pop with no sample shows it.)
+  if push { ram[(wr_ptr >> 6) * 64 + push_idx] = push_data }
+  rd_data = ram[if upsample { mcu * 64 + up_addr } else { rd_ptr }]
+
+  // The output stage: the sample read (if a read was taken), or the skid register's, which takes a read sample that
+  // isn't popped and holds it until it is.
+  if flush {
+    rd_valid = false
+    skid = false
+  } else {
+    rd_valid = advance
+    skid = valid and not pop
+  }
+  if rd_valid and not skid and not pop { skid_data = rd_data }
+  data = if skid { skid_data } else { rd_data }
+}
+
+// A FIFO of DEPTH values of type T (pushes when full are dropped), its head readable even when empty. Hand-built:
+// Pyrope's `std` has no FIFO (only builtins such as `std.clog2`).
+// BEGIN-LIBRARY
+mod fifo<T, DEPTH>(flush:Bool, push:Bool, din:T, pop:Bool) -> (valid:Bool@[0], dout:T@[0]) {
+  reg mem:[DEPTH]T:[ordering="old"] = nil
+  reg wr_ptr:Unsigned(bits=std.clog2(DEPTH)) = 0
+  reg rd_ptr:Unsigned(bits=std.clog2(DEPTH)) = 0
+  reg count:Unsigned(bits=std.clog2(DEPTH) + 1) = 0
+  valid = count != 0
+  dout = mem[rd_ptr]
+  const pushed = push and count != DEPTH
+  const popped = pop and valid
+  if flush {
+    wr_ptr = 0
+    rd_ptr = 0
+    count = 0
+  } else {
+    if pushed {
+      mem[wr_ptr] = din
+      wrap wr_ptr += 1
+    }
+    if popped { wrap rd_ptr += 1 }
+    if pushed != popped {
+      if pushed { wrap count += 1 } else { wrap count -= 1 }
+    }
+  }
+}
+// END-LIBRARY
+
+// Color conversion's saturation to a byte.
+comb saturate(v) -> (s:U8) {
+  if v < 0 { s = 0 } elif v > 255 { s = 255 } else { s = v#[0..<8] }
+}
+
+// BEGIN-STITCH
+mod jpeg_output(clk_i:Clock, rst_i:Reset, img_start_i:Bool, img_end_i:Bool, img_width_i:U16, img_height_i:U16,
+    img_mode_i:Mode, inport_valid_i:Bool, inport_data_i:U32, inport_idx_i:U6, inport_id_i:U32, outport_accept_i:Bool)
+    -> (inport_accept_o:Bool@[0], reg outport_valid_o:Bool@[0] = false, outport_width_o:U16@[0],
+        outport_height_o:U16@[0], reg outport_pixel_x_o:U16@[0] = nil, reg outport_pixel_y_o:U16@[0] = nil,
+        reg outport_pixel_r_o:U8@[0] = nil, reg outport_pixel_g_o:U8@[0] = nil, reg outport_pixel_b_o:U8@[0] = nil,
+        reg idle_o:Bool@[0] = true) {
+  // END-STITCH
+  // Samples go to their kind's buffer, end-of-image blocks' to all three; each Y block's id, with its first sample,
+  // to the FIFO.
+  const in_kind:Kind = inport_id_i#[30..<32]
+  const push_y = inport_valid_i and (in_kind == Kind.Y or in_kind == Kind.Eoi)
+  const push_cb = inport_valid_i and (in_kind == Kind.Cb or in_kind == Kind.Eoi)
+  const push_cr = inport_valid_i and (in_kind == Kind.Cr or in_kind == Kind.Eoi)
+  const upsample = img_mode_i == Mode.Ycbcr420
+
+  // Read-out: a block's 64 pixels (pix), one per cycle that the output register is free, from when it's buffered
+  // (4:2:0: its whole MCU, for the first of the MCU's four Y blocks, counted by quad).
+  reg active:Bool = false
+  reg pix:U6 = 0
+  reg quad:U2 = 0
+  const pop = active and (not outport_valid_o or outport_accept_i)
+
+  // (The children's clock and reset are passed by name: declared ones end the implicit forwarding,
+  // toolchains/pyrope/README.md. The FIFO holds ids as U32, not as a tuple of their fields as SV's struct: a
+  // tuple-typed register array can't be scalarized, same README.)
+  // BEGIN-STITCH
+  const y_buf = buffer<BLOCKS=8, CHROMA=false>(clock=clk_i, reset=rst_i, flush=img_start_i, upsample=false,
+    push=push_y, push_idx=inport_idx_i, push_data=inport_data_i, pop)
+  const cb_buf = buffer<BLOCKS=4, CHROMA=true>(clock=clk_i, reset=rst_i, flush=img_start_i, upsample, push=push_cb,
+    push_idx=inport_idx_i, push_data=inport_data_i, pop)
+  const cr_buf = buffer<BLOCKS=4, CHROMA=true>(clock=clk_i, reset=rst_i, flush=img_start_i, upsample, push=push_cr,
+    push_idx=inport_idx_i, push_data=inport_data_i, pop)
+  const ids = fifo<T=U32, DEPTH=8>(clock=clk_i, reset=rst_i, flush=img_start_i, push=push_y and inport_idx_i == 0,
+    din=inport_id_i, pop=pop and pix == 63)  // (The oldest Y block's id: the one being output.)
+  // END-STITCH
+  const id_kind:Kind = ids.dout#[30..<32]
+
+  // Blocks are taken while there's room for two more Y blocks and a chroma block's worth of 4:2:0 pixels, and always
+  // once idle. (Original: the Cr level stands for both chroma buffers'.)
+  inport_accept_o = (y_buf.level <= 384 and cr_buf.level <= 128) or idle_o
+
+  // (Original: an unsupported mode waits as 4:2:0 does.)
+  if img_start_i {
+    active = false
+    pix = 0
+    quad = 0
+  } elif not active {
+    match img_mode_i {
+      == Mode.Monochrome { active = y_buf.level >= 64 }
+      == Mode.Ycbcr444 { active = y_buf.level >= 64 and cb_buf.level >= 64 and cr_buf.level >= 64 }
+      else { active = quad != 0 or (y_buf.level >= 256 and cb_buf.level >= 256 and cr_buf.level >= 256) }
+    }
+  } elif pop {
+    wrap pix += 1
+    if pix == 63 {
+      active = false
+      if upsample { wrap quad += 1 }
+    }
+  }
+
+  // Color conversion (JFIF YCbCr to RGB, coefficients in 1/4096ths; samples are centered on 0): R = Y + 1.402 Cr,
+  // G = Y - 0.34414 Cb - 0.71414 Cr, B = Y + 1.772 Cb.
+  const mono = img_mode_i == Mode.Monochrome
+  const luma = 128 + y_buf.data#sext[0..<32]
+  const cb_val = cb_buf.data#sext[0..<32]
+  const cr_val = cr_buf.data#sext[0..<32]
+  const r = if mono { luma } else { luma + ((cr_val * 5743) >> 12) }
+  const g = if mono { luma } else { luma - ((cb_val * 1410) >> 12) - ((cr_val * 2925) >> 12) }
+  const b = if mono { luma } else { luma + ((cb_val * 7258) >> 12) }
+
+  // The output pixel, registered as it's popped (at its block's position x 8, plus its column and row), valid
+  // unless it's an end-of-image block's.
+  if not outport_valid_o or outport_accept_i { outport_valid_o = active and id_kind != Kind.Eoi }
+  if pop {
+    outport_pixel_x_o = (pix#[0..<3], ids.dout#[0..<13])#[..]
+    outport_pixel_y_o = (pix#[3..<6], ids.dout#[16..<29])#[..]
+    outport_pixel_r_o = saturate(v=r)
+    outport_pixel_g_o = saturate(v=g)
+    outport_pixel_b_o = saturate(v=b)
+  }
+
+  // Idle from reset, and from when an end-of-image block is the oldest, until the next image.
+  if img_start_i {
+    idle_o = false
+  } elif ids.valid and id_kind == Kind.Eoi {
+    idle_o = true
+  }
+
+  // BEGIN-STITCH
+  outport_width_o = img_width_i
+  outport_height_o = img_height_i
+  // END-STITCH
+}
+// END-CORE
+
+pub mod jpeg_core(clk_i:Clock, rst_i:Reset, inport_valid_i:Bool, inport_data_i:[4]U8, inport_strb_i:[4]Bool,
+    inport_last_i:Bool, outport_accept_i:Bool)
+    -> (inport_accept_o:Bool@[0], outport_valid_o:Bool@[0], outport_width_o:U16@[0], outport_height_o:U16@[0],
+        outport_pixel_x_o:U16@[0], outport_pixel_y_o:U16@[0], outport_pixel_r_o:U8@[0], outport_pixel_g_o:U8@[0],
+        outport_pixel_b_o:U8@[0], idle_o:Bool@[0]) {
+  // BEGIN-CORE
+  // BEGIN-STITCH
+  wire scan_accept:Bool = nil
+  wire bits_pop:U6 = nil
+  wire blk_space:Bool = nil
+  wire idct_accept:Bool = nil
+  wire output_accept:Bool = nil
+  const input = jpeg_input(clk_i, rst_i, inport_valid_i, inport_data_i, inport_strb_i, inport_last_i,
+    dqt_cfg_accept_i=true, dht_cfg_accept_i=true, data_accept_i=scan_accept)
+  inport_accept_o = input.inport_accept_o
+  const (img_start_i=img_start_o, img_end_i=img_end_o, img_width_i=img_width_o) = input
+  const img_mode_i:Mode = input.img_mode_o
+  const bits = jpeg_bitbuffer(clk_i, rst_i, img_start_i, inport_valid_i=input.data_valid_o,
+    inport_data_i=input.data_data_o, inport_last_i=input.data_last_o, outport_pop_i=bits_pop)
+  scan_accept = bits.inport_accept_o
+  const mcu = jpeg_mcu_proc(clk_i, rst_i, img_start_i, img_end_i, img_width_i, img_mode_i,
+    inport_valid_i=bits.outport_valid_o, inport_data_i=bits.outport_data_o, outport_blk_space_i=blk_space)
+  bits_pop = mcu.inport_pop_o
+  const dq = jpeg_dqt(clk_i, rst_i, img_start_i, img_dqt_table_y_i=input.img_dqt_table_y_o,
+    img_dqt_table_cb_i=input.img_dqt_table_cb_o, img_dqt_table_cr_i=input.img_dqt_table_cr_o,
+    cfg_valid_i=input.dqt_cfg_valid_o, cfg_data_i=input.dqt_cfg_data_o, cfg_last_i=input.dqt_cfg_last_o,
+    inport_valid_i=mcu.outport_valid_o, inport_data_i=mcu.outport_data_o, inport_idx_i=mcu.outport_idx_o,
+    inport_id_i=mcu.outport_id_o, inport_eob_i=mcu.outport_eob_o, outport_accept_i=idct_accept)
+  blk_space = dq.inport_blk_space_o
+  const idct = jpeg_idct(clk_i, rst_i, img_start_i, img_end_i, inport_valid_i=dq.outport_valid_o,
+    inport_data_i=dq.outport_data_o#sext[0..<16], inport_idx_i=dq.outport_idx_o, inport_eob_i=dq.outport_eob_o,
+    inport_id_i=dq.outport_id_o, outport_accept_i=output_accept)
+  idct_accept = idct.inport_accept_o
+  (output_accept=inport_accept_o, outport_valid_o, outport_width_o, outport_height_o, outport_pixel_x_o,
+   outport_pixel_y_o, outport_pixel_r_o, outport_pixel_g_o, outport_pixel_b_o, idle_o) = jpeg_output(clk_i, rst_i,
+    img_start_i, img_end_i, img_width_i, img_height_i=input.img_height_o, img_mode_i,
+    inport_valid_i=idct.outport_valid_o, inport_data_i=idct.outport_data_o#[0..<32], inport_idx_i=idct.outport_idx_o,
+    inport_id_i=idct.outport_id_o, outport_accept_i)
+  // END-STITCH
+  // END-CORE
+}
+// END-COMPONENT

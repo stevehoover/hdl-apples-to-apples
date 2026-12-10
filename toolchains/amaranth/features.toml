@@ -1,0 +1,207 @@
+name = "Amaranth"
+kind = "embedded"
+host = "Python"
+paradigms = ["generator", "rtl"]
+replication = ["host-loop"]
+links = { home = "https://amaranth-lang.org", repo = "https://github.com/amaranth-lang/amaranth" }
+
+[features.payload-generic]
+level = 1
+how = "Ring(payload_shape, n=4): StructLayout({\"dest\": range(n), \"data\": payload_shape})"
+note = """The component takes the payload's shape as an ordinary constructor argument (any shape-castable: width, \
+Layout, Enum), as lib.stream.Signature does; the shape is needed to build ports and registers, so it's declared \
+rather than inferred despite Python's duck typing. Same netlist as the base."""
+evidence = "designs/ring/amaranth@generic/ring.py"
+
+[features.timing-abstraction]
+level = 0
+note = "Registers are sync-domain assignments written explicitly; the standard library has no pipeline helpers."
+evidence = "https://amaranth-lang.org/docs/amaranth/latest/stdlib.html"
+
+[features.flow-control]
+level = 1
+how = "In(stream.Signature(packet)).array(n)"
+note = """lib.stream.Signature bundles payload/valid/ready (with always_valid/always_ready options), and \
+lib.fifo queues use it; handshake logic is ordinary code."""
+evidence = "designs/ring/amaranth/ring.py"
+
+[features.declarations]
+level = 1
+how = "valid = a | b;  pkt = Signal(layout); m.d.sync += r.eq(pkt)"
+note = """Combinational values can be plain Python expressions with inferred shapes, but every register (and any \
+named signal) is a Signal declared with an explicit shape (default 1 bit, no width inference) and driven by \
+separate m.d.comb/m.d.sync statements, so between levels 0 and 2."""
+evidence = "designs/ring/amaranth/ring.py"
+
+[features.metaprogramming]
+level = 2
+note = "Elaboration is a Python program (elaborate() builds the Module), with loops, classes and I/O."
+evidence = "designs/ring/amaranth/ring.py"
+
+[features.type-safety]
+level = 1
+note = """.eq() silently truncates or extends to the target's width, and operators extend operands; but \
+wiring.connect() raises on mismatched port widths, and layout views and enums check their types."""
+evidence = "https://amaranth-lang.org/docs/amaranth/latest/stdlib/wiring.html"
+
+[features.implicit-clock]
+level = 1
+how = "m.d.sync += ..."
+note = """Registers belong to a named domain rather than a clock; `sync` is the default (implicit clk/rst ports), \
+and DomainRenamer or ClockDomain override it."""
+evidence = "https://amaranth-lang.org/docs/amaranth/latest/guide.html"
+
+[features.clock-gating]
+level = 1
+how = "EnableInserter(en)(module)"
+note = """EnableInserter (amaranth.hdl) adds an enable to a module's clock domains, a clock-enable domain; it lowers \
+to register enables, leaving gating to synthesis. No clock-gate primitive, and the guide warns against gating \
+ClockSignal() in logic."""
+evidence = "designs/ring/amaranth@low-power/ring.py"
+
+[features.native-sim]
+level = 2
+how = "amaranth.sim.Simulator with async Python testbenches"
+note = "A built-in Python simulator of Amaranth's own IR (no Verilog tool needed); waveforms via VCD."
+evidence = "https://amaranth-lang.org/docs/amaranth/latest/simulator.html"
+
+[learning]
+base = "Python"
+base_relation = "embedded"
+vocabulary = { base = 47, new = 60 }
+grammar = { base = 23, new = 4 }
+grammar_items = [
+  "with m.If(c): / with m.Elif(c): / with m.Else(): sibling with-blocks forming a conditional chain",
+  "with m.Switch(x): containing with m.Case(v, ...): and with m.Default(): blocks",
+  "with m.FSM(): containing with m.State(name): blocks, with transitions as m.next = name",
+  "Class-body annotations as members: a Component's ports (name: In(shape) / Out(shape)) and a data.Struct's fields (name: shape)",
+]
+concepts.base = [
+  "Classes: __init__, self attributes, inheritance from library classes (wiring.Component) with super().__init__, overriding a hook (elaborate)",
+  "Lists and ranges (negative indices wrap)",
+  "Dicts (layout fields, signature members)",
+  "Dynamic typing: shape and type errors surface at elaboration, as tracebacks",
+  "Operator overloading: & | ~ == build hardware, but and/or/not and if can't be overloaded",
+  "Modules and packages (pip, virtual environments)",
+]
+concepts.new = [
+  "Elaboration: Python builds the design (elaborate(platform) runs at conversion); Python values vs Amaranth Values",
+  "Control domains: comb vs sync (the implicit clocked domain, with clk/rst); every sync signal is reset unless reset_less",
+  "Last-assignment semantics; m.If (hardware) vs Python if (elaboration)",
+  "Shapes: signed/unsigned widths, with .eq() silently extending or truncating",
+  "Signatures and directions: In/Out, flipping, wiring.connect",
+  "Data layouts as views over bits (StructLayout, ArrayLayout)",
+]
+days_scratch = 8
+days_base = 4
+note = """From Python, about 4 days: a good guide, tutorial and reference; practice goes to domain statements vs \
+Python control flow, implicit truncation, signatures and reset-by-default. From scratch, about 8: Python is the \
+easiest host here, and its subset (classes, comprehensions, dicts, with blocks, annotations) takes a few days; \
+Amaranth's model avoids SystemVerilog's scheduling traps."""
+counting = """Method: as for Chisel (toolchains/chisel/features.toml). vocabulary.new (60), from amaranth.hdl, \
+lib.wiring, lib.data, lib.enum, lib.memory, lib.stream and back.verilog: Component elaborate Module submodules \
+Signature In Out array connect flipped; Signal unsigned signed Const C init reset_less shape StructLayout \
+ArrayLayout Struct Enum as_value; d comb sync (m.d.comb, m.d.sync) eq Memory depth read_port write_port domain addr \
+data en; If Elif Else Switch Case Default Mux FSM State next; Cat replicate bit_select word_select as_signed \
+as_unsigned any all xor bool; stream.Signature valid ready payload; verilog.convert. m.d.sync += x.eq(y) is \
+vocabulary, not grammar: Python's augmented assignment, += extending a domain's statements as it extends a list. \
+grammar.new (4): grammar_items. Base, Python 3 (35 keywords): vocabulary.base (47): keywords (15): import from \
+class def return for in if elif else with as True False assert (and/or/not don't apply to hardware values); \
+symbols (2): = and : (annotations, slices, dicts, block headers); operators (19): + - * // % ** == != < <= > >= & | \
+^ ~ << >> +=; library (11): range (also a shape) len super enumerate zip max open sys.argv self __init__ __name__. \
+grammar.base (23): import statements; class definitions (bases and class keyword arguments, as in enum.Enum, \
+shape=7); function definitions (default and keyword parameters, nested functions); return; assignment (several \
+targets, tuple unpacking); augmented assignment; annotated assignment; if/elif/else; for loops; with statements \
+(with e as x:); assert; calls (positional and keyword arguments); attribute references; subscription and slicing \
+(negative indices); binary operators (one precedence table, comparisons included); unary operators; list displays; \
+dict displays; comprehensions and generator expressions; tuples; string literals (including f-strings); numeric \
+literals (0b, 0x); indentation as the scoping rule."""
+sources = [
+  "https://amaranth-lang.org/docs/amaranth/latest/tutorial.html",
+  "https://amaranth-lang.org/docs/amaranth/latest/guide.html",
+  "https://amaranth-lang.org/docs/amaranth/latest/reference.html",
+  "https://amaranth-lang.org/docs/amaranth/latest/stdlib.html",
+  "https://github.com/amaranth-lang/amaranth/blob/main/amaranth/hdl/__init__.py",
+  "https://docs.python.org/3/reference/lexical_analysis.html#keywords",
+]
+
+[ecosystem]
+codegen = [
+  { option = "verilog.convert(emit_src=True), the default", effect = "A (* src = \"file:line\" *) attribute on every module, port, wire and cell (absolute paths, many into Amaranth's library), each on its own line: 269 vs 208 generated lines for the ring, 793 vs 709 for the riscv, and about twice the characters", used = true },
+  { option = "verilog.convert(strip_internal_attrs=True)", effect = "Removes the src, generator, top, amaranth.hierarchy and amaranth.decoding attributes after conversion (206 lines for the ring)", used = false },
+  { option = "verilog.convert(name=...)", effect = "Names the top module; submodules get escaped hierarchical names (\\ring.pkt0)", used = true },
+]
+codegen_note = """Users of Yosys-based flows keep the default src attributes (Yosys carries them into netlists and \
+reports); others often pass emit_src=False for compact, machine-independent output. This repo's metrics strip comments \
+but not attributes, so Amaranth's generated lines are inflated ~30% on the ring and ~12% on the riscv relative to HDLs \
+whose locators are comments (PyMTL3, Chisel): count attribute-only lines as comments in the metric (keeping the \
+default build, so the source-mapping column still shows src attributes), or else build with emit_src=False."""
+
+[ecosystem.source-mapping]
+level = 1
+how = "(* src = \"file:line\" *) attributes, from Yosys's write_verilog (emit_src=True, the default)"
+note = """Every port, wire, cell and module carries its Python construction site, which Yosys preserves through \
+synthesis; Verilator and lint tools ignore attributes, so their messages cite the Verilog. Paths are absolute, and many \
+point into Amaranth's library (lib/stream.py, hdl/_ir.py) rather than the design."""
+evidence = "build/ring/amaranth/gen/ring.v; https://github.com/amaranth-lang/amaranth/blob/main/amaranth/back/verilog.py"
+
+[ecosystem.debug]
+level = 2
+how = "Simulator.write_vcd() (with an optional GTKWave save file) from the native simulator"
+note = """The simulator's VCD keeps source names and hierarchy, splits data.Layout signals into per-field traces and \
+shows enum signals by member name. On the generated Verilog, names survive (inp__0__payload, \\ring.pkt0), but \
+structures are flat vectors and Yosys adds $-named temporaries."""
+evidence = "https://amaranth-lang.org/docs/amaranth/latest/simulator.html; https://github.com/amaranth-lang/amaranth/blob/main/amaranth/sim/pysim.py"
+
+[ecosystem.verification]
+level = 2
+how = "amaranth.sim.Simulator with async Python testbenches (any test runner); Assert, Assume, Cover and Print statements"
+note = """Assert and Print are part of the language, checked by the simulator and emitted as check cells; Assume, Cover \
+and AnyConst/AnySeq support formal proofs with SymbiYosys on the RTLIL, which Amaranth's own tests do, but there is no \
+documented user formal flow."""
+evidence = "https://amaranth-lang.org/docs/amaranth/latest/guide.html; https://github.com/amaranth-lang/amaranth/blob/main/tests/utils.py"
+
+[ecosystem.editor]
+level = 2
+how = "Python language servers (Pylance/Pyright, Jedi); the web Amaranth Playground (Monaco editor, waveform, Verilog and RTLIL views, on Pyodide)"
+note = """Nothing Amaranth-specific in editors: Python servers give completion and navigation, and hardware errors \
+appear only at elaboration. The Playground (and DigitalJS, as circuit diagrams) has design-aware views but suits \
+short shared snippets, not projects, so not level 3."""
+evidence = "https://amaranth-lang.org/play/; https://codeberg.org/amaranth-lang/playground"
+
+[ecosystem.errors]
+level = 2
+how = "DSL exceptions and warnings, located by Python traceback or the construct's recorded source location"
+note = """DSL misuse gets explanations and fixes ("`if m.If(...):` does not work; use `with m.If(...)`", "did you mean \
+In(...) or Out(...)?"), and wiring.connect() names the mismatched members; but some conversion errors describe the \
+netlist ("Only signals and IO ports may be added as ports, not (const 1'd1)"), and width mismatches truncate silently."""
+evidence = "https://github.com/amaranth-lang/amaranth/blob/main/amaranth/hdl/_dsl.py; toolchains/amaranth/README.md"
+
+[ecosystem.libraries]
+level = 2
+how = "amaranth.lib (wiring, data, enum, stream, fifo incl. async, memory, cdc, crc, coding, io); amaranth-soc, amaranth-boards; third-party gateware"
+note = """The standard library covers FIFOs, CDC, memories, streams and CRCs; beyond it there are amaranth-soc \
+(Wishbone, CSR, event and memory-map generators; unreleased, git only), board definitions, Minerva (a RISC-V CPU), LUNA \
+(USB) and Glasgow's gateware, though much of that is pre-release or project-specific."""
+evidence = "https://amaranth-lang.org/docs/amaranth/latest/stdlib.html; https://github.com/amaranth-lang/amaranth-soc; https://github.com/minerva-cpu/minerva; https://github.com/greatscottgadgets/luna"
+
+[ecosystem.docs]
+level = 2
+how = "amaranth-lang.org/docs: getting started, language guide, reference, standard library with worked examples, changelog, per-version builds"
+note = """The guide, reference and stdlib docs are thorough and track the release (0.5.x, with a version switcher). \
+The official tutorial is still a to-do page linking community tutorials, some written for nMigen."""
+evidence = "https://amaranth-lang.org/docs/amaranth/latest/; https://amaranth-lang.org/docs/amaranth/latest/tutorial.html"
+
+[ecosystem.maintenance]
+level = 1
+how = "GitHub amaranth-lang/amaranth: 0.5.9 (Jul 2026) and 0.5.10 (Sep 2026); 32 commits from 13 people in the year to Nov 2026"
+note = """Steady but slow: two point releases and mostly fixes, docs and vendor-platform commits in a year (0.6 still \
+unreleased). It has a real community (89 contributors, ~2100 stars, past company sponsors) but not the release cadence \
+of level 2."""
+evidence = "https://github.com/amaranth-lang/amaranth/releases; https://pypi.org/project/amaranth/#history"
+
+[ecosystem.generated-code]
+level = 1
+how = "Yosys RTLIL dump in one Verilog-2001 module: a $N wire per operator, records as bit slices, escaped names, a (* src *) attribute on every item"
+note = "The source's m.Switch/m.Case survive as casez blocks and top-level names (pkt, ring_valid, dec, ex, result) are kept, but nearly every operator gets its own `\\$N` wire (the ring's `assign \\$14 = \\$9 & \\$13`) and record fields become slices (`dec[153:122] = { id[63], id[63], ... }`), with a dummy `\\$auto$verilog_backend` register tested in each always block. Size (2.7-6.5x source tokens) tracks this; the src attributes inflate it further without hurting readability much, and emit_src=False or strip_internal_attrs=True only declutters, not changing the level."
+evidence = "build/ring/amaranth/gen/ring.v, build/riscv/amaranth/gen/riscv.v"

@@ -1,0 +1,170 @@
+// core_jpeg's 1-D IDCTs (../SPEC.md), jpeg_idct_x (rows) and jpeg_idct_y (columns), from one generic mod, `idct`,
+// whose generics are the differences: D, the input data's type (S16 or S32: Pyrope's integers widen without
+// casts, so the type is all there is to the sign extension); SHIFT, the results' arithmetic shift, a constant
+// generic; and TRANSPOSED, a constant Bool whose `if` folds away, for the column-major output index. Generics
+// because they are Pyrope's compile-time parameters: each binding mints a module. `jpeg_idct_x` and `jpeg_idct_y`
+// are `pub mod`s with the originals' ports, calling `idct` with their `Clock` and `Reset` inputs by name (declared
+// ones end the implicit forwarding), and its generics by name (positional ones are ambiguous). D must be bound
+// explicitly: LiveHD doesn't infer it from the `[4]D` port (toolchains/pyrope/README.md).
+
+// BEGIN-COMPONENT
+mod idct<D, SHIFT, TRANSPOSED>(img_start:Bool, valid:Bool, idx:U3, data:[4]D)
+    -> (out_valid:Bool@[0], out_data:S32@[0], out_idx:U6@[0]) {
+  // BEGIN-CORE
+  // Each input's valid (bit i: i + 1 cycles on) and idx, through four stages. Only the sequencing (valid_d,
+  // valid_q, ptr) is reset: the datapath only ever holds the row in flight.
+  reg valid_d:U4 = 0
+  reg idx_d:[4]U3 = nil
+  // Five multipliers: registered operands (data and coefficients), products, and products delayed.
+  reg i0:S32 = nil
+  reg a:[5]S32 = nil
+  reg c:[5]U12 = nil
+  reg p:[5]S32 = nil
+  reg m:[5]S32 = nil
+  // The butterflies' registers, each holding several of the algorithm's values in turn.
+  reg t0:S32 = nil
+  reg t1:S32 = nil
+  reg t2:S32 = nil
+  reg t3:S32 = nil
+  reg t4:S32 = nil
+  reg t5:S32 = nil
+  reg t6:S32 = nil
+  reg t7:S32 = nil
+  reg s5:S32 = nil
+  reg s6:S32 = nil
+  reg s7:S32 = nil
+  reg t6_5:S32 = nil
+  reg t5_6:S32 = nil
+  // The results.
+  reg y:[8]S32 = nil
+  reg y7_next:S32 = nil
+  reg valid_q:U7 = 0
+  reg ptr:U6 = 0
+
+  // (A reg array read after its write gives the new value, so the stages come last to first, each reading the
+  // arrays before the stage feeding them writes them.)
+  const idx2 = idx_d[2]
+  const idx3 = idx_d[3]
+
+  // Output: the results in order, from seven cycles after the row's index 0 reached idx3, with a running index.
+  out_valid = valid_q#[6] == 1
+  out_data = y[ptr#[0..<3]]
+  if TRANSPOSED { out_idx = (ptr#[3..<6], ptr#[0..<3])#[..] } else { out_idx = ptr }
+  if img_start {
+    valid_q = 0
+    ptr = 0
+  } else {
+    wrap valid_q = (valid_q << 1) | valid_d#[3]
+    if out_valid { wrap ptr += 1 }
+  }
+
+  // The results, scaled, as they're ready: 0, 3, 4 and 7 at index 3 (7 kept back until index 6, when the previous
+  // row's has been output), the rest at index 7.
+  if valid_d#[3] == 1 {
+    match idx3 {
+      == 3 {
+        y[0] = (t0 + t7)#sext[0..<32] >> SHIFT
+        y7_next = (t0 - t7)#sext[0..<32] >> SHIFT
+        y[3] = (t3 + t4)#sext[0..<32] >> SHIFT
+        y[4] = (t3 - t4)#sext[0..<32] >> SHIFT
+      }
+      == 6 { y[7] = y7_next }
+      == 7 {
+        y[1] = (t1 + s6)#sext[0..<32] >> SHIFT
+        y[6] = (t1 - s6)#sext[0..<32] >> SHIFT
+        y[2] = (t2 + s5)#sext[0..<32] >> SHIFT
+        y[5] = (t2 - s5)#sext[0..<32] >> SHIFT
+      }
+      else {}
+    }
+  }
+
+  // The butterflies, by the products' index.
+  match idx2 {
+    == 0 { wrap t3 = m[0] + m[1] }
+    == 1 {
+      wrap s7 = m[0] + m[1]
+      wrap s6 = m[2] + m[3]
+      t0 = m[4]
+    }
+    == 2 {
+      wrap t0 = t0 + t3
+      wrap t3 = t0 - t3
+      wrap t7 = s6 + s7
+    }
+    == 3 { wrap t4 = (m[0] - m[1]) + (m[2] - m[3]) }
+    == 4 {
+      wrap t0 = m[0] - m[1]
+      wrap s5 = m[2] - m[3]
+    }
+    == 5 {
+      wrap t3 = m[0] - m[1]
+      t4 = m[4]
+      wrap t5 = t0 - s5
+      wrap t6 = s7 - s6
+    }
+    == 6 {
+      wrap t1 = t4 + t3
+      wrap t2 = t4 - t3
+      wrap t6_5 = t6 - t5
+      wrap t5_6 = t5 + t6
+    }
+    == 7 {  // x / sqrt(2) as x * 181 / 256, the product wrapped to 32 bits as in the original.
+      mut prod:S32 = nil
+      wrap prod = t6_5 * 181
+      s5 = prod / 256
+      wrap prod = t5_6 * 181
+      s6 = prod / 256
+    }
+  }
+
+  // The multipliers. The data are the row's even coefficients (0, 2, 4, 6) at indexes 0, 2 and 5, its odd ones at
+  // 1, 3 and 4; the coefficients are cos(k pi/16) x 4096. Each multiplier's operands load only at the indexes whose
+  // products are used, and hold otherwise.
+  m = p
+  for i in 0..<5 { p[i] = (a[i] * c[i])#sext[0..<32] }
+  match idx {
+    == 0 {
+      wrap i0 = data[0] + data[2]
+      a[0] = data[1]; a[1] = data[3]; c[0] = 3784; c[1] = 1567
+    }
+    == 1 {
+      a = [data[0], data[3], data[2], data[1], i0]
+      c = [4017, 799, 2276, 3406, 2896]
+    }
+    == 2 { wrap i0 = data[0] - data[2] }
+    in (3, 4) {
+      a[0] = data[0]; a[1] = data[3]; a[2] = data[2]; a[3] = data[1]
+      c[0] = 799; c[1] = 4017; c[2] = 3406; c[3] = 2276
+    }
+    == 5 {
+      a[0] = data[1]; a[1] = data[3]; a[4] = i0
+      c[0] = 1567; c[1] = 3784; c[4] = 2896
+    }
+    else {}
+  }
+
+  wrap valid_d = (valid_d << 1) | U1(valid)
+  for i in 1..<4 { idx_d[4 - i] = idx_d[3 - i] }
+  idx_d[0] = idx
+  // END-CORE
+}
+// END-COMPONENT
+
+pub mod jpeg_idct_x(clk_i:Clock, rst_i:Reset, img_start_i:Bool, img_end_i:Bool, inport_valid_i:Bool,
+    inport_data0_i:S16, inport_data1_i:S16, inport_data2_i:S16, inport_data3_i:S16, inport_idx_i:U3)
+    -> (outport_valid_o:Bool@[0], outport_data_o:S32@[0], outport_idx_o:U6@[0]) {
+  (outport_valid_o=out_valid, outport_data_o=out_data, outport_idx_o=out_idx) =
+    idct<D=S16, SHIFT=11, TRANSPOSED=false>(clock=clk_i, reset=rst_i,
+    img_start=img_start_i, valid=inport_valid_i, idx=inport_idx_i,
+    data=[inport_data0_i, inport_data1_i, inport_data2_i, inport_data3_i])
+}
+
+pub mod jpeg_idct_y(clk_i:Clock, rst_i:Reset, img_start_i:Bool, img_end_i:Bool, inport_valid_i:Bool,
+    inport_data0_i:S32, inport_data1_i:S32, inport_data2_i:S32, inport_data3_i:S32, inport_idx_i:U3)
+    -> (outport_valid_o:Bool@[0], outport_data_o:S32@[0], outport_idx_o:U6@[0]) {
+  (outport_valid_o=out_valid, outport_data_o=out_data, outport_idx_o=out_idx) =
+    idct<D=S32, SHIFT=15, TRANSPOSED=true>(clock=clk_i, reset=rst_i,
+    img_start=img_start_i, valid=inport_valid_i, idx=inport_idx_i,
+    data=[inport_data0_i, inport_data1_i, inport_data2_i, inport_data3_i])
+}

@@ -1,0 +1,189 @@
+name = "MyHDL"
+kind = "embedded"
+host = "Python"
+paradigms = ["rtl", "generator"]
+replication = ["host-loop"]
+links = { home = "https://www.myhdl.org", repo = "https://github.com/myhdl/myhdl" }
+
+[features.payload-generic]
+level = 1
+how = "payload=Signal(p.payload.val)  # copies the connected signal's type"
+note = """Level 1: payloads are bit vectors, which features.toml caps at 1 (width-only genericity). The base ring qualifies (no variant): it never names a payload type, copying each input's signal type \
+(duck typing). But payloads are single bit vectors (no record types in convertible code), so a multi-field payload \
+is packed by the producer and sliced by the consumer."""
+evidence = "designs/ring/myhdl/ring.py"
+
+[features.timing-abstraction]
+level = 0
+note = "Registers are signals driven in clocked generators; stage boundaries are explicit."
+
+[features.flow-control]
+level = 0
+note = "Valid/ready are plain signals (interfaces only group them)."
+
+[features.declarations]
+level = 0
+how = "valid = Signal(bool(0)) ... valid.next = up.valid or inp.valid"
+note = "Signals are created (with a type/width, which may be copied from another signal) apart from the generators that drive them."
+evidence = "designs/ring/myhdl/ring.py"
+
+[features.metaprogramming]
+level = 2
+note = "Python elaborates the hierarchy (block functions, lists of instances); only generator bodies are restricted to the convertible subset."
+
+[features.type-safety]
+level = 1
+note = "Simulation range-checks intbv values (overflow raises), but conversion truncates/extends widths silently."
+
+[features.implicit-clock]
+level = 0
+how = "@always_seq(clk.posedge, reset=reset)"
+note = "Every clocked generator names its clock edge (and reset)."
+evidence = "designs/ring/myhdl/ring.py"
+
+[features.clock-gating]
+level = 0
+how = "@always_seq(clk.posedge, ...): if en: ..."
+note = "Enables are ordinary logic; any Signal can clock an @always block, so a gated clock is hand-written logic."
+evidence = "https://docs.myhdl.org/en/stable/manual/rtl.html"
+
+[features.native-sim]
+level = 2
+note = "MyHDL's own event-driven simulator runs the Python source (plus co-simulation with Verilog simulators)."
+evidence = "https://docs.myhdl.org/en/stable/manual/"
+
+[learning]
+base = "Python"
+base_relation = "embedded"
+vocabulary = { base = 58, new = 27 }
+grammar = { base = 21, new = 3 }
+grammar_items = [
+  "@block functions: a decorated function whose parameters are its ports and signals, returning its instances (processes and sub-blocks)",
+  "Processes: a nested function decorated @always_seq(clk.posedge, reset=r), @always_comb or @always(edge), its body in the convertible subset, assigning sig.next = v",
+  "Sized values by slicing: intbv(v)[w:] (or modbv), w being the width",
+]
+concepts.base = [
+  "Functions as factories with nested functions (closures over their arguments and signals)",
+  "Decorators as functions that wrap functions (@block, the process decorators)",
+  "Classes and objects with attributes (interfaces)",
+  "Lists and ranges (negative indices wrap)",
+  "Tuples as multiple return values (several instances)",
+  "Dynamic typing: errors surface at elaboration, simulation or conversion, as tracebacks",
+  "Operator overloading and truthiness of Signals (if sig:, and/or/not in process bodies)",
+  "Modules and packages (pip, virtual environments)",
+]
+concepts.new = [
+  "Elaboration: Python block functions build the hierarchy, returning generator instances; only generator bodies are hardware",
+  "Simulation vs conversion: a narrow convertible subset of Python (no tuple assignment, no records), found by trial",
+  "Signals vs plain values: .next as a deferred (delta-cycle) update, as in an event-driven simulator",
+  "Generators as processes: @always_seq/@always_comb/@always with explicit edges; @always_seq resets everything it drives",
+  "intbv/modbv: widths as value ranges, range-checked in simulation but not in conversion",
+  "Interfaces as objects of signals; top-level ports must be flat Signals (shadow and ConcatSignals bridge them)",
+]
+days_scratch = 7
+days_base = 3
+note = """From Python, about 3 days: the smallest API of the embedded DSLs here, with Verilog-like processes; the \
+cost is discovering the convertible subset by trial and the top's flat-port rule, and the manual is complete but \
+dated. From scratch, about 7: mostly learning Python (decorators and nested functions serve as templates); the \
+process model is SystemVerilog's, with fewer traps."""
+counting = """Method: as for Chisel (toolchains/chisel/features.toml). vocabulary.new (27), from myhdl's __all__ \
+and the manual's RTL and conversion chapters: block instances; Signal intbv modbv enum ResetSignal active isasync \
+ConcatSignal; always_seq reset always_comb always posedge negedge next; concat, s(hi, lo) (shadow slices), x[i] and \
+x[hi:lo] (descending slices), signed val min max (intbv bounds); convert hdl path. Conditionals and memories (lists \
+of signals) are plain Python, and there are no handshake types or interface classes (designs define one, setting \
+__dict__). grammar.new (3): grammar_items. Base, Python 3 (35 keywords): vocabulary.base (58): keywords (19): \
+import from class def return for in if elif else True False None and or not is lambda assert (process bodies are \
+converted Python, so and/or/not and if are hardware there; the decorators make explicit yield unnecessary); \
+symbols (5): = : @ and * ** as unpacking; operators (18): + - * // % ** == != < <= > >= & | ^ ~ << >>; library \
+(16): range len bool enumerate zip max reversed getattr vars items update sys.argv self __init__ __dict__ \
+__name__. grammar.base (21): import statements; class definitions; function definitions (defaults, *args and \
+**kwargs, nested functions); return (tuples of instances); decorators; assignment (tuple unpacking); \
+if/elif/else; for loops; assert; calls (keyword arguments, * and ** unpacking); attribute references; subscription \
+and slicing; binary operators (one precedence table, and/or included); unary operators; list displays; \
+comprehensions and generator expressions; tuples; lambda; string literals (docstrings); numeric literals; \
+indentation as the scoping rule."""
+sources = [
+  "https://docs.myhdl.org/en/stable/manual/",
+  "https://docs.myhdl.org/en/stable/manual/conversion.html",
+  "https://docs.myhdl.org/en/stable/manual/reference.html",
+  "https://github.com/myhdl/myhdl/blob/master/myhdl/__init__.py",
+  "https://docs.python.org/3/reference/lexical_analysis.html#keywords",
+]
+
+[ecosystem]
+codegen = [
+  { option = "convert(hdl=\"Verilog\") or \"VHDL\"", effect = "Target language; Verilog is Verilog-2001, always one flattened module (there is no option to keep hierarchy)", used = true },
+  { option = "convert(testbench=False)", effect = "Skips the tb_<name>.v co-simulation harness written by default", used = true },
+  { option = "convert(timescale=...)", effect = "The `timescale written at the top (default 1ns/10ps)", used = false },
+  { option = "convert(initial_values=True or 'skip_zero_mem_init')", effect = "Initializes signals (and memories) from their Python initial values; off by default", used = false },
+  { option = "convert(no_myhdl_header=True)", effect = "Drops the header comment with the output path and generation date, so identical builds give identical files", used = false },
+  { option = "convert(standard='1995')", effect = "Verilog-1995 instead of the default '2001'", used = false },
+]
+codegen_note = """Users producing Verilog pass testbench=False and otherwise keep the defaults (hierarchy is always \
+flattened). Nothing needs changing for this repo's metrics: header and docstring comments aren't counted and the \
+timescale is harmless; no_myhdl_header=True would only make outputs reproducible."""
+
+[ecosystem.source-mapping]
+level = 0
+how = "None: one flattened module, with signals named by hierarchy path"
+note = """No locators: the only source-derived text is block docstrings copied as comments and the header's output \
+path. Conversion errors (not tool messages) cite Python lines."""
+evidence = "build/ring/myhdl/gen/ring_dut.v; toolchains/myhdl/README.md"
+
+[ecosystem.debug]
+level = 1
+how = "block.config_sim(trace=True): VCD from MyHDL's simulator, with the block hierarchy"
+note = """Native-simulation waveforms keep block hierarchy and signal names, but values are bit vectors (no records). \
+Generated Verilog is flattened, with hierarchy-path names (ring0_stop1_dn_valid), some named after sub-block ports \
+(register1_dff9_d)."""
+evidence = "https://docs.myhdl.org/en/stable/manual/reference.html; toolchains/myhdl/README.md"
+
+[ecosystem.verification]
+level = 1
+how = "Python testbenches (@block generators, unittest/pytest) on the native simulator; Cosimulation with VPI simulators (Icarus); verify_convert() checks converted output"
+note = """Testing in Python is a MyHDL strength (the manual has unit-testing and co-simulation chapters), and \
+verify_convert/analyze_convert check the converted HDL with an external simulator; but there are no assertions beyond \
+Python's, and no formal or coverage tools."""
+evidence = "https://docs.myhdl.org/en/stable/manual/unittest.html; https://docs.myhdl.org/en/stable/manual/cosimulation.html"
+
+[ecosystem.editor]
+level = 2
+how = "Python language servers (Pylance/Pyright, Jedi)"
+note = """Generic Python completion and navigation; nothing MyHDL-specific beyond a 2019 VS Code extension for \
+co-simulation, and convertible-subset errors appear only at conversion."""
+evidence = "https://marketplace.visualstudio.com/items?itemName=rbnprdy.myhdltools"
+
+[ecosystem.errors]
+level = 1
+how = "ConversionError / ToVerilogError with the Python file and line; Python exceptions in simulation (intbv range checks)"
+note = """Located, but terse ("Not supported: tuple assignment"), and the convertible subset's limits are learned by \
+trial; some surface only as invalid Verilog (non-constant part-selects) that Verilator or slang reject."""
+evidence = "toolchains/myhdl/README.md"
+
+[ecosystem.libraries]
+level = 0
+how = "None bundled: Signal, intbv/modbv, enum and the @block/@always decorators"
+note = """No standard component library; community collections (e.g. rhea) are unmaintained since 2018, so FIFOs, \
+arbiters and memories are hand-written."""
+evidence = "https://docs.myhdl.org/en/stable/manual/reference.html; https://github.com/cfelton/rhea"
+
+[ecosystem.docs]
+level = 1
+how = "docs.myhdl.org: the MyHDL manual (background, modeling, unit testing, co-simulation, conversion and its examples, reference)"
+note = """A thorough manual with tutorial chapters and examples, but last revised for 0.11 (2018). The language has \
+barely changed, so it's mostly accurate, but the convertible subset's limits are under-documented (we found them by \
+trial), so taking the lower level."""
+evidence = "https://docs.myhdl.org/en/stable/manual/; toolchains/myhdl/README.md"
+
+[ecosystem.maintenance]
+level = 0
+how = "GitHub myhdl/myhdl: 0.11.52 (Sep 2026) after 0.11.51 (Dec 2024); 4 commits from 4 people in the year to Nov 2026"
+note = """A small community keeps it working on new Pythons (3.13/3.14) and fixes VHDL output, with no feature \
+development; 39 contributors over 20 years."""
+evidence = "https://github.com/myhdl/myhdl/commits/master; https://pypi.org/project/myhdl/#history"
+
+[ecosystem.generated-code]
+level = 2
+how = "One flattened Verilog-2001 module: each @always/@always_comb a named always block (with sensitivity list), hierarchy as name prefixes (ring0_stop1_dest), enums lowered to literals"
+note = "Statement structure survives intact (the riscv's `always @(ex_alt, a, op_b, ex_funct3) begin: execute` with its `case (ex_funct3)` mirrors the Python) and names are the source's with instance prefixes, so it's reviewable beside the source. It falls short of 3: hierarchy is always flattened (no option keeps it), enum values become bare literals (`dec_kind = 4'b0011`), it's Verilog-2001 with explicit sensitivity lists, and a signal between stops takes only one side's name (stop 3 drives ring0_stop0_up_valid). Compact (1.7-2.6x); names preserved (48% for the riscv) understates how readable it is."
+evidence = "build/ring/myhdl/gen/ring_dut.v, build/riscv/myhdl/gen/riscv_dut.v"

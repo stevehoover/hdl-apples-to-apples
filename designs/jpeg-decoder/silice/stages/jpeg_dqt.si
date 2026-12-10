@@ -1,0 +1,86 @@
+// core_jpeg's jpeg_dqt: the quantization tables (DQT segments' bodies, written into a 4 x 64-byte RAM) and a
+// two-stage pipeline that dequantizes each coefficient (times its table's entry, read from the RAM in the first
+// stage) and moves it from zig-zag order to its row-major position in the block. (Kinds and block_id:
+// jpeg_output.si's.)
+
+// BEGIN-COMPONENT
+// BEGIN-CORE
+// Zig-zag order (T.81 Figure 5): the k-th coefficient's row-major position is zigzag[k]. The scan runs along the
+// anti-diagonals (row + column = d), down-left on odd ones and up-right on even ones.
+$$zigzag = {}
+$$for d = 0, 14 do
+$$  for i = math.max(0, d - 7), math.min(d, 7) do
+$$    zigzag[#zigzag + 1] = d % 2 == 1 and i * 8 + d - i or (d - i) * 8 + i
+$$  end
+$$end
+
+// BEGIN-STITCH
+unit jpeg_dqt(
+  input   uint1  img_start_i,          // Drops the coefficients in flight.
+  input   uint2  img_dqt_table_y_i, input uint2 img_dqt_table_cb_i, input uint2 img_dqt_table_cr_i,
+  input   uint1  cfg_valid_i,          // A DQT segment's body: per table, its number then 64 entries.
+  input   uint8  cfg_data_i,
+  input   uint1  cfg_last_i,
+  input   uint1  inport_valid_i,       // A coefficient.
+  input   uint16 inport_data_i,
+  input   uint6  inport_idx_i,         // Its position in zig-zag order.
+  input   uint32 inport_id_i,          // Its block's id.
+  input   uint1  inport_eob_i,         // The block ends (with or without a coefficient).
+  input   uint1  outport_accept_i,     // The IDCT can take a block.
+  output(!) uint1 inport_blk_space_o, // A block may start: the IDCT can take it and no block end is in flight.
+  output  uint1  outport_valid_o = 0,
+  output  int16  outport_data_o = uninitialized,
+  output  uint6  outport_idx_o = uninitialized,  // Row-major.
+  output  uint32 outport_id_o = uninitialized,
+  output(!) uint1 outport_eob_o
+) {
+  // END-STITCH
+  uint6 zigzag[64] = {$table.concat(zigzag, ', ')$};
+
+  // The tables: a segment's bytes are numbered from its first table's number (8hff), as the original does, so that
+  // a second table in the same segment overwrites the first's.
+  uint8 dqt[256]  = uninitialized;
+  uint8 cfg_idx   = 8hff;
+  uint2 cfg_table = uninitialized;
+  // Stage 1: the coefficient and its table's entry; and each stage's end of block.
+  uint1  valid1 = 0;
+  uint16 data1  = uninitialized;
+  uint6  idx1   = uninitialized;
+  uint32 id1    = uninitialized;
+  uint8  entry1 = uninitialized;
+  uint2  eob    = 0;
+
+  always {
+    // (With sequential semantics, all is computed from the registers' current values before they're updated, last.)
+    outport_eob_o      = eob[1, 1];
+    inport_blk_space_o = outport_accept_i & (eob == 0);
+
+    // Stage 2: the dequantized coefficient at its position.
+    if (valid1) {
+      outport_data_o = data1 * entry1;
+      outport_idx_o  = zigzag[idx1];
+      outport_id_o   = id1;
+    }
+    outport_valid_o = valid1 & ~img_start_i;
+
+    // Stage 1: the entry, from the table of the block's kind (Y, Cb or Cr; end-of-image blocks use table 0), read
+    // from the RAM.
+    uint2 kind = block_id(inport_id_i).kind;
+    uint2 table_sel = (kind == $Y$) ? img_dqt_table_y_i : (kind == $CB$) ? img_dqt_table_cb_i
+                    : (kind == $CR$) ? img_dqt_table_cr_i : 0;
+    if (inport_valid_i) {
+      data1  = inport_data_i;
+      idx1   = inport_idx_i;
+      id1    = inport_id_i;
+      entry1 = dqt[{table_sel, inport_idx_i}];
+    }
+    valid1 = inport_valid_i & ~img_start_i;
+    eob    = {eob[0, 1], inport_eob_i};
+
+    if (cfg_valid_i & (cfg_idx != 8hff)) { dqt[{cfg_table, cfg_idx[0, 6]}] = cfg_data_i; }
+    if (cfg_valid_i & (cfg_idx == 8hff)) { cfg_table = cfg_data_i[0, 2]; }
+    if (cfg_valid_i) { cfg_idx = cfg_last_i ? 8hff : cfg_idx + 1; }
+  }
+}
+// END-CORE
+// END-COMPONENT

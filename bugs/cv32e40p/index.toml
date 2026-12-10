@@ -1,0 +1,1814 @@
+# CV32E40P (OpenHW Group) RTL bug index.
+# Repo: https://github.com/openhwgroup/cv32e40p (GitHub org since renamed to openhwfoundation; old URLs redirect)
+# Cloned commit: b353438ff469c030c89f6804f3b24a2852880e8b (master)
+# Collected: 2026-11-30 -- every issue labeled Type:Bug (open or closed), via the GitHub issues API.
+# rtl_bug: incorrect/undesired hardware behavior or RTL code, confirmed (fixed or acknowledged by maintainers).
+# exclude_reason prefixes: documentation, build/tooling, verification environment, duplicate,
+#   feature request / design change, not a bug, unconfirmed.
+# fixes: PRs/commits in openhwgroup/cv32e40p; files: rtl/ files changed by the listed fix commits (or the PR merge if
+#   no commit is listed). Raw data and diffs: build/bugs/cv32e40p/ (issues.json, fixes/<issue>.diff).
+# found_by: formal, simulation/verification, lint, user, review, or unclear.
+
+[issue.2]
+title = "if rs1=x0  both CSRRS and CSRRC  will not write to the CSR at all"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/2"
+state = "closed"
+opened = 2016-05-15
+closed = 2020-07-17
+rtl_bug = true
+fixes = ["PR #339"]
+files = ["rtl/include/riscv_defines.sv", "rtl/riscv_core.sv", "rtl/riscv_cs_registers.sv", "rtl/riscv_decoder.sv", "rtl/riscv_id_stage.sv"]
+found_by = "review"
+summary = "CSRRS/CSRRC with rs1=x0 (and the immediate forms with zimm=0) still performed a CSR write, with its side effects, instead of only reading."
+
+[issue.47]
+title = "Core performance counter is not accounting all cycles"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/47"
+state = "closed"
+opened = 2018-08-21
+closed = 2020-06-03
+rtl_bug = true
+fixes = ["PR #339", "commit 668a9c9"]
+files = ["rtl/include/riscv_defines.sv", "rtl/riscv_cs_registers.sv", "rtl/riscv_decoder.sv", "rtl/riscv_id_stage.sv"]
+found_by = "user"
+summary = "Reading the cycle performance counter with a CSR read (assembled as CSRRS with rs1=x0) caused a write-back that lost counter increments, so not all cycles were counted."
+
+[issue.48]
+title = "FP to Int / Int to FP conversions always signed"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/48"
+state = "closed"
+opened = 2018-09-21
+closed = 2020-11-18
+rtl_bug = true
+fixes = []
+files = []
+found_by = "unclear"
+config = "FPU"
+summary = "The (old, pre-FPnew) FPU treated unsigned FP/integer conversions fcvt.wu.s and fcvt.s.wu as signed; resolved by replacing the FPU with FPnew (no specific fix commit identified)."
+
+[issue.60]
+title = "CSR access via debug interface"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/60"
+state = "closed"
+opened = 2019-01-05
+closed = 2020-07-23
+rtl_bug = false
+exclude_reason = "unconfirmed: legacy debug interface and performance counters were replaced; not reproduced"
+summary = "Reported that a CSR write via the old debug interface was not latched because dbg_gnt_o was high only half a cycle."
+
+[issue.65]
+title = "Don't support FCVT.WU.S and FCVT.S.WU?"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/65"
+state = "closed"
+opened = 2019-03-22
+closed = 2020-11-18
+rtl_bug = false
+exclude_reason = "duplicate: same old-FPU unsigned-conversion defect as #48"
+duplicate_of = 48
+config = "FPU"
+summary = "Old FPU/decoder did not support FCVT.WU.S and FCVT.S.WU."
+
+[issue.72]
+title = "Verilator simulation broken"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/72"
+state = "closed"
+opened = 2019-05-21
+closed = 2019-09-04
+rtl_bug = false
+exclude_reason = "build/tooling: Verilator testbench build"
+summary = "Verilator simulation of the example testbench did not build (fpnew package not found)."
+
+[issue.83]
+title = "Decoder bug for casting instruction FP to INT"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/83"
+state = "closed"
+opened = 2019-06-25
+closed = 2020-11-18
+rtl_bug = true
+fixes = ["commit 4689505"]
+files = ["rtl/riscv_decoder.sv", "rtl/riscv_id_stage.sv"]
+found_by = "review"
+config = "FPU"
+summary = "For FP-to-integer conversions the decoder set the destination format field instead of the source format (fpu_fmt2_o), so the wrong source format could be used."
+
+[issue.89]
+title = "tb/core/master/firmware/stats.c: can't read number of cycles, cycles always=0;"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/89"
+state = "closed"
+opened = 2019-07-17
+closed = 2019-08-05
+rtl_bug = false
+exclude_reason = "verification environment: testbench firmware did not enable the performance counter"
+summary = "Example firmware read cycles as 0 because the PCER counter-enable register was never set."
+
+[issue.92]
+title = "unable to generate hello_world.elf"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/92"
+state = "closed"
+opened = 2019-07-22
+closed = 2019-08-05
+rtl_bug = false
+exclude_reason = "build/tooling: toolchain/link setup"
+summary = "hello_world.elf failed to link with the reporter's toolchain build."
+
+[issue.94]
+title = "riscv_compliance_tests error: \"I-SB-01.S\" and \"I-SH-01.S\" not passed"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/94"
+state = "closed"
+opened = 2019-07-31
+closed = 2020-07-23
+rtl_bug = false
+exclude_reason = "verification environment: faulty assertion in upstream compliance test"
+summary = "RISC-V compliance tests I-SB-01/I-SH-01 failed on a hard-coded assertion in the test."
+
+[issue.99]
+title = "align design to spike simulator on setting mpie to 1'b0 on mret"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/99"
+state = "closed"
+opened = 2019-08-04
+closed = 2020-07-23
+rtl_bug = false
+exclude_reason = "not a bug: MRET setting MPIE=1 matches the privileged spec; maintainers declined to change"
+summary = "Reporter expected MPIE to be cleared on MRET/DRET to match Spike; RTL sets it to 1."
+
+[issue.104]
+title = "issue with 2 negative values on p.clipur"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/104"
+state = "closed"
+opened = 2019-08-04
+closed = 2019-10-08
+rtl_bug = true
+fixes = ["commit 0cc75d1", "commit 8eec2b4"]
+files = ["rtl/riscv_alu.sv"]
+found_by = "simulation/verification"
+config = "PULP_XPULP"
+summary = "p.clipur returned the wrong value when both operands were negative (and the first fix attempt broke another case, fixed again)."
+notes = "first fix introduced a new wrong result, fixed by the second commit"
+
+[issue.105]
+title = "issue with pv.dotup.sci.h instruction"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/105"
+state = "closed"
+opened = 2019-08-04
+closed = 2019-09-17
+rtl_bug = true
+fixes = ["commit 520ef0a"]
+files = ["rtl/riscv_decoder.sv"]
+found_by = "simulation/verification"
+config = "PULP_XPULP"
+summary = "pv.dotup.sci.h computed a wrong dot-product result."
+
+[issue.106]
+title = "pv.sdotup.sci.b instruction issue"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/106"
+state = "closed"
+opened = 2019-08-04
+closed = 2019-09-17
+rtl_bug = true
+fixes = ["commit 520ef0a"]
+files = ["rtl/riscv_decoder.sv"]
+found_by = "simulation/verification"
+config = "PULP_XPULP"
+summary = "pv.sdotup.sci.b sign-extended its 6-bit immediate although the operation is unsigned, giving a wrong result."
+
+[issue.107]
+title = "IRQ arrive on the last instruction of HW loop"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/107"
+state = "closed"
+opened = 2019-08-04
+closed = 2019-11-12
+rtl_bug = true
+fixes = ["commit 78c4c44"]
+files = ["rtl/riscv_fetch_fifo.sv"]
+found_by = "simulation/verification"
+config = "PULP_XPULP"
+summary = "An interrupt arriving just before the last instruction of a hardware loop caused that last instruction to be skipped after returning from the handler (prefetch selected the loop-start instruction)."
+
+[issue.112]
+title = "errors when running coremark on the core"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/112"
+state = "closed"
+opened = 2019-08-05
+closed = 2020-10-28
+rtl_bug = false
+exclude_reason = "unconfirmed: not reproduced; closed for inactivity"
+summary = "Coremark run on the example testbench reported out-of-bounds reads."
+
+[issue.116]
+title = "HINTS implemented?"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/116"
+state = "closed"
+opened = 2019-08-06
+closed = 2020-07-14
+rtl_bug = true
+fixes = ["PR #359"]
+files = ["rtl/riscv_compressed_decoder.sv"]
+found_by = "simulation/verification"
+summary = "Compressed HINT encodings such as c.add x0, rs2 raised an illegal-instruction exception instead of executing as no-ops."
+
+[issue.119]
+title = "issue with DPC register behavior (same is with MEPC)"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/119"
+state = "closed"
+opened = 2019-08-21
+closed = 2019-09-19
+rtl_bug = true
+fixes = ["PR #120", "PR #163"]
+files = ["rtl/riscv_cs_registers.sv"]
+found_by = "simulation/verification"
+summary = "Writes to dpc and mepc did not clear bit 0, so these registers could hold odd (misaligned) addresses."
+
+[issue.122]
+title = "Wrong PMP CSRs value read/written"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/122"
+state = "open"
+opened = 2019-08-21
+rtl_bug = true
+fixes = []
+files = []
+found_by = "formal"
+config = "PULP_SECURE/USE_PMP (RI5CY U-mode/PMP; not part of CV32E40P)"
+summary = "With PULP_SECURE, reads of the pmpaddr CSRs always returned 0 (case instead of casex in the read logic), so read-modify-write CSR instructions wrote wrong values; maintainers believe later CSR rework removed it but did not confirm."
+
+[issue.124]
+title = "Privilege promotion/demotion for load/store"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/124"
+state = "open"
+opened = 2019-08-26
+rtl_bug = true
+fixes = []
+files = []
+found_by = "unclear"
+config = "PULP_SECURE/USE_PMP (RI5CY U-mode/PMP; not part of CV32E40P)"
+summary = "A load/store's privilege level as seen by the PMP could change mid-execution (a U-mode access promoted to M-mode by a following ECALL/exception, or an M-mode multi-cycle access demoted), so the PMP checked it with the wrong privilege."
+
+[issue.125]
+title = "Non-supported parameter combination (PMP + INSTR_RDATA_WIDTH=128)"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/125"
+state = "closed"
+opened = 2019-08-26
+closed = 2020-06-15
+rtl_bug = true
+fixes = []
+files = []
+found_by = "unclear"
+config = "PULP_SECURE/USE_PMP (RI5CY U-mode/PMP; not part of CV32E40P); INSTR_RDATA_WIDTH=128"
+summary = "With the 128-bit instruction interface (L0 prefetch buffer), instruction fetches blocked by the PMP were silently filtered and no instruction access fault was raised; acknowledged as unimplemented, closed won't-fix."
+
+[issue.132]
+title = "MPP of MSTATUS CSR register written with the wrong privilege level"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/132"
+state = "open"
+opened = 2019-08-27
+rtl_bug = false
+exclude_reason = "unconfirmed: reported scenario needs PMP (not in CV32E40P); maintainers found the other scenarios behave correctly"
+summary = "Formal found mstatus.MPP recorded the wrong privilege when a load access fault and a following instruction-fetch fault coincided (U-mode/PMP)."
+
+[issue.135]
+title = "DRET treated as normal instruction in M-mode"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/135"
+state = "closed"
+opened = 2019-08-29
+closed = 2020-05-29
+rtl_bug = true
+fixes = ["PR #342"]
+files = ["rtl/riscv_decoder.sv"]
+found_by = "review"
+summary = "DRET executed outside debug mode was treated as a normal instruction instead of raising an illegal-instruction exception."
+
+[issue.137]
+title = "Violation - Compressed instruction is not valid"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/137"
+state = "closed"
+opened = 2019-08-29
+closed = 2020-07-14
+rtl_bug = true
+fixes = ["PR #344"]
+files = ["rtl/riscv_compressed_decoder.sv"]
+found_by = "formal"
+summary = "The reserved encoding c.jr x0 did not raise an illegal-instruction exception."
+
+[issue.139]
+title = "Accessing debug CSRs while not in debug mode"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/139"
+state = "closed"
+opened = 2019-08-30
+closed = 2019-08-30
+rtl_bug = false
+exclude_reason = "duplicate: of #136 (not labeled Type:Bug)"
+duplicate_of = 136
+summary = "Debug CSRs accessible while not in debug mode (pointer to an Ibex issue)."
+
+[issue.140]
+title = "N-extension support"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/140"
+state = "open"
+opened = 2019-09-03
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response; U-mode removed from CV32E40P"
+config = "PULP_SECURE/USE_PMP (RI5CY U-mode/PMP; not part of CV32E40P)"
+summary = "Formal reported mstatus UIE/UPIE not hardwired to 0 although the N extension is not implemented (PULP_SECURE)."
+
+[issue.141]
+title = "Verilator error on fpnew_divsqrt_multi.sv"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/141"
+state = "closed"
+opened = 2019-09-04
+closed = 2019-09-04
+rtl_bug = false
+exclude_reason = "build/tooling: Verilator lint option for fpnew"
+summary = "Verilator failed on fpnew_divsqrt_multi.sv (BLKANDNBLK)."
+
+[issue.142]
+title = "Change the address of some custom CSRs to be in the range reserved for such CSRs"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/142"
+state = "closed"
+opened = 2019-09-04
+closed = 2020-09-30
+rtl_bug = true
+fixes = ["PR #376"]
+files = ["rtl/cv32e40p_cs_registers.sv", "rtl/cv32e40p_decoder.sv", "rtl/include/cv32e40p_pkg.sv"]
+found_by = "review"
+config = "PULP_XPULP"
+summary = "Several custom CSRs (hardware-loop CSRs, duplicate mhartid, privilege level at 0xC10, fprec, performance counters) sat at addresses in standard/reserved CSR ranges, conflicting with standard CSRs such as hpmcounter16."
+
+[issue.143]
+title = "DPC writes treated differently based on PULP_SECURE parameter"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/143"
+state = "closed"
+opened = 2019-09-04
+closed = 2019-09-04
+rtl_bug = true
+fixes = ["PR #145"]
+files = ["rtl/riscv_cs_registers.sv"]
+found_by = "review"
+summary = "With PULP_SECURE=0, writes to dpc did not force bit 0 to zero (the PULP_SECURE=1 copy of the code did), so dpc could become misaligned."
+
+[issue.148]
+title = "Instruction corrupted on return from interrupt to last instruciton of HW loop"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/148"
+state = "closed"
+opened = 2019-09-05
+closed = 2019-11-12
+rtl_bug = false
+exclude_reason = "duplicate: reporter suspected same as #107; fixed by the same commit"
+duplicate_of = 107
+config = "PULP_XPULP"
+summary = "Returning from an interrupt to the last instruction of a hardware loop executed a corrupted instruction formed from two half-words."
+
+[issue.150]
+title = "BUG: ebrk_insn_i set at the same time as illegal_inst_i, should be one hot"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/150"
+state = "closed"
+opened = 2019-09-05
+closed = 2019-09-20
+rtl_bug = true
+fixes = ["PR #165"]
+files = ["rtl/riscv_compressed_decoder.sv"]
+found_by = "simulation/verification"
+summary = "The compressed decoder could flag an instruction as both c.ebreak and illegal at the same time, violating a unique case in the next stage."
+
+[issue.152]
+title = "Violation - Invalid instruction decoding"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/152"
+state = "closed"
+opened = 2019-09-06
+closed = 2019-09-27
+rtl_bug = true
+fixes = ["commit 4071da1"]
+files = ["rtl/riscv_decoder.sv"]
+found_by = "formal"
+summary = "ECALL/EBREAK/xRET/WFI were decoded from only some instruction bits, so encodings with non-zero rd/rs1 fields were accepted instead of raising illegal-instruction exceptions."
+
+[issue.157]
+title = "The PRV field of DCSR is updated wrongly"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/157"
+state = "open"
+opened = 2019-09-09
+rtl_bug = false
+exclude_reason = "unconfirmed: U-mode removed from CV32E40P; deferred to a future core"
+config = "PULP_SECURE/USE_PMP (RI5CY U-mode/PMP; not part of CV32E40P)"
+summary = "Formal reported dcsr.prv not updated on debug entry from U-mode, so DRET returned to M-mode."
+
+[issue.158]
+title = "last instruction of the HW loop glitch happen without IRQs"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/158"
+state = "closed"
+opened = 2019-09-11
+closed = 2019-11-12
+rtl_bug = true
+fixes = ["commit f19f072"]
+files = ["rtl/riscv_prefetch_buffer.sv"]
+found_by = "simulation/verification"
+config = "PULP_XPULP"
+summary = "Without any interrupt, the last instruction of a hardware loop body could be skipped."
+
+[issue.159]
+title = "Fetch/Store/Load Access Exception not Raised"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/159"
+state = "open"
+opened = 2019-09-12
+rtl_bug = true
+fixes = []
+files = []
+found_by = "formal"
+config = "PULP_SECURE/USE_PMP (RI5CY U-mode/PMP; not part of CV32E40P)"
+summary = "In U-mode, an instruction fetch matching a PMP entry without execute permission did not raise an instruction access fault; acknowledged, never fixed (PMP later dropped)."
+
+[issue.160]
+title = "Killed controller-interrupt requests do not assert decoded instructions"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/160"
+state = "closed"
+opened = 2019-09-18
+closed = 2019-09-18
+rtl_bug = true
+fixes = ["commit 5b90deb"]
+files = ["rtl/riscv_controller.sv"]
+found_by = "unclear"
+summary = "When an interrupt request was killed after the controller entered IRQ_FLUSH (irq_i deasserted), branches and loads/stores in decode were not properly re-issued to EX because is_decoding was low."
+
+[issue.169]
+title = "Illegal Instruction Exception not Raised - Dynamic Rounding Mode"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/169"
+state = "closed"
+opened = 2019-09-27
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #801", "commit 29832f1"]
+files = ["rtl/cv32e40p_decoder.sv"]
+found_by = "formal"
+config = "FPU"
+summary = "An FP instruction using dynamic rounding right after a write of an invalid value to frm did not raise an illegal-instruction exception, because the pipeline was not flushed after the frm write."
+
+[issue.170]
+title = "Illegal Instruction Exception not Raised - FS Field"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/170"
+state = "closed"
+opened = 2019-09-27
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #801", "commit 5512e6e", "commit 00c12f8"]
+files = ["rtl/cv32e40p_core.sv", "rtl/cv32e40p_cs_registers.sv", "rtl/cv32e40p_decoder.sv", "rtl/cv32e40p_id_stage.sv"]
+found_by = "formal"
+config = "FPU"
+summary = "mstatus.FS was hardwired to 0 and not implemented, so accesses to FP state with FS=Off did not raise illegal-instruction exceptions."
+
+[issue.174]
+title = "Incorrect F Extension Result Calculation - Dynamic Rounding Mode"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/174"
+state = "closed"
+opened = 2019-09-30
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #801", "commit 29832f1"]
+files = ["rtl/cv32e40p_decoder.sv"]
+found_by = "formal"
+config = "FPU"
+summary = "An FP instruction with dynamic rounding right after an frm write used the old rounding mode, producing a wrong result."
+
+[issue.175]
+title = "Incorrect F Extension Result Calculation - FADD, FSUB, FMUL, FMADD, FNMADD, FMSUB, FNMSUB"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/175"
+state = "closed"
+opened = 2019-09-30
+closed = 2021-03-10
+rtl_bug = false
+exclude_reason = "not a bug: reporter's file-list setup error"
+config = "FPU"
+summary = "Formal tool showed wrong FMA/FADD results; caused by the reporter's local FPU setup."
+
+[issue.182]
+title = "MIE Field of MSTATUS CSR Is Updated Wrongly"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/182"
+state = "open"
+opened = 2019-10-08
+rtl_bug = false
+exclude_reason = "unconfirmed: U-mode removed from CV32E40P; M-mode behavior found correct"
+config = "PULP_SECURE/USE_PMP (RI5CY U-mode/PMP; not part of CV32E40P)"
+summary = "Formal reported mstatus.MIE not set from MPIE on MRET when MPP=U."
+
+[issue.185]
+title = "Exceptions update CSRs while in Debug Mode"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/185"
+state = "closed"
+opened = 2019-10-11
+closed = 2020-07-23
+rtl_bug = true
+fixes = ["PR #353"]
+files = ["rtl/cv32e40p_controller.sv", "rtl/cv32e40p_core.sv", "rtl/cv32e40p_if_stage.sv", "rtl/include/cv32e40p_pkg.sv"]
+found_by = "formal"
+summary = "Exceptions (e.g. ECALL) taken while in debug mode updated mepc/mcause/mstatus instead of leaving CSRs unchanged and jumping to the debug exception handler."
+
+[issue.189]
+title = "HW Loop Rd after Wr error"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/189"
+state = "closed"
+opened = 2019-11-03
+closed = 2020-12-04
+rtl_bug = true
+fixes = []
+files = []
+found_by = "simulation/verification"
+config = "PULP_XPULP"
+summary = "A CSR write to a hardware-loop start register followed by an lp.end instruction lost the first write because the two update the loop registers in different pipeline stages; resolved by spec change making CSR writes to HWLoop registers illegal (#598)."
+notes = "resolved by an ISA change tracked in #598 (Type:Task); no fix commit identified"
+
+[issue.190]
+title = "Comb Loop"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/190"
+state = "closed"
+opened = 2019-11-05
+closed = 2019-11-12
+rtl_bug = true
+fixes = ["commit efba8a4"]
+files = ["rtl/riscv_prefetch_buffer.sv"]
+found_by = "unclear"
+config = "PULP_XPULP"
+summary = "The fix for the hardware-loop bug (#158) introduced a combinational loop in the 32-bit prefetcher (hwlp_masked -> FIFO valid -> hwlp_masked)."
+notes = "bug introduced by the fix for #158 (commit f19f072)"
+
+[issue.197]
+title = "Prefetch buffer issue when IRQ arrived on last instruction of the HW loop body"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/197"
+state = "closed"
+opened = 2019-11-13
+closed = 2023-08-04
+rtl_bug = true
+fixes = []
+files = []
+found_by = "simulation/verification"
+config = "PULP_XPULP"
+summary = "Returning from an interrupt taken on the last instruction of a hardware loop body caused a prefetch-buffer mismatch (wrong instruction data); maintainers said the HW loop was rewritten because of it, closed won't-fix under new HW loop constraints."
+
+[issue.208]
+title = "Cross-contamination between RTL and TB"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/208"
+state = "closed"
+opened = 2019-12-17
+closed = 2020-06-25
+rtl_bug = false
+exclude_reason = "build/tooling: RTL/testbench file organization"
+summary = "RTL sources and testbench files were mixed in the testbench directory/Makefile."
+
+[issue.227]
+title = "Reads of `mip` CSR should not depend on corresponding fields in `mie`"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/227"
+state = "closed"
+opened = 2020-02-11
+closed = 2020-02-21
+rtl_bug = true
+fixes = ["PR #231"]
+files = ["rtl/riscv_cs_registers.sv"]
+found_by = "review"
+summary = "Reads of the mip CSR were masked by the corresponding mie enable bits instead of showing pending interrupts directly."
+
+[issue.255]
+title = "Tracer does not log fence.i instruction"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/255"
+state = "closed"
+opened = 2020-03-10
+closed = 2020-03-26
+rtl_bug = false
+exclude_reason = "verification environment: tracer (simulation-only)"
+summary = "The instruction tracer did not log fence.i."
+
+[issue.256]
+title = "Retire signal not correct for CSRs"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/256"
+state = "closed"
+opened = 2020-03-10
+closed = 2020-04-26
+rtl_bug = false
+exclude_reason = "verification environment: tracer retire timing vs ISS (RTL controller timing adjusted)"
+summary = "CSR updates for mret/ecall were not aligned with the tracer's retire event, causing ISS compare mismatches."
+
+[issue.258]
+title = "VCS fails to compile correctly"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/258"
+state = "closed"
+opened = 2020-03-13
+closed = 2021-01-03
+rtl_bug = false
+exclude_reason = "build/tooling: VCS compile of riscv_pmp generate"
+summary = "VCS reported out-of-bounds select in riscv_pmp.sv generate code."
+
+[issue.264]
+title = "FDIV and FSQRT are not enabled by default when RVF is enabled"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/264"
+state = "closed"
+opened = 2020-03-18
+closed = 2020-03-18
+rtl_bug = true
+fixes = ["commit f3e64d3"]
+files = ["rtl/riscv_core.sv"]
+found_by = "unclear"
+config = "FPU"
+summary = "FDIV and FSQRT were not enabled by default when the F extension (FPU) was enabled (FP_DIVSQRT default 0)."
+
+[issue.292]
+title = "Duplicate Case Item in riscv_tracer.sv"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/292"
+state = "closed"
+opened = 2020-04-05
+closed = 2020-04-07
+rtl_bug = false
+exclude_reason = "verification environment: tracer (simulation-only)"
+summary = "Duplicate case item in riscv_tracer.sv."
+
+[issue.293]
+title = "Possible inferred latches in riscv_pmp.sv"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/293"
+state = "open"
+opened = 2020-04-05
+rtl_bug = false
+exclude_reason = "not a bug: inferred-latch warning judged spurious"
+config = "PULP_SECURE/USE_PMP (RI5CY U-mode/PMP; not part of CV32E40P)"
+summary = "DSIM warned about inferred latches on data_match_region/instr_match_region in riscv_pmp.sv."
+
+[issue.294]
+title = "Use of blocking assignments in always_ff block"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/294"
+state = "closed"
+opened = 2020-04-05
+closed = 2020-04-07
+rtl_bug = false
+exclude_reason = "verification environment: tracer (simulation-only)"
+summary = "Blocking assignment in always_ff in riscv_tracer.sv."
+
+[issue.302]
+title = "Retire signal not correct for misaligned accesses"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/302"
+state = "closed"
+opened = 2020-04-08
+closed = 2020-04-26
+rtl_bug = false
+exclude_reason = "verification environment: tracer retire event"
+summary = "Tracer signaled retirement of a misaligned load after its first of two bus accesses."
+
+[issue.306]
+title = "Exception Controller in CSR loads wrong mpp on MRET"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/306"
+state = "open"
+opened = 2020-04-14
+rtl_bug = false
+exclude_reason = "unconfirmed: no maintainer response"
+config = "PULP_SECURE/USE_PMP (RI5CY U-mode/PMP; not part of CV32E40P)"
+summary = "MRET set mstatus.MPP to U after an ISR taken and executed in M-mode."
+
+[issue.308]
+title = "Code not running with fpnew in verilator"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/308"
+state = "closed"
+opened = 2020-04-17
+closed = 2023-10-09
+rtl_bug = false
+exclude_reason = "build/tooling: Verilator with fpnew"
+config = "FPU"
+summary = "Code did not run with fpnew under Verilator."
+
+[issue.325]
+title = "MPEC and MSTATUS update before Retire signal for ebreak"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/325"
+state = "closed"
+opened = 2020-05-01
+closed = 2020-06-15
+rtl_bug = false
+exclude_reason = "verification environment: CSR update timing vs tracer retire (RTL controller adjusted)"
+summary = "mepc/mstatus updated before the tracer's retire event for ebreak, causing ISS mismatches."
+
+[issue.329]
+title = "tracer out of order for half-word aligned fence.i"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/329"
+state = "closed"
+opened = 2020-05-08
+closed = 2020-10-23
+rtl_bug = false
+exclude_reason = "duplicate: tracked in core-v-verif #302; tracer ordering"
+summary = "Tracer reported a half-word-aligned fence.i out of order."
+
+[issue.362]
+title = "p.elw instruction should be legal only in PULP_CLUSTER"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/362"
+state = "closed"
+opened = 2020-06-09
+closed = 2020-07-13
+rtl_bug = true
+fixes = ["PR #391", "commit ec5e7a3"]
+files = ["rtl/cv32e40p_controller.sv", "rtl/cv32e40p_core.sv", "rtl/cv32e40p_decoder.sv", "rtl/cv32e40p_id_stage.sv", "rtl/cv32e40p_load_store_unit.sv", "rtl/cv32e40p_sleep_unit.sv", "rtl/cv32e40p_tracer.sv"]
+found_by = "unclear"
+config = "PULP_CLUSTER"
+summary = "The p.elw instruction was legal even when PULP_CLUSTER=0; it should raise an illegal-instruction exception."
+
+[issue.363]
+title = "Wrong (none) bypass usage by pv.cplxconj"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/363"
+state = "closed"
+opened = 2020-06-11
+closed = 2020-10-28
+rtl_bug = false
+exclude_reason = "not a bug: pv.cplxconj has one source operand; tracer fixed (decoder also made rs2!=0 illegal)"
+config = "PULP_XPULP"
+summary = "pv.cplxconj appeared not to use the register-file bypass for a second operand."
+
+[issue.364]
+title = "Failing compliance tests for cv32e40p core"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/364"
+state = "closed"
+opened = 2020-06-12
+closed = 2020-10-28
+rtl_bug = false
+exclude_reason = "verification environment: compliance tests"
+summary = "Three RISC-V compliance tests failed."
+
+[issue.365]
+title = "bit manipulation: RTL does not match spec for p.extract permutations and p.clb"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/365"
+state = "closed"
+opened = 2020-06-12
+closed = 2020-08-10
+rtl_bug = false
+exclude_reason = "documentation: RTL correct, documentation wrong"
+config = "PULP_XPULP"
+summary = "p.extract/p.clb results did not match the documented definitions."
+
+[issue.372]
+title = "pv.cplxconj decoding and tracing"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/372"
+state = "closed"
+opened = 2020-06-17
+closed = 2020-09-24
+rtl_bug = true
+fixes = ["PR #525", "commit 88650c2"]
+files = ["rtl/cv32e40p_decoder.sv"]
+found_by = "review"
+config = "PULP_XPULP"
+summary = "pv.cplxconj with bit 12 set (a nonexistent .b variant) was accepted instead of raising an illegal-instruction exception."
+
+[issue.378]
+title = "Vectored interrupt changes ?"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/378"
+state = "closed"
+opened = 2020-06-19
+closed = 2020-09-14
+rtl_bug = false
+exclude_reason = "unconfirmed: test used obsolete CSR; closed without reproduction"
+summary = "Vectored interrupt produced mcause=1 (instruction access fault)."
+
+[issue.381]
+title = "Non-standard CSRs"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/381"
+state = "closed"
+opened = 2020-06-22
+closed = 2020-07-16
+rtl_bug = false
+exclude_reason = "feature request / design change: non-standard CSRs guarded by PULP_XPULP / removed"
+config = "PULP_XPULP"
+summary = "Non-standard CSRs (uhartid, privlv, mie1/mip1, hardware-loop, fprec) were present."
+
+[issue.392]
+title = "Possible ISA incompliance in PMP"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/392"
+state = "open"
+opened = 2020-07-03
+rtl_bug = false
+exclude_reason = "unconfirmed: PMP not in CV32E40P; deferred"
+config = "PULP_SECURE/USE_PMP (RI5CY U-mode/PMP; not part of CV32E40P)"
+summary = "PMP checked R/W permission before region match, possibly non-compliant priority."
+
+[issue.404]
+title = "Missed debug_req_i pulse"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/404"
+state = "closed"
+opened = 2020-07-10
+closed = 2020-09-14
+rtl_bug = true
+fixes = ["commit 6ddeb5a"]
+files = ["rtl/cv32e40p_controller.sv", "rtl/cv32e40p_core.sv", "rtl/cv32e40p_id_stage.sv"]
+found_by = "formal"
+summary = "A one-cycle debug_req_i pulse could be missed if it arrived while the core's internal clock was gated off during the fetch-enable process."
+
+[issue.406]
+title = "Re-introduce Hardware Loop functionality"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/406"
+state = "closed"
+opened = 2020-07-13
+closed = 2020-09-09
+rtl_bug = false
+exclude_reason = "feature request / design change: hardware loops deliberately disabled, to be re-introduced"
+config = "PULP_XPULP"
+summary = "Hardware loops non-operational pending re-implementation."
+
+[issue.407]
+title = "pv.cplxmul.(r/i)( /.div2/div4/div8) incorrect functionality"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/407"
+state = "closed"
+opened = 2020-07-13
+closed = 2020-09-03
+rtl_bug = false
+exclude_reason = "not a bug: RTL correct; tracer and documentation had bit 25 inverted"
+config = "PULP_XPULP"
+summary = "pv.cplxmul variants appeared to compute wrong results."
+
+[issue.418]
+title = "Simultaneous request of debug, trigger, and interrupt"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/418"
+state = "closed"
+opened = 2020-07-17
+closed = 2020-09-04
+rtl_bug = true
+fixes = ["PR #419"]
+files = ["rtl/cv32e40p_controller.sv"]
+found_by = "review"
+summary = "The controller FSM used a unique case that could not handle an interrupt arriving together with a debug request or trigger (multiple conditions active)."
+
+[issue.424]
+title = "Missing case select item (csr_save_ex_i)"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/424"
+state = "closed"
+opened = 2020-07-21
+closed = 2020-09-14
+rtl_bug = true
+fixes = ["PR #425"]
+files = ["rtl/cv32e40p_alu.sv", "rtl/cv32e40p_controller.sv", "rtl/cv32e40p_core.sv", "rtl/cv32e40p_cs_registers.sv", "rtl/cv32e40p_decoder.sv", "rtl/cv32e40p_id_stage.sv", "rtl/cv32e40p_int_controller.sv", "rtl/cv32e40p_load_store_unit.sv", "rtl/cv32e40p_obi_interface.sv", "rtl/cv32e40p_prefetch_buffer.sv", "rtl/cv32e40p_prefetch_controller.sv"]
+found_by = "review"
+summary = "Missing csr_save_ex_i case item for exception_pc in the PULP_SECURE=0 CSR code (lint issue; not reachable without PMP)."
+notes = "PR #425 fixed various lint issues across 11 RTL files; the diff is not specific to this issue"
+
+[issue.427]
+title = "Security hole in hardware loop, sketch of a possible mitigation"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/427"
+state = "closed"
+opened = 2020-07-21
+closed = 2023-08-28
+rtl_bug = false
+exclude_reason = "not a bug: requires U-mode, which CV32E40P does not have"
+config = "PULP_XPULP"
+summary = "U-mode code could set lpstart0 to redirect M-mode execution (hardware-loop security hole)."
+
+[issue.428]
+title = "several possible PMP nonconformances?"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/428"
+state = "open"
+opened = 2020-07-21
+rtl_bug = false
+exclude_reason = "unconfirmed: PMP not in CV32E40P; deferred"
+config = "PULP_SECURE/USE_PMP (RI5CY U-mode/PMP; not part of CV32E40P)"
+summary = "Several possible PMP non-conformances (granularity, range bounds)."
+
+[issue.429]
+title = "HPM counter logic 'possibly' not implemented correctly"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/429"
+state = "closed"
+opened = 2020-07-22
+closed = 2020-09-23
+rtl_bug = true
+fixes = ["PR #504", "commit de2a9e0"]
+files = ["rtl/cv32e40p_cs_registers.sv", "rtl/cv32e40p_decoder.sv", "rtl/cv32e40p_ex_stage.sv", "rtl/cv32e40p_id_stage.sv"]
+found_by = "review"
+summary = "HPM counters: software writes did not take effect on instruction boundaries, and jump/branch events used id_valid_q, which was not aligned with the decoded instruction, giving wrong counts."
+
+[issue.430]
+title = "Fix TODOs in RTL"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/430"
+state = "closed"
+opened = 2020-07-22
+closed = 2020-09-24
+rtl_bug = false
+exclude_reason = "feature request / design change: cleanup task (TODO comments), no specific defect"
+summary = "Address TODO comments in RTL that might reflect potential bugs."
+
+[issue.431]
+title = "Update marchid"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/431"
+state = "closed"
+opened = 2020-07-23
+closed = 2020-09-12
+rtl_bug = false
+exclude_reason = "documentation: marchid value 0 was legal; registration"
+summary = "Update marchid to the registered architecture ID."
+
+[issue.434]
+title = "taken bge followed by div takes 36 cycles"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/434"
+state = "closed"
+opened = 2020-07-29
+closed = 2020-09-04
+rtl_bug = true
+fixes = ["PR #464"]
+files = ["rtl/cv32e40p_decoder.sv", "rtl/cv32e40p_id_stage.sv"]
+found_by = "simulation/verification"
+summary = "A taken branch followed by a div took 36 cycles because the flushed division was not cancelled (performance bug)."
+
+[issue.438]
+title = "Illegal Instruction Exception not Raised - URET"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/438"
+state = "closed"
+opened = 2020-08-06
+closed = 2020-09-02
+rtl_bug = true
+fixes = ["PR #451", "commit 9ab1bf5"]
+files = ["rtl/cv32e40p_decoder.sv"]
+found_by = "formal"
+summary = "URET did not raise an illegal-instruction exception although user-mode traps are not supported."
+
+[issue.439]
+title = "Illegal Instruction Exception Raised Incorrectly - C.EBREAK"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/439"
+state = "closed"
+opened = 2020-08-06
+closed = 2020-09-02
+rtl_bug = true
+fixes = ["PR #451"]
+files = ["rtl/cv32e40p_controller.sv", "rtl/cv32e40p_core.sv", "rtl/cv32e40p_decoder.sv", "rtl/cv32e40p_id_stage.sv"]
+found_by = "formal"
+summary = "EBREAK wrongly raised an illegal-instruction exception in some cases (root cause shared with #449: retracted interrupt while the instruction stalled in ID)."
+
+[issue.440]
+title = "Illegal Instruction Exception Raised Incorrectly - CSRs"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/440"
+state = "closed"
+opened = 2020-08-06
+closed = 2020-09-02
+rtl_bug = true
+fixes = ["PR #451"]
+files = ["rtl/cv32e40p_controller.sv", "rtl/cv32e40p_core.sv", "rtl/cv32e40p_decoder.sv", "rtl/cv32e40p_id_stage.sv"]
+found_by = "formal"
+summary = "A CSR instruction (csrrc mstatus) wrongly raised an illegal-instruction exception in some cases (root cause shared with #449)."
+
+[issue.441]
+title = "Illegal Instruction Exception Raised Incorrectly - MRET"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/441"
+state = "closed"
+opened = 2020-08-06
+closed = 2020-09-02
+rtl_bug = true
+fixes = ["PR #451"]
+files = ["rtl/cv32e40p_controller.sv", "rtl/cv32e40p_core.sv", "rtl/cv32e40p_decoder.sv", "rtl/cv32e40p_id_stage.sv"]
+found_by = "formal"
+summary = "MRET wrongly raised an illegal-instruction exception in some cases (root cause shared with #449)."
+
+[issue.442]
+title = "Illegal Instruction Exception Raised Incorrectly - FENCE"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/442"
+state = "closed"
+opened = 2020-08-06
+closed = 2020-09-02
+rtl_bug = true
+fixes = ["PR #451"]
+files = ["rtl/cv32e40p_controller.sv", "rtl/cv32e40p_core.sv", "rtl/cv32e40p_decoder.sv", "rtl/cv32e40p_id_stage.sv"]
+found_by = "formal"
+summary = "FENCE wrongly raised an illegal-instruction exception in some cases (root cause shared with #449)."
+
+[issue.443]
+title = "Incorrect DCSR value read/ written"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/443"
+state = "closed"
+opened = 2020-08-06
+closed = 2020-09-11
+rtl_bug = true
+fixes = ["PR #483"]
+files = ["rtl/cv32e40p_cs_registers.sv"]
+found_by = "formal"
+summary = "Reserved dcsr bits [27:16], [14] and [5] were writable instead of reading as zero."
+
+[issue.444]
+title = "Duplicate cv32e40p_sim_clock_gate.sv in compilation | Component:Tool-and-build"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/444"
+state = "closed"
+opened = 2020-08-11
+closed = 2020-08-31
+rtl_bug = false
+exclude_reason = "build/tooling: Makefile"
+summary = "Duplicate cv32e40p_sim_clock_gate.sv in the example Makefile."
+
+[issue.445]
+title = "Stepie bit in DCSR not implemented"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/445"
+state = "closed"
+opened = 2020-08-11
+closed = 2020-09-24
+rtl_bug = true
+fixes = ["PR #483", "PR #494"]
+files = ["rtl/cv32e40p_cs_registers.sv"]
+found_by = "simulation/verification"
+summary = "dcsr.stepie was not implemented: interrupts were taken while single-stepping regardless of its value."
+
+[issue.448]
+title = "mcounteren CSR should not exist"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/448"
+state = "closed"
+opened = 2020-08-13
+closed = 2020-08-31
+rtl_bug = false
+exclude_reason = "feature request / design change: CSR removed after a spec update"
+summary = "mcounteren should not exist in an M-mode-only core."
+
+[issue.449]
+title = "Retracted interrupt can cause instructions to be skipped"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/449"
+state = "closed"
+opened = 2020-08-18
+closed = 2020-09-09
+rtl_bug = true
+fixes = ["PR #451", "commit 0274b48"]
+files = ["rtl/cv32e40p_controller.sv", "rtl/cv32e40p_id_stage.sv"]
+found_by = "unclear"
+summary = "An interrupt pending for only one cycle (retracted) while the instruction in decode was stalled caused that instruction to be skipped."
+
+[issue.452]
+title = "Some of the Xpulp instructions use opcodes that are either reserved opcodes or standard opcodes"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/452"
+state = "closed"
+opened = 2020-08-19
+closed = 2023-08-23
+rtl_bug = false
+exclude_reason = "feature request / design change: Xpulp ISA re-encoding into custom opcode space"
+config = "PULP_XPULP"
+summary = "Some Xpulp instructions used reserved or standard opcodes."
+
+[issue.457]
+title = "Opcodes marked as reserved should be avoided for custom instruction set extensions as they might be used by future standard extensions."
+url = "https://github.com/openhwfoundation/cv32e40p/issues/457"
+state = "closed"
+opened = 2020-08-26
+closed = 2020-09-02
+rtl_bug = false
+exclude_reason = "duplicate: of #452 (closed as duplicate by maintainers)"
+duplicate_of = 452
+config = "PULP_XPULP"
+summary = "Reserved opcodes were decoded as legal custom instructions with PULP_XPULP=1."
+
+[issue.460]
+title = "interrupt CSR checks fail when interrupt occurs during div instruction"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/460"
+state = "closed"
+opened = 2020-08-26
+closed = 2020-09-27
+rtl_bug = true
+fixes = ["PR #491"]
+files = ["rtl/cv32e40p_decoder.sv"]
+found_by = "simulation/verification"
+summary = "An interrupt taken while a CSR write to mepc/mcause etc. was in EX could have its CSR updates overwritten (lost) because the IRQ update happened before the earlier CSR write."
+
+[issue.462]
+title = "Hardware Loop assertion fires"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/462"
+state = "closed"
+opened = 2020-08-31
+closed = 2023-01-04
+rtl_bug = false
+exclude_reason = "not a bug: assertion only fails outside the documented hardware-loop constraints"
+config = "PULP_XPULP"
+summary = "Formal: hwloop assertion that at most one loop counter decrements at a time could fail."
+
+[issue.466]
+title = "Instruction after stalled load retires out of order"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/466"
+state = "closed"
+opened = 2020-08-31
+closed = 2020-08-31
+rtl_bug = false
+exclude_reason = "not a bug: out-of-order retirement after a stalled load is by design"
+summary = "Instruction after a stalled load retired before the load."
+
+[issue.467]
+title = "cs_registers_i.a_single_step is not covered during Formal"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/467"
+state = "closed"
+opened = 2020-08-31
+closed = 2020-09-10
+rtl_bug = false
+exclude_reason = "not a bug: cover property found reachable"
+summary = "Formal cover a_single_step unreachable."
+
+[issue.471]
+title = "Not able to launch hello world example (unrecognized relocation (0x2b) in section `.init')"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/471"
+state = "closed"
+opened = 2020-09-02
+closed = 2020-09-03
+rtl_bug = false
+exclude_reason = "build/tooling: simulator GCC setup"
+summary = "Hello-world example failed to link under QuestaSim."
+
+[issue.485]
+title = "Unique case violations at t=0"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/485"
+state = "closed"
+opened = 2020-09-04
+closed = 2020-09-08
+rtl_bug = false
+exclude_reason = "verification environment: testbench did not drive inputs before reset (RTL unique case relaxed to silence warnings)"
+summary = "Unique case violations reported at t=0."
+
+[issue.486]
+title = "Property in cv32e40p_prefetch_controller_sva.sv constantly fires"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/486"
+state = "closed"
+opened = 2020-09-04
+closed = 2020-09-14
+rtl_bug = false
+exclude_reason = "verification environment: SVA property bug"
+summary = "An SVA property's antecedent was (branch_i || 1), so it always fired."
+
+[issue.489]
+title = "Debug Mode : ebreak instruction does not update dpc, dcsr before retire"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/489"
+state = "closed"
+opened = 2020-09-08
+closed = 2020-09-17
+rtl_bug = false
+exclude_reason = "verification environment: tracer retire timing"
+summary = "dpc/dcsr not yet updated at the tracer's ebreak retire."
+
+[issue.490]
+title = "Debug Mode : dpc contains wrong value after dret to trigger match address==data2"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/490"
+state = "closed"
+opened = 2020-09-08
+closed = 2020-09-24
+rtl_bug = true
+fixes = ["PR #495"]
+files = ["rtl/cv32e40p_controller.sv"]
+found_by = "simulation/verification"
+summary = "After DRET to an address matching a trigger (tdata2), the core re-entered debug mode with dpc set to the following instruction instead of the matching (unexecuted) one."
+
+[issue.496]
+title = "The step or resume operation is error(depc error) when the SW/HW bp is set in a J instruction"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/496"
+state = "closed"
+opened = 2020-09-11
+closed = 2020-10-28
+rtl_bug = false
+exclude_reason = "unconfirmed: reporter asked to retest after #495; no confirmation"
+summary = "Step/resume after a breakpoint on a jump set the wrong dpc."
+
+[issue.500]
+title = "Duplicate file in compilation | Tool-and-build"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/500"
+state = "closed"
+opened = 2020-09-14
+closed = 2020-09-14
+rtl_bug = false
+exclude_reason = "build/tooling: Makefile"
+summary = "Duplicate files in compilation."
+
+[issue.503]
+title = "interrupt handler entry after CSRRC instruction clears local interrupt"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/503"
+state = "closed"
+opened = 2020-09-15
+closed = 2020-09-27
+rtl_bug = true
+fixes = ["PR #511", "commit dd1eeca"]
+files = ["rtl/cv32e40p_controller.sv", "rtl/cv32e40p_core.sv", "rtl/cv32e40p_cs_registers.sv", "rtl/cv32e40p_decoder.sv", "rtl/cv32e40p_id_stage.sv", "rtl/cv32e40p_int_controller.sv", "rtl/include/cv32e40p_pkg.sv"]
+found_by = "simulation/verification"
+summary = "An interrupt could be taken (with that cause in mcause) after a CSRRC that disabled it in mie had already executed, i.e. a disabled interrupt was taken."
+
+[issue.509]
+title = "Core executes wrong instruction"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/509"
+state = "closed"
+opened = 2020-09-18
+closed = 2020-09-24
+rtl_bug = true
+fixes = ["PR #511"]
+files = ["rtl/cv32e40p_controller.sv", "rtl/cv32e40p_core.sv", "rtl/cv32e40p_cs_registers.sv", "rtl/cv32e40p_decoder.sv", "rtl/cv32e40p_id_stage.sv", "rtl/cv32e40p_int_controller.sv", "rtl/include/cv32e40p_pkg.sv"]
+found_by = "formal"
+summary = "After data-memory stalls, a retracted interrupt and a debug request, an instruction that should have been flushed was executed as the first instruction in debug mode; removed by the interrupt-controller simplification."
+
+[issue.510]
+title = "Unexpected illegal instruction reading mcounteren"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/510"
+state = "closed"
+opened = 2020-09-18
+closed = 2020-10-28
+rtl_bug = false
+exclude_reason = "not a bug: toolchain issue"
+summary = "Unexpected illegal instruction reading mcounteren."
+
+[issue.526]
+title = "CV32E40P tracer shows wrong register outputs for the FPU register file"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/526"
+state = "open"
+opened = 2020-09-24
+rtl_bug = false
+exclude_reason = "verification environment: tracer (simulation-only)"
+config = "FPU"
+summary = "Tracer printed X for FPU register values."
+
+[issue.529]
+title = "Wrong dcsr.cause after sleep"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/529"
+state = "closed"
+opened = 2020-09-30
+closed = 2020-10-05
+rtl_bug = true
+fixes = ["PR #531", "PR #538"]
+files = ["rtl/cv32e40p_controller.sv", "rtl/cv32e40p_id_stage.sv"]
+found_by = "simulation/verification"
+summary = "Debug entry recorded the wrong dcsr.cause: ebreak instead of halt request when debug_req_i woke the core from WFI onto an ebreak, and single-step instead of halt request when both were pending."
+
+[issue.533]
+title = "Illegal Instruction Retires"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/533"
+state = "closed"
+opened = 2020-10-01
+closed = 2020-10-16
+rtl_bug = true
+fixes = ["commit b322748", "commit fabe3b4"]
+files = ["rtl/cv32e40p_core.sv", "rtl/cv32e40p_cs_registers.sv", "rtl/cv32e40p_id_stage.sv", "rtl/cv32e40p_controller.sv", "rtl/cv32e40p_if_stage.sv"]
+found_by = "formal"
+summary = "Illegal instructions (and ecall/ebreak) incremented minstret as if retired."
+
+[issue.540]
+title = "Performance counter retired instruction count error"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/540"
+state = "closed"
+opened = 2020-10-03
+closed = 2020-10-12
+rtl_bug = true
+fixes = ["commit fabe3b4"]
+files = ["rtl/cv32e40p_controller.sv", "rtl/cv32e40p_core.sv", "rtl/cv32e40p_cs_registers.sv", "rtl/cv32e40p_id_stage.sv", "rtl/cv32e40p_if_stage.sv"]
+found_by = "unclear"
+summary = "minstret counted issued rather than retired instructions, so a CSR read of minstret counted itself (CSRW 0 then CSRR returned 1)."
+
+[issue.548]
+title = "csr exception state with external debug request during illegal instruction entry"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/548"
+state = "open"
+opened = 2020-10-15
+rtl_bug = false
+exclude_reason = "verification environment: ISS/testbench"
+summary = "DPC/MEPC miscompare with a debug request during an illegal DRET."
+
+[issue.549]
+title = "PC miscompare in single step after debug entry on illegal instruction"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/549"
+state = "closed"
+opened = 2020-10-15
+closed = 2023-08-23
+rtl_bug = false
+exclude_reason = "verification environment: ISS/step-and-compare"
+summary = "PC miscompare in single step after debug entry on an illegal instruction."
+
+[issue.554]
+title = "Deadlock: ctrl_fsm_cs stuck in DECODE in presence of conditional and unconditional branches"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/554"
+state = "closed"
+opened = 2020-10-19
+closed = 2020-10-30
+rtl_bug = false
+exclude_reason = "not a bug: maintainers judged the assertion a false positive (disputed by reporter)"
+found_by = "formal"
+summary = "Formal: controller stuck in DECODE with sequences of branches."
+
+[issue.562]
+title = "ebreak instruction executed during mulh in debug mode creates PC confusion"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/562"
+state = "closed"
+opened = 2020-10-30
+closed = 2020-11-12
+rtl_bug = false
+exclude_reason = "verification environment: assertion"
+summary = "Formal check flagged PC after ebreak during mulh in debug mode."
+
+[issue.563]
+title = "CV32E40P does not signal  signal 'halted', 'running', 'havereset' to the Debug Module"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/563"
+state = "closed"
+opened = 2020-11-02
+closed = 2020-11-03
+rtl_bug = true
+fixes = ["PR #564"]
+files = ["rtl/cv32e40p_controller.sv", "rtl/cv32e40p_core.sv", "rtl/cv32e40p_id_stage.sv", "rtl/include/cv32e40p_pkg.sv"]
+found_by = "review"
+summary = "The core had no outputs to signal halted/running/havereset to the Debug Module, so the Debug Module's view of the hart state could become wrong (e.g. after reset)."
+
+[issue.571]
+title = "Single stepping through hwloop does not work"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/571"
+state = "closed"
+opened = 2020-11-07
+closed = 2024-06-06
+rtl_bug = false
+exclude_reason = "unconfirmed: never reproduced; waived"
+config = "PULP_XPULP"
+summary = "Single-stepping through hardware loops reportedly did not work."
+
+[issue.583]
+title = "HWLoop minimum size 3 illegal exception"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/583"
+state = "closed"
+opened = 2020-11-18
+closed = 2023-01-03
+rtl_bug = false
+exclude_reason = "feature request / design change: hardware-loop ISA change"
+config = "PULP_XPULP"
+summary = "HWLoop minimum size should trap; immediate scaling change."
+
+[issue.585]
+title = "Bug in PMP register region bound checking"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/585"
+state = "open"
+opened = 2020-11-20
+rtl_bug = true
+fixes = []
+files = []
+found_by = "review"
+config = "PULP_SECURE/USE_PMP (RI5CY U-mode/PMP; not part of CV32E40P)"
+summary = "PMP NA4/NAPOT matching compared only address bits [29:0] instead of the spec's [33:2] encoding; acknowledged for a future core, never fixed (PMP not in CV32E40P)."
+
+[issue.609]
+title = "Synopsys error"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/609"
+state = "closed"
+opened = 2021-01-25
+closed = 2021-02-09
+rtl_bug = false
+exclude_reason = "build/tooling: PMP file in src_files.yml"
+summary = "Synopsys error on cv32e40p_pmp.sv."
+
+[issue.616]
+title = "Document immediate sign-extend for PULP post-increment loads/stores"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/616"
+state = "closed"
+opened = 2020-06-18
+closed = 2021-08-20
+rtl_bug = false
+exclude_reason = "documentation"
+config = "PULP_XPULP"
+summary = "Document immediate sign extension for post-increment loads/stores."
+
+[issue.617]
+title = "Encoding for immediate branching instructions not correctly documented"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/617"
+state = "closed"
+opened = 2020-07-06
+closed = 2021-04-12
+rtl_bug = false
+exclude_reason = "documentation"
+config = "PULP_XPULP"
+summary = "Immediate-branch encoding documented incorrectly."
+
+[issue.629]
+title = "Make illegal imm!=0 of  Reg + Reg PULP instructions"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/629"
+state = "closed"
+opened = 2021-03-02
+closed = 2022-01-05
+rtl_bug = true
+fixes = ["PR #665"]
+files = ["rtl/cv32e40p_decoder.sv"]
+found_by = "review"
+config = "PULP_XPULP"
+summary = "Register-register PULP instructions did not check that their unused immediate field was zero, accepting reserved encodings instead of raising illegal-instruction exceptions."
+
+[issue.650]
+title = "CV32E40P Decoder Tolerating Xpulp_NN ISA"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/650"
+state = "closed"
+opened = 2021-06-28
+closed = 2021-08-24
+rtl_bug = true
+fixes = ["PR #659", "commit 6065bba"]
+files = ["rtl/cv32e40p_decoder.sv"]
+found_by = "user"
+config = "PULP_XPULP"
+summary = "The decoder accepted any OPCODE_VECOP instruction with a recognized funct6, treating undefined encodings (e.g. Xpulp_NN) as legal instead of illegal."
+
+[issue.652]
+title = "Wrong multiplication instructions' result stored in X when a preceding Zfinx instruction is executed"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/652"
+state = "closed"
+opened = 2021-07-09
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #860", "commit a820cfa"]
+files = ["rtl/cv32e40p_ex_stage.sv", "rtl/cv32e40p_mult.sv"]
+found_by = "formal"
+config = "FPU, ZFINX"
+summary = "MULH/MULHU/MULHSU wrote a wrong result to the integer register file when preceded by a multicycle Zfinx FP instruction."
+
+[issue.657]
+title = "cv.add.{div2,div4,div8} encoding in DOC does not match RTL"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/657"
+state = "closed"
+opened = 2021-08-20
+closed = 2021-08-31
+rtl_bug = false
+exclude_reason = "documentation"
+config = "PULP_XPULP"
+summary = "cv.add.div encoding in documentation did not match RTL."
+
+[issue.660]
+title = "redudant pulp instructions in documentation"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/660"
+state = "closed"
+opened = 2021-08-20
+closed = 2021-08-24
+rtl_bug = false
+exclude_reason = "documentation"
+config = "PULP_XPULP"
+summary = "Redundant PULP instructions listed in documentation."
+
+[issue.663]
+title = "Add more checks for illegal conditions in the PULP decoder"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/663"
+state = "closed"
+opened = 2021-08-23
+closed = 2022-01-05
+rtl_bug = false
+exclude_reason = "duplicate: follow-up tracking issue for #629/#650, fixed by the same PR"
+duplicate_of = 629
+config = "PULP_XPULP"
+summary = "Add more illegal-encoding checks in the PULP decoder."
+
+[issue.721]
+title = "OBI R-7 and R-8 violations"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/721"
+state = "closed"
+opened = 2022-09-27
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #860", "commit 0320d95"]
+files = ["rtl/cv32e40p_core.sv", "rtl/cv32e40p_ex_stage.sv"]
+found_by = "formal"
+config = "FPU"
+summary = "A misaligned load/store needing two bus accesses, preceded by a multicycle F instruction, drove wrong byte enables on its second access, violating OBI rules R-7/R-8."
+notes = "an earlier fix in PR #824 (commit 967d549) was undone (commit 8330d1e) and replaced; fixed together with #723"
+
+[issue.722]
+title = "Wrong instruction fetch caused by multicycle F instructions | Forwarding issue"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/722"
+state = "closed"
+opened = 2022-09-27
+closed = 2023-10-10
+rtl_bug = true
+fixes = ["PR #860", "commit e4374ab"]
+files = ["rtl/cv32e40p_apu_disp.sv", "rtl/cv32e40p_controller.sv", "rtl/cv32e40p_core.sv", "rtl/cv32e40p_ex_stage.sv", "rtl/cv32e40p_id_stage.sv"]
+found_by = "formal"
+config = "FPU, ZFINX"
+summary = "A JALR whose source register was the destination of a preceding multicycle F instruction used the stale register value and jumped to the wrong PC (missing dependency stall)."
+notes = "the fix inferred latches, reported as #901 and fixed by PR #904"
+
+[issue.723]
+title = "Wrong data memory access of misaligned memory instructions caused by multicycle F instructions"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/723"
+state = "closed"
+opened = 2022-09-27
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #860", "commit 0320d95"]
+files = ["rtl/cv32e40p_core.sv", "rtl/cv32e40p_ex_stage.sv"]
+found_by = "formal"
+config = "FPU"
+summary = "A misaligned load/store preceded by a multicycle F instruction computed a wrong address for its second memory access."
+notes = "an earlier fix in PR #824 (commit 967d549) was undone (commit 8330d1e) and replaced; fixed together with #721"
+
+[issue.724]
+title = "Unknown instructions execute with no illegal instruction exception raised"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/724"
+state = "closed"
+opened = 2022-09-27
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #801", "commit 82dbc96"]
+files = ["rtl/cv32e40p_decoder.sv"]
+found_by = "formal"
+config = "FPU"
+summary = "Unknown instructions with the FP opcode (some funct5 values) executed and wrote the register file instead of raising illegal-instruction exceptions."
+
+[issue.725]
+title = "Non-Zfinx (F only) instructions execute with no illegal instruction exception raised"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/725"
+state = "closed"
+opened = 2022-09-27
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #801", "commit 44f8185"]
+files = ["rtl/cv32e40p_compressed_decoder.sv", "rtl/cv32e40p_core.sv", "rtl/cv32e40p_cs_registers.sv", "rtl/cv32e40p_decoder.sv", "rtl/cv32e40p_if_stage.sv"]
+found_by = "formal"
+config = "FPU, ZFINX"
+summary = "With Zfinx, FLW/FSW/FMV.W.X/FMV.X.W (and compressed forms), which do not exist in Zfinx, executed without raising illegal-instruction exceptions."
+
+[issue.726]
+title = "F multiply accumulate instructions set underflow flag of fflags wrongly"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/726"
+state = "closed"
+opened = 2022-09-27
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #860", "commit f3a904f"]
+files = ["rtl/vendor/pulp_platform_fpnew.lock.hjson", "rtl/vendor/pulp_platform_fpnew.vendor.hjson", "rtl/vendor/pulp_platform_fpnew/src/fpnew_cast_multi.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_divsqrt_multi.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_fma.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_fma_multi.sv", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_pack_single.v"]
+found_by = "formal"
+config = "FPU"
+summary = "FMADD/FMSUB/FNMADD/FNMSUB set the fflags underflow flag wrongly (bug in the vendored CVFPU, fixed by CVFPU 0.8.1)."
+
+[issue.727]
+title = "FCVT.W.S instructions set invalid operation flag of fflags  wrongly"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/727"
+state = "closed"
+opened = 2022-09-27
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #860", "commit f3a904f"]
+files = ["rtl/vendor/pulp_platform_fpnew.lock.hjson", "rtl/vendor/pulp_platform_fpnew.vendor.hjson", "rtl/vendor/pulp_platform_fpnew/src/fpnew_cast_multi.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_divsqrt_multi.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_fma.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_fma_multi.sv", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_pack_single.v"]
+found_by = "formal"
+config = "FPU"
+summary = "FCVT.W.S set the fflags invalid-operation flag wrongly (bug in the vendored CVFPU, fixed by CVFPU 0.8.1)."
+
+[issue.728]
+title = "FMUL.S instructions calculate wrong result when either of the operands is 0"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/728"
+state = "closed"
+opened = 2022-09-27
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #821"]
+files = ["rtl/cv32e40p_fp_wrapper.sv", "rtl/vendor/pulp_platform_fpnew.lock.hjson", "rtl/vendor/pulp_platform_fpnew.vendor.hjson", "rtl/vendor/pulp_platform_fpnew/LICENSE.apache", "rtl/vendor/pulp_platform_fpnew/LICENSE.solderpad", "rtl/vendor/pulp_platform_fpnew/README.license.md", "rtl/vendor/pulp_platform_fpnew/src/fpnew_cast_multi.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_divsqrt_multi.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_divsqrt_th_32.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_fma.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_fma_multi.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_noncomp.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_opgroup_block.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_opgroup_fmt_slice.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_opgroup_multifmt_slice.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_pkg.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_rounding.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_top.sv", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/clk/rtl/gated_clk_cell.v", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_ctrl.v", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_ff1.v", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_pack_single.v", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_prepare.v", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_round_single.v", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_special.v", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_srt_single.v", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_top.v", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fpu/rtl/pa_fpu_dp.v", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fpu/rtl/pa_fpu_frbus.v", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fpu/rtl/pa_fpu_src_type.v", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/LICENSE"]
+found_by = "formal"
+config = "FPU"
+summary = "FMUL.S with a zero operand returned a zero of the wrong sign under RDN rounding (bug in the vendored CVFPU)."
+
+[issue.729]
+title = "FMUL.S instructions set underflow flag of fflags wrongly"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/729"
+state = "closed"
+opened = 2022-09-27
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #860", "commit f3a904f"]
+files = ["rtl/vendor/pulp_platform_fpnew.lock.hjson", "rtl/vendor/pulp_platform_fpnew.vendor.hjson", "rtl/vendor/pulp_platform_fpnew/src/fpnew_cast_multi.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_divsqrt_multi.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_fma.sv", "rtl/vendor/pulp_platform_fpnew/src/fpnew_fma_multi.sv", "rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_pack_single.v"]
+found_by = "formal"
+config = "FPU"
+summary = "FMUL.S set the fflags underflow flag wrongly (bug in the vendored CVFPU, fixed by CVFPU 0.8.1)."
+
+[issue.730]
+title = "Custom Xpulp instructions update register file wrongly | Forwarding issue"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/730"
+state = "closed"
+opened = 2022-09-27
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #841", "commit 6cfb743"]
+files = ["rtl/cv32e40p_id_stage.sv"]
+found_by = "formal"
+config = "FPU, PULP_XPULP"
+summary = "cv.addNr/cv.subNr read a stale source operand when it was the destination of a preceding multicycle F instruction (missing dependency stall), writing a wrong result."
+
+[issue.731]
+title = "Custom Xpulp memory instructions set extra memory access"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/731"
+state = "closed"
+opened = 2022-09-27
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #860", "commit b0bff83", "PR #881", "commit c493675"]
+files = ["rtl/cv32e40p_ex_stage.sv", "rtl/cv32e40p_core.sv"]
+found_by = "formal"
+config = "FPU, PULP_XPULP"
+summary = "Xpulp post-increment load/store instructions issued an extra memory access when preceded by a multicycle F instruction."
+notes = "PR #881 narrowed the first correction (shared with #742)"
+
+[issue.741]
+title = "Custom read-only CSRs are updated with no illegal instruction exception raised"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/741"
+state = "closed"
+opened = 2022-11-28
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #801", "commit 3369d9a"]
+files = ["rtl/cv32e40p_decoder.sv"]
+found_by = "formal"
+config = "PULP_XPULP"
+summary = "CSR write instructions targeting the read-only custom CSRs uhartid and privlv did not raise illegal-instruction exceptions."
+
+[issue.742]
+title = "Custom Xpulp memory instructions update register file wrongly | Simultaneous port writes"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/742"
+state = "closed"
+opened = 2022-11-28
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #881", "commit c493675"]
+files = ["rtl/cv32e40p_core.sv", "rtl/cv32e40p_ex_stage.sv"]
+found_by = "formal"
+config = "FPU, ZFINX, PULP_XPULP"
+summary = "An Xpulp register-post-increment load whose two destinations coincided, preceded by a multicycle F instruction, ended with the address (ALU port) instead of the loaded data in the register because both register-file ports wrote it in the same cycle."
+
+[issue.756]
+title = "Blocking assignment in an always_latch block"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/756"
+state = "closed"
+opened = 2023-01-20
+closed = 2024-04-09
+rtl_bug = true
+fixes = ["PR #969", "commit 76dbe3f"]
+files = ["rtl/cv32e40p_register_file_latch.sv"]
+found_by = "lint"
+config = "latch-based register file (cv32e40p_register_file_latch.sv)"
+summary = "The latch-based register file used a blocking assignment in an always_latch block (LRM non-compliance; no functional failure reported)."
+
+[issue.838]
+title = "pulp hwloop count not decrementing to 0 after the end of hwloop body execution"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/838"
+state = "closed"
+opened = 2023-07-25
+closed = 2023-08-04
+rtl_bug = true
+fixes = ["PR #841", "commit 788caae"]
+files = ["rtl/cv32e40p_controller.sv"]
+found_by = "simulation/verification"
+config = "PULP_XPULP"
+summary = "After the last iteration of a hardware loop the loop count CSR stayed at 1 instead of decrementing to 0."
+
+[issue.840]
+title = "fix mimpid"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/840"
+state = "closed"
+opened = 2023-07-31
+closed = 2023-08-03
+rtl_bug = true
+fixes = ["PR #841", "commit 6beb822"]
+files = ["rtl/cv32e40p_cs_registers.sv"]
+found_by = "review"
+config = "PULP_XPULP, PULP_CLUSTER, FPU"
+summary = "mimpid read 0 even when non-v1.0.0 parameters (FPU, COREV_PULP, COREV_CLUSTER) were set, contrary to the User Manual, which requires 1."
+
+[issue.850]
+title = "restrictions in HWLoop"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/850"
+state = "closed"
+opened = 2023-08-11
+closed = 2023-08-23
+rtl_bug = false
+exclude_reason = "feature request / design change: incomplete HW-loop constraint checks removed; constraints left to software"
+config = "PULP_XPULP"
+summary = "RTL partially allowed/handled privileged instructions in HW loop bodies, unlike the User Manual."
+
+[issue.869]
+title = "data forward violation when custom xpulp instruction, cv.bsetr followed by fp instructions"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/869"
+state = "closed"
+opened = 2023-09-07
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #881", "commit eb0668c"]
+files = ["rtl/cv32e40p_id_stage.sv"]
+found_by = "simulation/verification"
+config = "FPU, PULP_XPULP"
+summary = "cv.bsetr read a stale rs2 when it depended on a preceding multicycle FP instruction, because the decoder marked operand B as an immediate and no dependency stall was raised."
+
+[issue.870]
+title = "data forward violation when custom xpulp instruction, cv.insertr followed by fp instructions"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/870"
+state = "closed"
+opened = 2023-09-07
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #881", "commit eb0668c"]
+files = ["rtl/cv32e40p_id_stage.sv"]
+found_by = "simulation/verification"
+config = "FPU, PULP_XPULP"
+summary = "cv.insertr did not stall on a dependency on a preceding multicycle FP instruction (operand B marked as mask), reading a stale register value."
+
+[issue.876]
+title = "data forward violation when custom xpulp instruction, cv.bclrr followed by fp instructions"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/876"
+state = "closed"
+opened = 2023-09-27
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #881", "commit eb0668c"]
+files = ["rtl/cv32e40p_id_stage.sv"]
+found_by = "simulation/verification"
+config = "FPU, PULP_XPULP"
+summary = "cv.bclrr did not stall on a dependency on a preceding multicycle FP instruction, reading a stale rs2."
+
+[issue.877]
+title = "data forward violation when custom xpulp instructions, cv.extractr / cv.extractur followed by fp instructions"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/877"
+state = "closed"
+opened = 2023-09-27
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #881", "commit eb0668c"]
+files = ["rtl/cv32e40p_id_stage.sv"]
+found_by = "simulation/verification"
+config = "FPU, PULP_XPULP"
+summary = "cv.extractr/cv.extractur did not stall on a dependency on a preceding multicycle FP instruction, reading a stale register value."
+
+[issue.880]
+title = "For pulp hwloops with hwloop count programmed to 0, count decrements at the end of loop to set lpcount to 0xFFFF_FFFF"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/880"
+state = "closed"
+opened = 2023-10-02
+closed = 2023-10-09
+rtl_bug = true
+fixes = ["PR #881", "commit 767fb0f"]
+files = ["rtl/cv32e40p_controller.sv"]
+found_by = "simulation/verification"
+config = "PULP_XPULP"
+summary = "A hardware loop set up with count 0 decremented lpcount past zero to 0xFFFFFFFF."
+
+[issue.887]
+title = "apu_valid_i not memorized causing deadlock condition when both alu and apu write into same register at the same time"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/887"
+state = "closed"
+opened = 2023-10-09
+closed = 2023-10-25
+rtl_bug = true
+fixes = ["PR #897", "commit 80160c5"]
+files = ["rtl/cv32e40p_ex_stage.sv"]
+found_by = "simulation/verification"
+config = "FPU"
+summary = "When the ALU and the FPU wrote the same register in the same cycle, the suppressed apu_valid was not remembered, leaving apu_busy stuck and deadlocking the core (regression from a recent change)."
+notes = "reporters attribute it to a recent RTL update (regression)"
+
+[issue.888]
+title = "HWloop end CSR updated by a cancelled cv.end instruction"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/888"
+state = "closed"
+opened = 2023-10-09
+closed = 2023-10-25
+rtl_bug = true
+fixes = ["PR #897", "commit 1042a85"]
+files = ["rtl/cv32e40p_controller.sv"]
+found_by = "unclear"
+config = "PULP_XPULP"
+summary = "A cv.end instruction cancelled by a trigger match (debug halt) still updated the hardware-loop end CSR."
+
+[issue.889]
+title = "Violation of ALU operand forwarding if preceded by FPU multicycle instruction"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/889"
+state = "closed"
+opened = 2023-10-10
+closed = 2023-10-25
+rtl_bug = true
+fixes = ["PR #897", "commit ba2f67c"]
+files = ["rtl/cv32e40p_core.sv", "rtl/cv32e40p_ex_stage.sv", "rtl/cv32e40p_id_stage.sv"]
+found_by = "simulation/verification"
+config = "FPU"
+summary = "When a multicycle FPU write-back delayed an ALU write-back on the shared register-file port, a following jalr used the stale register value (operand forwarding violation) and jumped to the wrong address."
+
+[issue.896]
+title = "FLW, C_CLW, C_FLWSP instructions fail to change MSTATUS.FS to DIRTY state"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/896"
+state = "closed"
+opened = 2023-10-25
+closed = 2023-10-25
+rtl_bug = true
+fixes = ["PR #897", "commit f88b1c6", "commit e6f2800"]
+files = ["rtl/cv32e40p_core.sv", "rtl/cv32e40p_cs_registers.sv"]
+found_by = "simulation/verification"
+config = "FPU"
+summary = "FLW, C.FLW and C.FLWSP did not set mstatus.FS to Dirty."
+
+[issue.901]
+title = "Issue #722 correction introduced latches in combinatorial process"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/901"
+state = "closed"
+opened = 2023-11-08
+closed = 2023-11-10
+rtl_bug = true
+fixes = ["PR #904", "commit 672bbf5"]
+files = ["rtl/cv32e40p_id_stage.sv"]
+found_by = "lint"
+config = "FPU"
+summary = "The fix for #722 added a case item with an if lacking an else in a combinational dependency-check process, inferring latches."
+notes = "bug introduced by the fix for #722"
+
+[issue.917]
+title = "What is \"MPEC\" that is mentioned in the documentation?"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/917"
+state = "closed"
+opened = 2023-11-30
+closed = 2023-12-22
+rtl_bug = false
+exclude_reason = "documentation: typo"
+summary = "'MPEC' typo in documentation."
+
+[issue.975]
+title = "HWLoop count not updated when last instruction is a CSR access with pipeline flush"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/975"
+state = "closed"
+opened = 2024-04-09
+closed = 2024-04-18
+rtl_bug = true
+fixes = ["PR #980", "commit 07050d7"]
+files = ["rtl/cv32e40p_controller.sv"]
+found_by = "simulation/verification"
+config = "PULP_XPULP"
+summary = "When the last instruction of a hardware loop was a CSR access that flushes the pipeline (mstatus, mepc, counters...), lpcount was not decremented (can loop forever)."
+notes = "first fix (PR #977, commit ad7efbf) was reverted next day and replaced by PR #980"
+
+[issue.1002]
+title = "Missing area metrics for ASIC synthesis"
+url = "https://github.com/openhwfoundation/cv32e40p/issues/1002"
+state = "closed"
+opened = 2024-06-12
+closed = 2024-07-06
+rtl_bug = false
+exclude_reason = "documentation"
+summary = "Missing ASIC area numbers in the User Manual."

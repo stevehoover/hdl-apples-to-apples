@@ -1,0 +1,165 @@
+// core_jpeg's jpeg_dht in the host's configuration (SUPPORT_WRITABLE_DHT = 0): the four standard Huffman tables of
+// ITU T.81 Annex K, generated at elaboration from the standard's own definitions (jpeg_dht_table), and a lookup
+// registered for a cycle. (The original's DHT configuration port only accepts and ignores DHT segments here, so it's
+// left out: jpeg_core accepts them itself.)
+// BEGIN-COMPONENT
+// BEGIN-CORE
+// BEGIN-STITCH
+module jpeg_dht (
+    clk_i         : input  clock    ,
+    rst_i         : input  reset    ,
+    lookup_req_i  : input  logic    ,
+    lookup_table_i: input  logic<2> , // Luminance DC, luminance AC, chrominance DC, chrominance AC.
+    lookup_input_i: input  logic<16>, // The next 16 bits of the scan.
+    lookup_valid_o: output logic    , // The request's result, a cycle later:
+    lookup_width_o: output logic<5> , // the matching code's length (0 if none matches),
+    lookup_value_o: output logic<8> , // and its symbol.
+) {
+    // END-STITCH
+    // The tables (T.81 K.3-K.6): BITS, the number of codes of each length 1-16 (a byte each, length 1 first), and
+    // HUFFVAL, the symbols in code order, the first listed first. In the AC tables, the symbols of the 16-bit codes
+    // are left out: they're every other run/size symbol, in increasing order (jpeg_dht_table).
+    const Y_DC_BITS   : logic<128> = 128'h00_01_05_01_01_01_01_01_01_00_00_00_00_00_00_00;
+    const Y_DC_HUFFVAL: logic<96>  = 96'h00_01_02_03_04_05_06_07_08_09_0A_0B;
+    const Y_AC_BITS   : logic<128> = 128'h00_02_01_03_03_02_04_03_05_05_04_04_00_00_01_7D;
+    const Y_AC_HUFFVAL: logic<296> = {
+        128'h01_02_03_00_04_11_05_12_21_31_41_06_13_51_61_07, 128'h22_71_14_32_81_91_A1_08_23_42_B1_C1_15_52_D1_F0,
+        40'h24_33_62_72_82
+    };
+    const C_DC_BITS   : logic<128> = 128'h00_03_01_01_01_01_01_01_01_01_01_00_00_00_00_00;
+    const C_DC_HUFFVAL: logic<96>  = 96'h00_01_02_03_04_05_06_07_08_09_0A_0B;
+    const C_AC_BITS   : logic<128> = 128'h00_02_01_02_04_04_03_04_07_05_04_04_00_01_02_77;
+    const C_AC_HUFFVAL: logic<344> = {
+        128'h00_01_02_03_11_04_05_21_31_06_12_41_51_07_61_71, 128'h13_22_32_81_08_14_42_91_A1_B1_C1_09_23_33_52_F0,
+        88'h15_62_72_D1_0A_16_24_34_E1_25_F1
+    };
+
+    // BEGIN-STITCH
+    var width: logic<5> [4];
+    var value: logic<8> [4];
+    inst u_y_dc: jpeg_dht_table #(
+        BITS   : Y_DC_BITS   ,
+        HUFFVAL: Y_DC_HUFFVAL,
+    ) (
+        code_i  : lookup_input_i,
+        width_o : width[0]      ,
+        symbol_o: value[0]      ,
+    );
+    inst u_y_ac: jpeg_dht_table #(
+        BITS   : Y_AC_BITS   ,
+        HUFFVAL: Y_AC_HUFFVAL,
+    ) (
+        code_i  : lookup_input_i,
+        width_o : width[1]      ,
+        symbol_o: value[1]      ,
+    );
+    inst u_c_dc: jpeg_dht_table #(
+        BITS   : C_DC_BITS   ,
+        HUFFVAL: C_DC_HUFFVAL,
+    ) (
+        code_i  : lookup_input_i,
+        width_o : width[2]      ,
+        symbol_o: value[2]      ,
+    );
+    inst u_c_ac: jpeg_dht_table #(
+        BITS   : C_AC_BITS   ,
+        HUFFVAL: C_AC_HUFFVAL,
+    ) (
+        code_i  : lookup_input_i,
+        width_o : width[3]      ,
+        symbol_o: value[3]      ,
+    );
+    // END-STITCH
+
+    always_ff {
+        if_reset {
+            lookup_valid_o = 0;
+        } else {
+            lookup_valid_o = lookup_req_i;
+        }
+    }
+    always_ff {
+        if lookup_req_i {
+            lookup_width_o = width[lookup_table_i];
+            lookup_value_o = value[lookup_table_i];
+        }
+    }
+    // END-CORE
+}
+
+// A Huffman table (T.81 Annex C), its codes built at elaboration: the symbols, in HUFFVAL's order, take consecutive
+// codes of each length in turn, and each length's first code is the previous length's next one, doubled. A lookup
+// compares the next 16 bits with every code (they're prefix-free, so at most one matches).
+// BEGIN-CORE
+// BEGIN-STITCH
+module jpeg_dht_table #(
+    param BITS   : logic<16, 8>  = 1, // BITS[16 - len]: the codes of length len.
+    param HUFFVAL: logic<162, 8> = 0, // The symbols listed, the first in the highest byte used.
+) (
+    code_i  : input  logic<16>,
+    width_o : output logic<5> ,
+    symbol_o: output logic<8> ,
+) {
+    // END-STITCH
+    function count () -> u32 {
+        var n: u32;
+        n = 0;
+        for len in 0..16 {
+            n += BITS[len] as u32;
+        }
+        return n;
+    }
+    const N     : u32 = count();
+    const LISTED: u32 = N - BITS[0] as u32; // All but the 16-bit codes' symbols.
+
+    struct Entry {
+        width : logic<5> ,
+        code  : logic<16>,
+        symbol: logic<8> ,
+    }
+    function build () -> Entry<N> {
+        var t     : Entry<N>  ;
+        var listed: logic<256>;
+        var code  : logic<16> ;
+        var k     : u32       ;
+        listed = 0;
+        for i in 0..LISTED {
+            t[i].symbol         = HUFFVAL[LISTED - 1 - i];
+            listed[t[i].symbol] = 1;
+        }
+        // Run/size symbols: a run of zeros (s[7:4]) and a coefficient's size 1-10.
+        k = LISTED;
+        for s in 0..256 {
+            if k <: N && (inside s % 16 {1..=10}) && !listed[s] {
+                t[k].symbol =  s as 8;
+                k           += 1;
+            }
+        }
+        k    = 0;
+        code = 0;
+        for len in 1..=16 {
+            for _j in 0..BITS[16 - len] {
+                t[k].width =  len as 5;
+                t[k].code  =  code;
+                code       += 1;
+                k          += 1;
+            }
+            code <<= 1;
+        }
+        return t;
+    }
+    const TABLE: Entry<N> = build();
+
+    always_comb {
+        width_o  = 0;
+        symbol_o = 0;
+        for i in 0..N {
+            if code_i >> (16 - TABLE[i].width) == TABLE[i].code {
+                width_o  = TABLE[i].width;
+                symbol_o = TABLE[i].symbol;
+            }
+        }
+    }
+    // END-CORE
+}
+// END-COMPONENT

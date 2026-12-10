@@ -1,0 +1,126 @@
+// The five-stage RV32I pipeline (../SPEC.md) in Silice: an always block holding a pipeline (stages separated by
+// ->). Variables assigned in a stage trickle down to later stages; control and bypass signals that earlier stages
+// need in the same cycle are assigned with ^= (visible to all stages at once).
+// (`riscv` and `stall` are Silice keywords, hence the names rv32i and hazard.)
+
+// BEGIN-COMPONENT
+// BEGIN-CORE
+bitfield Rtype { uint1 unused1, uint1 alt, uint5 unused2, uint5 rs2, uint5 rs1, uint3 funct3, uint5 rd, uint7 opcode }
+// END-CORE
+
+unit rv32i(
+  output! uint32 imem_addr, input uint32 imem_data,
+  output! uint32 dmem_addr, output! uint4 dmem_wstrb, output! uint32 dmem_wdata, input uint32 dmem_rdata
+) {
+  // BEGIN-CORE
+  uint32 xregs[32] = uninitialized;  // (x0 is never written; reads of it don't use it.)
+  uint32 fetch_pc  = 0;
+  // IF reads these before assigning them, which gives the values in ID.
+  uint1  valid = 0;  uint32 pc = uninitialized;  uint32 instr = uninitialized;
+  // Assigned with ^= by later stages for earlier ones. Destination register numbers are 0 for none.
+  uint1  hazard(0);   uint1  redirect(0);  uint32 target(0);  uint5 ex_load_rd(0);
+  uint5  mem_rd(0);  uint32 mem_result(0);
+  uint5  wb_rd(0);   uint32 wb_result(0);
+
+  always {
+      // ==== IF
+      imem_addr = fetch_pc;
+      // A hazard or redirect holds the instruction in ID; a redirect squashes it.
+      pc        = hazard | redirect ? pc    : fetch_pc;
+      instr     = hazard | redirect ? instr : imem_data;
+      valid     = hazard ? valid : ~redirect;
+      fetch_pc  = redirect ? target : hazard ? fetch_pc : fetch_pc + 4;
+    -> // ==== ID
+      uint7 opcode = Rtype(instr).opcode;
+      uint1 op = opcode == 7b0110011;  uint1 op_imm = opcode == 7b0010011;
+      uint1 load = opcode == 7b0000011;  uint1 store = opcode == 7b0100011;
+      uint1 branch = opcode == 7b1100011;  uint1 jal = opcode == 7b1101111;
+      uint1 jalr = opcode == 7b1100111;  uint1 lui = opcode == 7b0110111;
+      uint1 auipc = opcode == 7b0010111;
+      uint3 funct3 = Rtype(instr).funct3;
+      uint1 alt = Rtype(instr).alt & (op | funct3 == 3b101);  // SUB, SRA, SRAI
+      uint1 reads_rs1 = op | op_imm | load | store | branch | jalr;  uint1 reads_rs2 = op | store | branch;
+      uint5 rs1 = Rtype(instr).rs1;  uint5 rs2 = Rtype(instr).rs2;
+      uint5 rd = (op | op_imm | load | jal | jalr | lui | auipc) ? Rtype(instr).rd : 0;
+      uint32 imm = store       ? {{20{instr[31,1]}}, instr[25,7], instr[7,5]}
+             : branch      ? {{19{instr[31,1]}}, instr[31,1], instr[7,1], instr[25,6], instr[8,4], 1b0}
+             : lui | auipc ? {instr[12,20], 12b0}
+             : jal         ? {{11{instr[31,1]}}, instr[31,1], instr[12,8], instr[20,1], instr[21,10], 1b0}
+             :               {{20{instr[31,1]}}, instr[20,12]};
+      // Register file read, seeing WB's write.
+      uint32 a = rs1 == 0 ? 0 : rs1 == wb_rd ? wb_result : xregs[rs1];
+      uint32 b = rs2 == 0 ? 0 : rs2 == wb_rd ? wb_result : xregs[rs2];
+      // Load-use hazard: hold IF and ID, and send a bubble to EX.
+      hazard ^= valid & ex_load_rd != 0 & (reads_rs1 & rs1 == ex_load_rd | reads_rs2 & rs2 == ex_load_rd);
+      valid   = valid & ~hazard & ~redirect;
+    -> // ==== EX
+      // Forwarding, from MEM, then WB.
+      if (rs1 != 0) { a = rs1 == mem_rd ? mem_result : rs1 == wb_rd ? wb_result : a; }
+      if (rs2 != 0) { b = rs2 == mem_rd ? mem_result : rs2 == wb_rd ? wb_result : b; }
+      uint32 op_b   = op ? b : imm;
+      uint32 alu    = uninitialized;
+    uint32 result = uninitialized;  // (Declared before the switches: declarations after one don't trickle down.)
+      switch (funct3) {
+        case 3b000: { alu = alt ? a - op_b : a + op_b; }
+        case 3b001: { alu = a << op_b[0,5]; }
+        case 3b010: { alu = __signed(a) < __signed(op_b); }
+        case 3b011: { alu = a < op_b; }
+        case 3b100: { alu = a ^ op_b; }
+        case 3b101: { // (Not a ?: with a >> b: the unsigned operand would make >>> logical.)
+          if (alt) { alu = __signed(a) >>> op_b[0,5]; } else { alu = a >> op_b[0,5]; }
+        }
+        case 3b110: { alu = a | op_b; }
+        case 3b111: { alu = a & op_b; }
+      }
+      uint1 taken   = uninitialized;
+      switch (funct3) {
+        case 3b000: { taken = a == b; }
+        case 3b001: { taken = a != b; }
+        case 3b100: { taken = __signed(a) <  __signed(b); }
+        case 3b101: { taken = __signed(a) >= __signed(b); }
+        case 3b110: { taken = a <  b; }
+        default:    { taken = a >= b; }
+      }
+      redirect     ^= valid & (jal | jalr | branch & taken);
+      target       ^= jalr ? (a + imm) & 32hfffffffe : pc + imm;
+      ex_load_rd   ^= valid & load ? rd : 0;
+      result        = load | store ? a + imm : jal | jalr ? pc + 4 : lui ? imm : auipc ? pc + imm : alu;
+      rd            = valid ? rd : 0;
+    -> // ==== MEM
+      mem_rd       ^= rd;  // (A load's result is its address, but see the hazard.)
+      mem_result   ^= result;
+      dmem_addr     = result;
+      uint2 lane    = result[0,2];
+      switch (funct3[0,2]) {
+        case 2b00: { dmem_wdata = {4{b[0,8]}};  dmem_wstrb = 4b0001 << lane; }
+        case 2b01: { dmem_wdata = {2{b[0,16]}}; dmem_wstrb = 4b0011 << lane; }
+        default:   { dmem_wdata = b;            dmem_wstrb = 4b1111; }
+      }
+      if (~(valid & store)) { dmem_wstrb = 0; }
+      uint32 word   = dmem_rdata >> {lane, 3b000};
+      if (load) {
+        switch (funct3) {
+          case 3b000: { result = {{24{word[7,1]}}, word[0,8]}; }
+          case 3b001: { result = {{16{word[15,1]}}, word[0,16]}; }
+          case 3b100: { result = word[0,8]; }
+          case 3b101: { result = word[0,16]; }
+          default:    { result = word; }
+        }
+      }
+    -> // ==== WB
+      wb_rd        ^= rd;
+      wb_result    ^= result;
+      if (rd != 0) { xregs[rd] = result; }
+  }
+  // END-CORE
+}
+// END-COMPONENT
+
+// The testbench's module: the host framework (riscv_dut.framework.v) makes main's ports matching these pins its own.
+$$pin.imem_addr = 32 pin.imem_data = 32 pin.dmem_addr = 32 pin.dmem_wstrb = 4 pin.dmem_wdata = 32 pin.dmem_rdata = 32
+unit main(
+  output! uint32 imem_addr, input uint32 imem_data,
+  output! uint32 dmem_addr, output! uint4 dmem_wstrb, output! uint32 dmem_wdata, input uint32 dmem_rdata
+) {
+  rv32i cpu(<:auto:>);
+}

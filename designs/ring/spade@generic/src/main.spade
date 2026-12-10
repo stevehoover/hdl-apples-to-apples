@@ -1,0 +1,55 @@
+// The ring (../../SPEC.md) in Spade, as a unit generic over the payload type T.
+
+// BEGIN-COMPONENT
+// BEGIN-CORE
+struct Packet<T> {
+    dest: uint<2>,
+    payload: T,
+}
+
+// One stop, given its index, the packet from upstream and the local input. The ring has priority.
+// Returns ((in_ready, exiting payload), packet for the next stop).
+fn stop<T>(index: uint<2>, up: Option<Packet<T>>, input: Option<Packet<T>>) -> ((bool, Option<T>), Option<Packet<T>>) {
+    let pkt = match up {
+        Some(_) => up,
+        None => input,
+    };
+    let (out, next) = match pkt {
+        Some(p) => if p.dest == index { (Some(p.payload), None) } else { (None, pkt) },
+        None => (None, None),
+    };
+    ((up.is_none(), out), next)
+}
+// END-CORE
+
+entity ring<T>(clk: clock, rst: bool, inputs: [Option<Packet<T>>; 4]) -> ([bool; 4], [Option<T>; 4]) {
+    // BEGIN-CORE
+    decl next;
+    reg(clk) ring: [Option<Packet<T>>; 4] reset(rst: [None; 4]) = next;  // Written by each stop, for the next.
+    let up = ring.shift_front(ring.last());  // up[i] = ring[i-1]
+    let (stops, next) = [0, 1, 2, 3].zip(up).zip(inputs).map(fn |((i, u), input)| stop(i, u, input)).unzip();
+    // END-CORE
+    stops.unzip()
+}
+// END-COMPONENT
+
+// The testbench's module, with the spec's 16-bit data: no_mangle(all) keeps its and its ports' names; outputs are
+// inv ports.
+#[no_mangle(all)]
+entity ring_dut(
+    clk: clock,
+    r#reset: bool,
+    in_valid: [bool; 4],
+    in_dest: [uint<2>; 4],
+    in_data: [uint<16>; 4],
+    in_ready: inv [bool; 4],
+    out_valid: inv [bool; 4],
+    out_data: inv [uint<16>; 4],
+) {
+    let inputs = in_valid.zip(in_dest).zip(in_data)
+        .map(fn |((v, dest), payload)| if v { Some(Packet$(dest, payload)) } else { None });
+    let (ready, outputs) = inst ring(clk, r#reset, inputs);
+    set in_ready = ready;
+    set out_valid = outputs.map(fn |o| o.is_some());
+    set out_data = outputs.map(fn |o| o.unwrap_or_undef());
+}

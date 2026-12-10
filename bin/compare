@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Usage: bin/compare <design> [hdl...]  (see flow/compare.py --help)
+# Needs `bin/install report` (for its Python packages).
+source "$(dirname "$0")/env"
+exec python "$A2A_ROOT/flow/compare.py" "$@"

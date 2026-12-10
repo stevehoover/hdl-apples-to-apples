@@ -1,0 +1,198 @@
+name = "Veryl"
+kind = "standalone"
+paradigms = ["rtl"]
+replication = ["generate"]
+links = { home = "https://veryl-lang.org", repo = "https://github.com/veryl-lang/veryl" }
+
+[features.payload-generic]
+level = 1
+how = "module Ring::<T: type>"
+note = "Generic modules over type parameters, monomorphized into specialized SV modules; generic arguments must be named types (e.g. a package typedef)."
+evidence = "designs/ring/veryl@generic/src/ring.veryl"
+
+[features.timing-abstraction]
+level = 0
+note = "Registers are explicit (always_ff)."
+
+[features.flow-control]
+level = 0
+note = "Valid/ready are plain signals."
+
+[features.declarations]
+level = 1
+how = "let valid: logic = ...;  var ring_valid: logic<N>;"
+note = "Combinational values are introduced at definition (let) with explicit types; registers need a var declaration apart from their always_ff."
+evidence = "designs/ring/veryl/src/ring.veryl"
+
+[features.metaprogramming]
+level = 1
+note = "Generics (types, packages, interfaces, with protos as bounds), parameters and generate; no general host language."
+evidence = "https://doc.veryl-lang.org/book/05_language_reference/14_generics.html"
+
+[features.type-safety]
+level = 1
+note = "The analyzer reports some mismatches (e.g. clock/reset domains, unassigned variables); widths follow SV semantics."
+
+[features.implicit-clock]
+level = 1
+note = "always_ff uses the module's clock and reset implicitly when unambiguous; polarity/synchronicity is project-wide (Veryl.toml)."
+evidence = "designs/ring/veryl/Veryl.toml"
+
+[features.clock-gating]
+level = 0
+how = "always_ff { if en { ... } }"
+note = "Enables are ordinary logic; no gating construct."
+
+[features.native-sim]
+level = 2
+note = "Embedded tests (#[test], in SV or cocotb) run via `veryl test`, by default on Veryl's own simulator (an IR interpreter, JIT or C backend), or on Verilator, VCS, DSim or Vivado (`--sim`)."
+
+[learning]
+base = "SystemVerilog"
+base_relation = "imitates"
+vocabulary = { base = 50, new = 24 }
+grammar = { base = 23, new = 16 }
+grammar_items = [
+  "scoping: braces for every block (no begin/end or end keywords)",
+  "name-first declarations: name: Type for ports, parameters, variables, members and arguments; -> T for function results",
+  "widths and dimensions: logic<N, W> (outer dimension first), unpacked [N] after the type",
+  "let declarations: declare and drive in one (let x: T = e;)",
+  "always_ff with implicit clock and reset (always_ff { ... }), or explicit (always_ff (clk, rst) { ... })",
+  "if_reset { ... } else { ... } in always_ff",
+  "instantiation: inst u: Mod #(P: v) (a: s, b);, with port punning",
+  "for loops over ranges: for i in 0..N { ... } (and 0..=N)",
+  "generate labels: :name on module-level for and if blocks",
+  "if expressions: if c ? a : b",
+  "case expressions: case x { v: e, default: e }",
+  "switch statements and expressions: switch { cond: e, default: e }",
+  "set membership: inside x {a, b}",
+  "casts: x as T, x as 32",
+  "replication inside concatenation: {x repeat N, y}",
+  "the Veryl.toml project file ([project], [build])",
+]
+concepts = { base = [
+  "procedural blocks and what they infer (always_ff, always_comb, unintended latches)",
+  "4-state values (x, z): simulation semantics vs synthesis",
+  "expression sizing and signedness: extension and truncation in the generated SystemVerilog",
+  "packed vs unpacked arrays and structs (bit layout)",
+  "elaboration: parameters, constants, generate loops and constant functions",
+], new = [
+  "clock and reset as port types, with project-wide polarity and synchronicity (Veryl.toml), implicit binding in always_ff, and optional clock-domain annotations ('a) checked by the analyzer",
+  "let/var/assign roles in place of SystemVerilog's net/variable and blocking/nonblocking choices",
+  "generics (::<T>, protos as bounds), monomorphized into SystemVerilog modules",
+  "the build model: projects, project-prefixed module names, generated SystemVerilog with source maps, analyzer errors",
+] }
+days_scratch = 8
+days_base = 1
+note = """From SystemVerilog about a day: mostly relearning spelling, and gaining typed clocks and resets. From \
+scratch about 8 days, less than SystemVerilog: fewer pitfalls (no blocking/nonblocking choice, no implicit nets, \
+an analyzer with good errors) and a smaller language, but a first HDL's main costs (RTL thinking, simulating and \
+debugging the generated SystemVerilog) remain, with far less learning material (mainly the Veryl book)."""
+counting = """Method: as for SystemVerilog (toolchains/systemverilog/features.toml); Veryl keeps SystemVerilog's \
+semantics and much of its vocabulary (always_ff, assign, logic, package) in a Rust-influenced syntax, so most \
+SystemVerilog rules carry over re-spelled with braces and name-first declarations (each re-spelling one new rule). \
+vocabulary base (50): 21 reserved words (module input output type logic signed struct enum assign always_ff \
+always_comb if else case default for function return package import inside), 4 system functions ($clog2 $bits \
+$signed $unsigned), 20 operators (= + - * / % << >> >>> <= >= == != && || ! & | ^ ~; = is nonblocking in \
+always_ff, a semantic difference counted among the concepts), 5 punctuation (' fills, # parameters, . members, :: \
+package and enum scope, +: indexed part selects); new (24): 16 reserved words (param const let var inst clock \
+reset if_reset in switch true false msb as repeat, and u32, one of 14 sized-integer type words), 5 operators and \
+punctuation (<: and >: for less-than and greater-than, since < and > delimit generic and width arguments; .. ..= \
+ranges; -> function results), 3 Veryl.toml keys (clock_type reset_type sources). grammar base (23): module \
+definition with #(...) parameters and a port list; param and const declarations; var declarations; struct; enum \
+(with a base type); function definition with return; package definition; import; continuous assignment (assign); \
+always_comb; generate if; assignment statement (=); if/else statement; case statement; binary infix operators; \
+unary operators (with reductions); concatenation {a, b}; selects [i], [m:n], [b +: w]; calls; integer literals \
+(7'b0110011); fill literals '0/'1; dotted names; scoped names (Opcode::OP). grammar new (16): grammar_items. Not \
+counted: interface/modport (as for SystemVerilog), generics and protos (::<T>; in the concepts, but beyond the \
+productive bar), attributes #[...], embed/include of raw SystemVerilog, clock-domain annotations ('a), step in for \
+loops, the other sized types (u64, i32, ...) and Veryl.toml's other keys. The full language: the 87 keyword \
+terminals of veryl.par at v0.22.1 (including 14 sized-type keywords such as u32); SystemVerilog keywords are also \
+rejected as identifiers (sv_keyword_usage), 297 words in all."""
+sources = [
+  "https://github.com/veryl-lang/veryl/blob/v0.22.1/crates/parser/veryl.par",
+  "https://doc.veryl-lang.org/book/",
+  "https://doc.veryl-lang.org/book/07_appendix/02_semantic_error.html",
+]
+
+[ecosystem]
+# Veryl's codegen options are Veryl.toml [build] fields; the designs' Veryl.toml files set only omit_project_prefix.
+codegen = [
+  { option = "[build] omit_project_prefix = true", effect = "Module names without the project prefix (ring_Ring becomes Ring), so the module is named as written (ring_dut)", used = true },
+  { option = "[build] strip_comments = true", effect = "Drops source comments from the generated SV", used = false },
+  { option = "[build] sourcemap_target = {type = \"none\"}", effect = "No .sv.map files or sourceMappingURL comments (default: a map beside each .sv)", used = false },
+  { option = "[build] expand_inside_operation = true", effect = "Expands `inside` into ==? comparisons, for tools lacking it", used = false },
+  { option = "[build] emit_cond_type = true", effect = "Emits unique/unique0/priority on if and case", used = false },
+  { option = "[build] hashed_mangled_name = true", effect = "Hashes generic arguments in specialized module names (shorter names)", used = false },
+  { option = "[build] flatten_array_interface = true", effect = "Flattens multi-dimensional interface/modport arrays, for tools lacking them", used = false },
+  { option = "[build] clock_*/reset_* _prefix and _suffix", effect = "Adds prefixes or suffixes to clock and reset port names", used = false },
+]
+codegen_note = """The defaults are what users ship: readable SV close to the source, with source maps. A user integrating \
+with an SV code base would typically set omit_project_prefix (module names match the source), and \
+expand_inside_operation or flatten_array_interface only for tools that need them. None changes the logic, and \
+comments are already excluded from Generated lines, so the defaults (as used) give fair metrics; \
+omit_project_prefix would only shorten module names."""
+
+[ecosystem.source-mapping]
+level = 2
+how = "Source maps (Source Map v3: a .sv.map beside each .sv, linked by a //# sourceMappingURL comment); sourcemap-resolver annotates any tool's log with Veryl file:line:col"
+note = """No `line directives: simulator and lint messages cite the .sv until a log is piped through sourcemap-resolver \
+(or a tool reads the maps). The release zip ships sourcemap-resolver and veryl-ls, but install.sh installs only \
+veryl."""
+evidence = "https://doc.veryl-lang.org/book/06_development_environment/12_source_map.html; build/ring/veryl/work/target/ring.sv.map; toolchains/veryl/install.sh"
+
+[ecosystem.debug]
+level = 1
+how = "Source names carried into the SV (modules prefixed with the project name); veryl test --wave dumps native-test waveforms"
+note = """87-95% of the core's names survive (RESULTS.md), so waveforms read like the source, but no viewer presents \
+Veryl types or structure."""
+evidence = "designs/ring/RESULTS.md; designs/riscv/RESULTS.md; build/riscv/veryl/gen/riscv.sv"
+
+[ecosystem.verification]
+level = 1
+how = "#[test] integrated tests run by veryl test: native testbenches on Veryl's own simulator ($tb::clock_gen, reset_gen, random, $assert), embedded SV, or cocotb; Verilator, VCS, DSim or Vivado"
+note = """Testbenches in Veryl itself, run by its own simulator (installed v0.22.1 has it: veryl test --backend). \
+$assert works only in test initial blocks; there are no design assertions, coverage or formal of Veryl's own \
+(SV assertions only via embedded SV)."""
+evidence = "https://doc.veryl-lang.org/book/05_language_reference/13_integrated_test.html; https://doc.veryl-lang.org/book/06_development_environment/07_simulator.html"
+
+[ecosystem.editor]
+level = 2
+how = "veryl-ls (real-time checks, completion) with the official VS Code extension (veryl-lang.veryl-vscode), veryl.vim, Emacs; veryl fmt"
+note = "A first-party language server released with each compiler version; no design-aware IDE views."
+evidence = "https://doc.veryl-lang.org/book/06_development_environment/08_language_server.html; https://marketplace.visualstudio.com/items?itemName=veryl-lang.veryl-vscode; https://github.com/veryl-lang/veryl.vim"
+
+[ecosystem.errors]
+level = 2
+how = "Rust-style diagnostics (source excerpt, error location) with a link to each error's explanation in the book's semantic-error appendix"
+note = """Tried here: `"cnt_typo" is undefined` with the excerpt and a link to undefined_identifier's explanation (its \
+help line was empty). Veryl's checks (unassigned and unused variables, clock domains) report before any SV exists."""
+evidence = "https://doc.veryl-lang.org/book/07_appendix/02_semantic_error.html"
+
+[ecosystem.libraries]
+level = 1
+how = "$std: sync and async FIFOs, RAM, AXI interface and package, ECC, gray codes, LFSR, synchronizers, mux/demux, counters; Git dependencies"
+note = """A standard library of common components (its API may change until 1.0) and few third-party projects (small \
+CPUs, a RISC-V book's core); SV IP can be instantiated directly."""
+evidence = "https://std.veryl-lang.org; https://doc.veryl-lang.org/book/05_language_reference/16_standard_library.html"
+
+[ecosystem.docs]
+level = 1
+how = "The Veryl Book (getting started, code examples, language reference with execution model, tooling, error appendix), std docs, web playground; versioned with releases"
+note = """A current, broad reference, but its tutorial material is a hello-world and four short examples; the main \
+worked example is a third-party book in Japanese (nananapo's RISC-V CPU)."""
+evidence = "https://doc.veryl-lang.org/book/; https://github.com/nananapo/veryl-riscv-book"
+
+[ecosystem.maintenance]
+level = 1
+how = "Monthly releases (12 in the last year, v0.17.1 to v0.22.1); 3,362 commits in the year, 73% by the lead developer (dalance), with about 5 regular contributors; 1,070 stars"
+note = """Very active, but pre-1.0 (breaking changes, with veryl migrate) and carried by one developer with a small \
+community: the upper end of Active, taking the lower for its narrow contributor base and no visible organizational \
+backing."""
+evidence = "https://github.com/veryl-lang/veryl/releases; https://github.com/veryl-lang/veryl/graphs/contributors"
+
+[ecosystem.generated-code]
+level = 3
+how = "SV transliterated from the source: same module, ports, typedef enum/struct, generate loop, comments and names; only project-prefixed module names, var ports, $bits casts, parenthesized ternary chains and a sourceMappingURL"
+note = "Essentially the source in SV: the riscv keeps typedef enum Opcode, the IdReg/ExReg/MemReg/WbReg structs and the always_ff stage transfers with their comments, and the ring its generate loop. The warts are cosmetic: `Opcode_OP = $bits(logic [7-1:0])'(7'b0110011)`, multi-line `((x) == (y)) ? ( ... ) : ( ... )` chains for if-expressions, and ring_Ring module names without omit_project_prefix = true (set here). Size (1.4x) and names preserved (86-95%) agree."
+evidence = "build/ring/veryl/gen/ring.sv, build/riscv/veryl/gen/riscv.sv"

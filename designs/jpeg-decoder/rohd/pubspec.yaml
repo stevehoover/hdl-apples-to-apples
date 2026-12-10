@@ -1,0 +1,8 @@
+name: jpeg_decoder
+publish_to: none
+environment:
+  sdk: ^3.6.0
+dependencies:
+  rohd: 0.7.6
+formatter:
+  page_width: 120

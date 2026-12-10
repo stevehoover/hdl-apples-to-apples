@@ -1,0 +1,99 @@
+# Compiler: SandPiper(TM) 1.14-2022/10/10-beta-Pro via sandpiper-saas (`toolchains/tl-verilog/build.sh`, ~2 s per
+# build, mostly the network round trip). Lint: Verilator 5.055 `--lint-only -Wall` on the generated SV with the adapter.
+
+[undefined]
+mutation = "ring.tlv line 28: `$exit = $valid && $dest == #port;` -> `$exit = $vaild && ...`"
+bug_line = 28
+stage = "compiler"
+cites = "other"
+level = 1
+message = """
+GEN_ERROR(6) (NO-ASSIGN):
+    Incomplete assignment for /ring/port|ring$vaild.
+    Searched transaction flow through 2 $ANY assignments which successfully led to 0 assignment(s).
+    Assignments were not found in:
+        /ring/port|ring/in
+"""
+note = "Names the misspelled signal (with its scope), but no line. Because $ANY (line 26) could supply any signal, the use isn't flagged where it is: the next error, `LOGIC_ERROR(5) (UNASSIGNED-SIG): File 'ring.tlv' Line 26 (char 60)`, points at `/in$ANY` in the $ANY assignment and says 'Signal /ring/port|ring/in$vaild is used but never assigned' (2 lines from the bug, but misattributed). No did-you-mean suggestion."
+
+[width]
+mutation = "ring.tlv line 21: `$dest[1:0] = *in_dest[port * 2 +: 2];` -> `$dest[1:0] = *in_data[port * m5_W +: m5_W];` (outside the BEGIN/END-CORE markers: the core forwards packets whole via $ANY, so the input /in is the only place dest is assigned)"
+bug_line = 21
+stage = "lint"
+cites = "source"
+reported_line = 21
+level = 2
+message = """
+%Warning-WIDTHTRUNC: ring.tlv:21:50: Operator ASSIGNW expects 2 bits on the Assign RHS, but Assign RHS's SEL generates 16 bits.
+                                   : ... note: In instance 'ring_dut.ring'
+   21 |                   assign L1_RING_In_dest_a1[1:0] = in_data[port * 16 +: 16];
+      |                                                  ^
+                     ring.tlv:3:1: ... note: In file included from 'ring.tlv'
+"""
+note = "SandPiper accepts it: the declared width ($dest[1:0]) isn't checked against the SV expression, and truncation is legal SV. Verilator's warning cites ring.tlv line 21 via `line directives, with clear widths (2 vs 16); the excerpt shown is the generated code. UNUSEDSIGNAL on in_dest follows."
+
+[syntax]
+mutation = "ring.tlv line 28: `$exit = $valid && $dest == #port;` over-indented by 3 spaces (under the `$valid` statement)"
+bug_line = 28
+stage = "compiler"
+cites = "other"
+level = 1
+message = """
+GEN_ERROR(6) (NO-ASSIGN):
+    Incomplete assignment for /ring/port|ring$exit.
+    Searched transaction flow through 2 $ANY assignments which successfully led to 0 assignment(s).
+    Assignments were not found in:
+        /ring/port|ring/in
+"""
+note = "No indentation diagnostic: SandPiper takes the over-indented line as part of the `$valid` statement (passed through without `assign`), so $exit has no assignment. Same misattribution as `undefined`: the next error cites line 26 (the $ANY) with 'Signal /ring/port|ring/in$exit is used but never assigned'. Nothing points at line 28."
+
+[paren]
+mutation = "ring.tlv line 25: `/port[(#port + m5_N - 1) % m5_N]|ring>>1$ANY` -> `/port[(#port + m5_N - 1 % m5_N]|ring>>1$ANY` (the index's closing `)` deleted)"
+bug_line = 25
+stage = "lint"
+cites = "source"
+reported_line = 25
+level = 2
+message = """
+%Error: ring.tlv:25:169: syntax error, unexpected ']'
+   25 |                   assign {L1_RING_Upstream_continue_a1, L1_RING_Upstream_data_a1[16-1:0], L1_RING_Upstream_dest_a1[1:0]} = {Ring_Port_RING_continue_a2[(port + 4 - 1 % 4], Ring_Port_RING_data_a2[(port + 4 - 1 % 4], Ring_Port_RING_dest_a2[(port + 4 - 1 % 4]};
+      |                                                                                                                                                                         ^
+        ring.tlv:3:1: ... note: In file included from 'ring.tlv'
+"""
+note = "SandPiper doesn't parse the index expression: it passes it to the SV, copied into each of the three signals $ANY carries, without a word. Verilator's syntax error cites ring.tlv line 25 via `line directives, but shows the generated assign and names only the unexpected token, not the missing `)`. yosys-slang: `ring.tlv:25: ERROR: expected ')'` (once per copy), but after `[-Windex-oob]` cascade errors at the same line ('cannot refer to element 4 of logic$[3:0]'; 9 in all)."
+
+[multiple]
+mutation = "ring.tlv line 27: `$valid = ! *reset && (/in$valid || /upstream$continue);` duplicated and edited, as line 28: `$valid = ! *reset && /in$valid;`"
+bug_line = 28
+stage = "compiler"
+cites = "source"
+reported_line = 28
+level = 3
+message = """
+RISKY_ERROR(7) (MULT-ASSIGN): File 'ring.tlv' Line 28 (char 22)
+    Preprocessed as './ring.m5out.tlv':24(ch22):
+    +---------------------v-------------------
+    >               $valid = ! *reset && /in$valid;
+    +---------------------^-------------------
+    Multiple assignments to /ring/port|ring$valid.
+"""
+note = "(Tabs shown as spaces.) The pipesignal form (the packet's validity). Points at the second assignment, not the first. The `in_ready` form (`*in_ready[port] = ! $valid;` added after line 30) is SV passed through: SandPiper accepts it, and Verilator's MULTIDRIVEN reports it (headline at the adapter's in_ready port, both drivers at ring.tlv:30 and 31 via `line directives; level 2, downstream), as for SystemVerilog."
+
+[loop]
+mutation = "ring.tlv line 25: `/port[(#port + m5_N - 1) % m5_N]|ring>>1$ANY` -> `...|ring$ANY` (the upstream stop's same-cycle values instead of last cycle's)"
+bug_line = 25
+stage = "lint"
+cites = "source"
+reported_line = 15       # `|ring`, where SandPiper maps the pipeline's signal declarations.
+level = 2
+message = """
+%Warning-UNOPTFLAT: ring.tlv:15:209: Signal unoptimizable: Circular combinational logic: 'ring_dut.ring.L1_Ring_Port[3].L1_RING_Upstream_continue_a1'
+   15 |       for (port = 0; port <= 3; port++) begin : L1_Ring_Port logic L1_RING_exit_a1; logic L1_RING_valid_a1; logic [16-1:0] L1_RING_In_data_a1; logic [1:0] L1_RING_In_dest_a1; logic L1_RING_In_valid_a1; logic L1_RING_Upstream_continue_a1; logic [16-1:0] L1_RING_Upstream_data_a1; logic [1:0] L1_RING_Upstream_dest_a1;
+                    ring.tlv:3:1: ... note: In file included from 'ring.tlv'
+                    ring.tlv:15:209:      Example path: ring_dut.ring.L1_Ring_Port[3].L1_RING_Upstream_continue_a1
+                    ring.tlv:27:40:      Example path: ASSIGNW
+                    ring.tlv:15:91:      Example path: ring_dut.ring.L1_Ring_Port[3].L1_RING_valid_a1
+                    ring.tlv:15:209:      Example path: ASSIGNW
+                    ring.tlv:15:209:      Example path: ring_dut.ring.L1_Ring_Port[0].L1_RING_Upstream_continue_a1
+"""
+note = "(The caret line trimmed.) SandPiper accepts the same-cycle cross-stop reference silently: it doesn't check for combinational cycles. With the design's only `>>1` gone, the ring has no flip-flops at all, and Verilator's first warning is UNUSEDSIGNAL on clk (line 8). The UNOPTFLAT names the loop in generated signal names, cites the declarations (line 15), and its path passes through line 27 ($valid) but never line 25; a second UNOPTFLAT cites line 26 (the $ANY mux). Yosys `check -assert` reports 27 logic loops, citing ring.tlv lines 15 and 26-29 and the generated ring_gen.sv, never line 25."

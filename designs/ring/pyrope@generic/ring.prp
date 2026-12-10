@@ -1,0 +1,44 @@
+// The ring (../SPEC.md) in Pyrope, as a mod generic over the payload type T, instantiated with the spec's 16-bit data.
+
+// BEGIN-COMPONENT
+comptime const N = 4   // Stops.
+
+mod ring<T>(in_valid:[N]Bool, in_dest:[N]Unsigned(bits=std.clog2(N)), in_data:[N]T)
+    -> (in_ready:[N]Bool@[0], out_valid:[N]Bool@[0], out_data:[N]T@[0]) {
+  // BEGIN-CORE
+  // Written by each stop, for the next.
+  reg ring_valid:[N]Bool = false
+  reg ring_dest:[N]Unsigned(bits=std.clog2(N)) = nil
+  reg ring_data:[N]T = nil
+  // Last cycle's values (reading a reg after this cycle's write to it gives the new value).
+  const old_valid = ring_valid
+  const old_dest = ring_dest
+  const old_data = ring_data
+  for i in 0..<N {
+    const up = (i + N - 1) % N
+    const from_ring = old_valid[up]
+    const valid = from_ring or in_valid[i]
+    const dest = if from_ring { old_dest[up] } else { in_dest[i] }
+    const data = if from_ring { old_data[up] } else { in_data[i] }
+    const exit = valid and dest == i
+    ring_valid[i] = valid and not exit
+    ring_dest[i] = dest
+    ring_data[i] = data
+    in_ready[i] = not from_ring
+    // END-CORE
+    out_valid[i] = exit
+    out_data[i] = data
+  // BEGIN-CORE
+  }
+  // END-CORE
+}
+// END-COMPONENT
+
+// The testbench's module, with the spec's 16-bit data. T must be bound explicitly: LiveHD doesn't infer it from the
+// `[N]T` port (see toolchains/pyrope/README.md). Its Clock and Reset ports replace the minted `clock`/`reset`, so it
+// passes them on by name.
+pub mod ring_dut(clk:Clock, reset:Reset, in_valid:[N]Bool, in_dest:[N]Unsigned(bits=std.clog2(N)),
+                 in_data:[N]Unsigned(bits=16))
+    -> (in_ready:[N]Bool@[0], out_valid:[N]Bool@[0], out_data:[N]Unsigned(bits=16)@[0]) {
+  (in_ready, out_valid, out_data) = ring<Unsigned(bits=16)>(clock=clk, reset=reset, in_valid, in_dest, in_data)
+}

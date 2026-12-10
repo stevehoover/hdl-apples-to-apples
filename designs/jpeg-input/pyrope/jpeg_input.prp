@@ -1,0 +1,167 @@
+// core_jpeg's jpeg_input (../SPEC.md) in Pyrope: a state register over the input's bytes, with the segment being read
+// and its bytes left beside it, and the frame header (SOF0) as one tuple register. Typing the clock and reset inputs
+// `Clock` and `Reset` makes them the module's implicit clock and reset under their Verilog names.
+
+// BEGIN-COMPONENT
+// BEGIN-CORE
+enum State = (Idle, Markers, Length_high, Length_low, Body, Scan)  // (Idle: waiting for SOI; Scan: entropy-coded data.)
+enum Segment = (Skipped, Dqt, Dht, Sof, Sos)
+enum Mode:U2 = (Monochrome, Ycbcr444, Ycbcr420, Unsupported)
+
+type Header = (height:U16, width:U16, components:U8, y:U8, cb:U8, cr:U8, y_table:U2, cb_table:U2, cr_table:U2,
+               mode:Mode)
+comptime const cleared:Header = (height=0, width=0, components=0, y=0, cb=0, cr=0, y_table=0, cb_table=0, cr_table=0,
+                                 mode=Mode.Unsupported)
+
+// The segment a marker's code starts, if any (Skipped: SOF2, DRI, RSTn, APPn and COM).
+comb segment_of(code:U8) -> (some:Bool, seg:Segment) {
+  some = true
+  if code == 0xDB { seg = Segment.Dqt }
+  elif code == 0xC4 { seg = Segment.Dht }
+  elif code == 0xC0 { seg = Segment.Sof }
+  elif code == 0xDA { seg = Segment.Sos }
+  elif code == 0xC2 or code == 0xDD or code == 0xFE or (0xD0 <= code <= 0xD7) or code#[4..<8] == 0xE {
+    seg = Segment.Skipped
+  } else {
+    some = false
+    seg = Segment.Skipped
+  }
+}
+
+// The chroma mode of a frame's components (sampling factors: Y, Cb, Cr).
+comb mode_of(components:U8, y:U8, cb:U8, cr:U8) -> (mode:Mode) {
+  if components == 1 { mode = Mode.Monochrome }
+  elif components == 3 and cb == 0x11 and cr == 0x11 and y == 0x11 { mode = Mode.Ycbcr444 }
+  elif components == 3 and cb == 0x11 and cr == 0x11 and y == 0x22 { mode = Mode.Ycbcr420 }
+  else { mode = Mode.Unsupported }
+}
+// END-CORE
+
+pub mod jpeg_input(clk_i:Clock, rst_i:Reset, inport_valid_i:Bool, inport_data_i:[4]U8, inport_strb_i:[4]Bool,
+    inport_last_i:Bool, dqt_cfg_accept_i:Bool, dht_cfg_accept_i:Bool, data_accept_i:Bool)
+    -> (inport_accept_o:Bool@[0], img_start_o:Bool@[0], img_end_o:Bool@[0], img_width_o:U16@[0],
+        img_height_o:U16@[0], img_mode_o:U2@[0], img_dqt_table_y_o:U2@[0], img_dqt_table_cb_o:U2@[0],
+        img_dqt_table_cr_o:U2@[0], dqt_cfg_valid_o:Bool@[0], dqt_cfg_data_o:U8@[0], dqt_cfg_last_o:Bool@[0],
+        dht_cfg_valid_o:Bool@[0], dht_cfg_data_o:U8@[0], dht_cfg_last_o:Bool@[0], data_valid_o:Bool@[0],
+        data_data_o:U8@[0], data_last_o:Bool@[0]) {
+  // BEGIN-CORE
+  // The input's bytes, one per cycle (a word with last ends at its first byte), and the one before.
+  reg lane:U2 = 0
+  reg prev:U8 = 0
+  const byte:U8 = if inport_strb_i[lane] { inport_data_i[lane] } else { 0 }
+  const marker = prev == 0xFF  // byte is a marker's code.
+  const eoi = marker and byte == 0xD9
+
+  reg state:State = State.Idle
+  reg seg:Segment = Segment.Skipped
+  reg left:U16 = 0  // The segment body's bytes left.
+  reg idx:U6 = 0    // The body byte's index.
+
+  // Segment bodies are streams: DQT and DHT tables, and the scan's data (unstuffed).
+  const in_body = state == State.Body
+  const to_dqt = in_body and seg == Segment.Dqt
+  const to_dht = in_body and seg == Segment.Dht
+  const in_scan = state == State.Scan
+  const ready = (not to_dqt or dqt_cfg_accept_i) and (not to_dht or dht_cfg_accept_i)
+    and (not in_scan or data_accept_i or (marker and byte == 0))
+  const take = inport_valid_i and ready
+  inport_accept_o = ready and (lane == 3 or inport_last_i)
+  if take {
+    if inport_last_i {
+      lane = 0
+      prev = 0
+    } else {
+      wrap lane = lane + 1
+      prev = byte
+    }
+  }
+
+  const opens = segment_of(code=byte)
+  match state {
+    == State.Idle { if marker and byte == 0xD8 { state = State.Markers } }
+    == State.Markers {
+      if eoi { state = State.Idle }
+      elif marker and opens.some {
+        state = State.Length_high
+        seg = opens.seg
+      }
+    }
+    == State.Length_high { if inport_valid_i { state = State.Length_low } }
+    == State.Length_low {
+      wrap left = byte - 2  // (Only the length's low byte counts.)
+      idx = 0
+      if inport_valid_i { state = State.Body }
+    }
+    == State.Body {
+      if take {
+        wrap left = left - 1
+        wrap idx = idx + 1
+        if left <= 1 { state = if seg == Segment.Sos { State.Scan } else { State.Markers } }
+      }
+    }
+    == State.Scan { if eoi { state = State.Idle } }
+  }
+  if take and inport_last_i { state = State.Idle }
+
+  dqt_cfg_valid_o = to_dqt and inport_valid_i
+  dht_cfg_valid_o = to_dht and inport_valid_i
+  dqt_cfg_last_o = inport_last_i or left == 1
+  dht_cfg_last_o = inport_last_i or left == 1
+
+  // The scan's data is a byte behind; last comes on its own, with EOI.
+  reg held:Bool = false
+  reg held_byte:U8 = nil
+  if inport_valid_i and data_accept_i {
+    held = in_scan and not (marker and byte == 0) and not eoi
+    held_byte = byte
+  } elif not in_scan {
+    held = false
+  }
+  data_valid_o = held and inport_valid_i and not eoi
+  data_last_o = held and inport_valid_i and eoi
+
+  // The frame header: cleared at reset and at an SOF0 marker, then loaded from the segment by index.
+  reg header:Header = nil
+  if rst_i or (marker and byte == 0xC0) {
+    header = cleared
+  } elif in_body and seg == Segment.Sof {  // (Also in input gaps, as the original.)
+    match idx {
+      == 1 { header.height = byte << 8 }
+      == 2 { header.height#[0..<8] = byte }
+      == 3 { header.width = byte << 8 }
+      == 4 { header.width#[0..<8] = byte }
+      == 5 { header.components = byte }
+      == 7 { header.y = byte }
+      == 8 { header.y_table = byte#[0..<2] }
+      == 10 { header.cb = byte }
+      == 11 { header.cb_table = byte#[0..<2] }
+      == 13 { header.cr = byte }
+      == 14 { header.cr_table = byte#[0..<2] }
+      else {}
+    }
+    if take and left <= 1 and not inport_last_i {
+      header.mode = mode_of(components=header.components, y=header.y, cb=header.cb, cr=header.cr)
+    }
+  }
+
+  // An image starts at SOI and ends at EOI.
+  const soi = state == State.Idle and marker and byte == 0xD8
+  reg started:Bool = false
+  reg ended:Bool = true
+  if inport_valid_i and marker and byte == 0xDA { started = false } elif soi { started = true }
+  img_end_o = ended or (inport_valid_i and eoi)
+  if soi { ended = false } elif inport_valid_i and eoi { ended = true }
+  // END-CORE
+
+  img_start_o = started
+  img_width_o = header.width
+  img_height_o = header.height
+  img_mode_o = header.mode#[..]
+  img_dqt_table_y_o = header.y_table
+  img_dqt_table_cb_o = header.cb_table
+  img_dqt_table_cr_o = header.cr_table
+  dqt_cfg_data_o = byte
+  dht_cfg_data_o = byte
+  data_data_o = held_byte
+}
+// END-COMPONENT

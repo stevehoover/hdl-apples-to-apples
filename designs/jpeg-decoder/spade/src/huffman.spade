@@ -1,0 +1,102 @@
+// core_jpeg's jpeg_dht in the host's configuration (SUPPORT_WRITABLE_DHT = 0): the four standard Huffman tables of
+// ITU T.81 Annex K, built from the standard's own definitions (huffman), and a lookup registered for a cycle. (The
+// original's DHT configuration port only accepts and ignores DHT segments here, so it's left out: jpeg_core accepts
+// them itself.) Spade evaluates nothing but literals and operators at compile time (its $comptime system was
+// removed), so the tables are built by ordinary functions of constant arrays, whose logic simulation and synthesis
+// fold to constants: a walk through each table's codes, comparing each with the input as it goes. (Folds over short
+// arrays with a small state: Spade's fold and unfold copy arrays at every step, which built per code made 20M bits of
+// wires, minutes of synthesis.)
+
+// BEGIN-COMPONENT
+use std::array::unfold;
+
+// BEGIN-CORE
+// A walk through a table's codes in code order (T.81 Annex C), comparing each with the input: the next code's
+// width (17 when there are no more) and value, the codes of that width after it, and the match so far.
+struct Walk { width: uint<5>, code: uint<16>, left: uint<8>, found: (uint<5>, uint<8>) }
+
+// The walk's step past a code, given to `symbol`: a match if the input starts with it, and the next code (the next
+// value, or once a width's codes are used up, the next one doubled up to the next width with codes).
+fn step(w: Walk, symbol: uint<8>, input: uint<16>, counts: [uint<8>; 17], next_widths: [uint<5>; 17]) -> Walk {
+    if w.width == 17 {
+        w
+    } else {
+        let width = if w.left != 0 { w.width } else { next_widths[w.width] };
+        Walk$(
+            width,
+            code: (w.code +. 1) << zext(width -. w.width),
+            left: if w.left != 0 { w.left -. 1 } else { counts[width] -. 1 },
+            found: if input >> zext(16 -. w.width) == w.code { (w.width, symbol) } else { w.found },
+        )
+    }
+}
+
+// A Huffman table's lookup: the width and symbol of the code that `input` starts with, or (0, 0) if none. `bits`:
+// the number of codes of each width 1-16 (each width's first code is the previous width's next one, doubled). The
+// symbols in code order are HUFFVAL's, then (in the AC tables, whose listings leave out the symbols of the 16-bit
+// codes) every other run/size symbol (a run of zeros [7:4] and a coefficient's size 1-10 [3:0]) in increasing order.
+// (The codes are prefix-free, so at most one matches.)
+fn huffman<#uint L>(bits: [uint<8>; 16], huffval: [uint<8>; L], input: uint<16>) -> (uint<5>, uint<8>) {
+    let counts = [0].concat(bits);  // Per width 0-16.
+    let after: [(uint<5>, uint<5>); 17] = unfold((16, 17), fn |(width, next)| {
+        (width -. 1, if counts[width] != 0 { width } else { next })
+    });
+    let next_widths = after.reversed().map(fn |(_, next)| next);  // The next width with codes, after each.
+    let first = next_widths[0];
+    let start = Walk$(width: first, code: 0, left: counts[first] -. 1, found: (0, 0));
+    let listed = huffval.fold(start, fn |w, s| step(w, s, input, counts, next_widths));
+    let mask: uint<256> = huffval.fold(0, fn |m, s| m | (1 << zext(s)));
+    let is_listed = mask.as_bits();
+    let (all, _) = [false; 160].fold((listed, 0x01), fn |(w, s), _| (
+        if is_listed[s] { w } else { step(w, s, input, counts, next_widths) },
+        if (s & 0xf) == 10 { s +. 7 } else { s +. 1 },
+    ));
+    all.found
+}
+
+// BEGIN-STITCH
+pub entity dht(
+    clk: clock,
+    rst: bool,
+    req: Option<(uint<2>, uint<16>)>,  // A table (luminance DC, AC, chrominance DC, AC) and the scan's next 16 bits.
+) -> Option<(uint<5>, uint<8>)> {      // The result a cycle later: the code's length (0 if none matches), its symbol.
+    // END-STITCH
+    let (table, code) = req.unwrap_or_undef();
+    // The tables (T.81 K.3-K.6): BITS, then HUFFVAL, the symbols in code order (the AC tables' 16-bit codes' symbols
+    // left out).
+    let results = [
+        huffman(
+            [0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0],
+            [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b],
+            code,
+        ),
+        huffman(
+            [0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 125],
+            [
+                0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07,
+                0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xa1, 0x08, 0x23, 0x42, 0xb1, 0xc1, 0x15, 0x52, 0xd1, 0xf0,
+                0x24, 0x33, 0x62, 0x72, 0x82,
+            ],
+            code,
+        ),
+        huffman(
+            [0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0],
+            [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b],
+            code,
+        ),
+        huffman(
+            [0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 119],
+            [
+                0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71,
+                0x13, 0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xa1, 0xb1, 0xc1, 0x09, 0x23, 0x33, 0x52, 0xf0,
+                0x15, 0x62, 0x72, 0xd1, 0x0a, 0x16, 0x24, 0x34, 0xe1, 0x25, 0xf1,
+            ],
+            code,
+        ),
+    ];
+    reg(clk) valid reset(rst: false) = req.is_some();
+    reg(clk) result = if req.is_some() { results[table] } else { result };
+    if valid { Some(result) } else { None }
+    // END-CORE
+}
+// END-COMPONENT

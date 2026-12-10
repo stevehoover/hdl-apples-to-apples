@@ -1,0 +1,104 @@
+[undefined]
+mutation = "ring.ml line 47: `valid &: (pkt.dest ==:. s)` -> `vaild &: (pkt.dest ==:. s)`"
+bug_line = 47
+stage = "compiler"
+cites = "source"
+reported_line = 47
+level = 3
+message = """
+File "ring.ml", line 47, characters 15-20:
+47 |     let exit = vaild &: (pkt.dest ==:. s) in
+                    ^^^^^
+Error: Unbound value "vaild"
+Hint: Did you mean "valid"?
+"""
+note = "OCaml's type checker: exact characters, caret, and the right suggestion. (The file is cited relative to dune's build copy, as plain ring.ml.) ~1 s."
+
+[width]
+mutation = "ring.ml line 49: `(Packet.Of_signal.reg spec pkt)` -> `(Packet.Of_signal.reg spec { pkt with dest = pkt.data })` (dest forwarded from the 16-bit data)"
+bug_line = 49
+stage = "compiler"
+cites = "source"
+reported_line = 49
+level = 2
+message = """
+Uncaught exception:
+  ("attempt to assign expression to wire of different width" (wire_width 2)
+   (expression_width 16) (wire (wire (width 2) (data_in empty)))
+   (expression
+    (register (width 16) ((clock wire) (clock_edge Rising) (enable 0b1))
+Called from Dune__exe__Ring.Packet.iter2 in file "ring.ml", line 12, characters 16-20
+Called from Dune__exe__Ring.create.stop in file "ring.ml", line 49, characters 4-97
+"""
+note = "Compiles (every signal is one OCaml type, Signal.t, whatever its width); caught at elaboration, when the generator runs, by an uncaught exception. The widths (2 vs 16) are explained, but in terms of the anonymous wire and register, not the field; the location is only in the backtrace, under Base/Hardcaml frames, whose first ring.ml frame is line 12 (the Packet type's [@@deriving hardcaml]) and the next line 49. ~1 s."
+
+[syntax]
+mutation = "ring.ml line 49: the `)` closing `(Packet.Of_signal.reg spec pkt)` removed"
+bug_line = 49
+stage = "compiler"
+cites = "source"
+reported_line = 51
+level = 3
+message = """
+File "ring.ml", line 51, characters 2-4:
+51 |   in
+       ^^
+Error: Syntax error: ")" expected
+File "ring.ml", line 49, characters 41-42:
+49 |     Packet.Of_signal.assign ring_pkt.(s) (Packet.Of_signal.reg spec pkt;
+                                              ^
+  This "(" might be unmatched
+"""
+note = "Reported where the parser gave up (the `in` 2 lines below), with a second location at the unmatched `(` on the bug's line. ~1 s."
+
+[paren]
+mutation = "ring.ml line 47: the `)` closing `(pkt.dest ==:. s)` removed"
+bug_line = 47
+stage = "compiler"
+cites = "source"
+reported_line = 47
+level = 3
+message = """
+File "ring.ml", line 47, characters 41-43:
+47 |     let exit = valid &: (pkt.dest ==:. s in
+                                              ^^
+Error: Syntax error: ")" expected
+File "ring.ml", line 47, characters 24-25:
+47 |     let exit = valid &: (pkt.dest ==:. s in
+                             ^
+  This "(" might be unmatched
+"""
+note = "OCaml's parser: the missing `)` at the `in` on the same line, and a second location at the unmatched `(`. ~1 s."
+
+[multiple]
+mutation = "ring.ml line 49 (inserted): `ring_valid.(s) <== reg spec_clear valid;` after `ring_valid.(s) <== reg spec_clear (valid &: ~:exit);`"
+bug_line = 49
+stage = "compiler"
+cites = "source"
+reported_line = 49
+level = 2
+message = """
+Uncaught exception:
+  ("attempt to assign wire multiple times"
+   (already_assigned_wire (wire (width 1) (data_in register)))
+   (expression
+    (register (width 1)
+Called from Hardcaml__Signal.(<==) in file "src/signal.ml", lines 147-151, characters 6-32
+Called from Dune__exe__Ring.create.stop in file "ring.ml", line 49, characters 4-43
+"""
+note = "Compiles; caught at elaboration by an uncaught exception from `<==`. The problem is explained, but in terms of anonymous wires and registers (no signal name), and located only by the backtrace, whose first ring.ml frame (under Base and Hardcaml frames) is the duplicate line. ~1.5 s."
+
+[loop]
+mutation = "ring.ml line 48: `ring_valid.(s) <== reg spec_clear (valid &: ~:exit)` -> `ring_valid.(s) <== (valid &: ~:exit)` (the ring wire driven by the next-state value, not the register)"
+bug_line = 48
+stage = "compiler"
+cites = "source"
+reported_line = 38
+level = 1
+message = """
+File "ring.ml", line 38, characters 6-16:
+38 |   let spec_clear = Reg_spec.create ~clock:i.clock ~clear:i.clear () in  (* Only valid bits are cleared. *)
+           ^^^^^^^^^^
+Error (warning 26 [unused-var]): unused variable spec_clear.
+"""
+note = "The edit leaves `spec_clear` unused, and dune's default (dev) profile makes OCaml's unused-variable warning an error, 10 lines above the bug: a side effect, not a report of the loop. With that silenced (`_spec_clear`), it compiles and elaboration fails in Circuit.create_exn with an uncaught `(\"Combinational loop\" ((and (width 1) (arguments (or not))) (wire (width 1) (data_in and)) (or ...) ...))`: explained, but listing only anonymous nodes, and its only ring.ml backtrace frame is line 61 (the `Circuit.create_exn` call), also level 1. ~1 s."

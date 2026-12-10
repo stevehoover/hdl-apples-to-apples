@@ -1,0 +1,503 @@
+# Ibex batch 3 classifications (format: ../../SPEC.md "Classifying a bug").
+
+[bug.46]
+class = 3
+also = [1]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 1
+contexts = ["compressed instructions"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """In ibex_compressed_decoder.sv the C.ADD/C.JALR/C.EBREAK arm (funct3 100, bit 12 set) tested
+instr_i[11:7] == 0 (rd) first and took that as C.EBREAK, raising illegal_instr_o when rs2 != 0, so the HINT
+C.ADD x0, rs2 (0x9056) trapped while Spike executed it as a no-op. The fix (commit 3de95df0) nests the tests the
+other way: rs2 != 0 is C.ADD (including the rd = x0 hint), else rd selects C.EBREAK or C.JALR. A wrong priority
+between two field predicates (class 3); the code inherited from RI5CY probably followed the older RVC text, where
+those code points were reserved, before they became HINTs (hence 1 as secondary; the issue doesn't say so).
+Consistent with Encarsia's broken conditional. No property: both orders are complete and legal. Out of scope: no
+compressed instructions or illegal-instruction signaling in the RV32I design."""
+
+[bug.121]
+class = 8
+also = [10, 3]
+impact = "functional"
+found_by = "formal"
+triggers = 2
+contexts = ["debug", "misaligned load/store", "data bus errors"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = ["atomic-actions"]
+rationale = """Formal found data_addr_o and data_be_o changing while data_req_o was high and before data_gnt_i,
+violating the LSU's req/gnt protocol. Two causes, per the maintainer: the controller's DECODE state served
+debug_req_i (unique case (1'b1) with the debug arm first) without waiting for the multicycle load/store in ID,
+so the instruction was abandoned mid-request; and a misaligned access whose first half got data_err_i went on to
+present the second half's address (the LSU kept addr_last for mtval). The fixes (commit 8613e88, an LSU rewrite
+that aborts misaligned accesses when the first part fails; commit 9ef3c13, a controller rework that serves debug
+and interrupts only when !stall && !special_req) restore request stability. A bus-protocol violation (8) caused by
+debug/error coincidences (10) and the controller's priority conditions (3); Encarsia's broken conditional and
+signal mix-up describe the fix's shape, not this primary class. atomic-actions reduces it: with the request
+issued by an atomic action into a request queue, a later abort or error can't retract or alter a request already
+made, so the stability rule holds by construction; not prevented, since the abort policy is still hand-written.
+typed-validity doesn't apply (a valid request was changed, not invalid data used). Out of scope: the RV32I
+design's memories are combinational, with no req/gnt handshake, debug or bus errors."""
+
+[bug.143]
+class = 3
+also = [10]
+impact = "power"
+found_by = "review"
+triggers = 2
+contexts = ["WFI/sleep", "interrupts"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """The controller's SLEEP state woke on if (irq_i || irq || debug_req_i || ...), where irq_i was the
+raw legacy interrupt line, so any request woke the core even if disabled in mie; the maintainer clarified that
+mie (not mstatus.MIE) must qualify the wakeup. Fixed within the interrupt rework (commit 71a33e1c, PR #149): the
+legacy lines are removed and the wakeup and clock enable use irq_pending_i, computed in ibex_cs_registers from
+mip & mie. A wakeup predicate using the unqualified signal. Impact power: the spec allows WFI to resume for any
+reason, so spurious wakeups cost sleep time, not correctness. No property. Out of scope: no WFI or interrupts."""
+
+[bug.163]
+class = 3
+also = [9, 2]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 1
+contexts = []
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """Two illegal encodings executed without an exception. In ibex_decoder.sv the branch funct3 check
+(default: illegal_insn = 1) sat inside if (instr_new_i), the first cycle of the two-cycle branch, but the
+controller acts on illegal_insn when the instruction finishes, in the second cycle, when it was no longer set (so
+7d10b363, funct3 011, ran as a no-op). And the register-register ALU arm decoded only under else if (!instr[28]),
+so encodings with bit 28 set (1613ac33) skipped the illegal checks entirely. The fix (commit 5925449) moves the
+funct3 case out of the instr_new_i branch and drops the !instr[28] guard. Both are wrong guards around the
+legality checks (3), the first a decode output valid in only one cycle of a multicycle instruction (9), the
+second a missing illegal case (2). Consistent with Encarsia's broken conditional. No property: relative-timing
+concerns references across pipeline stages, not a stage's own multicycle FSM. Out of scope: no illegal-instruction
+detection or multicycle instructions in the RV32I design."""
+
+[bug.170]
+class = 3
+also = []
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 1
+contexts = []
+cross_module = false
+in_scope = true
+prevented_by = []
+reduced_by = []
+rationale = """An illegal JALR (funct3 != 0) was flagged illegal, but the decoder still asserted jump_set_o, so the
+PC was redirected to the computed target and that address saved to mepc. The decoder's if (illegal_insn) block
+cleared regfile_we, data_req, mult/div enables, jump_in_dec_o, branch_in_dec_o and csr_access_o but not
+jump_set_o; the fix (commit 04f4cd4) adds it. The kill condition omitted one of the instruction's side-effect
+enables. In scope by nature, like pilot #434: the RV32I design squashes instructions by suppressing their
+effects, and a squash that clears each enable separately can miss the redirect of a squashed JAL/JALR the same
+way. No property: the instruction is valid (it must trap), so typed-validity has no invalid data to guard, and
+clearing a hand-listed set of outputs is legal in every HDL."""
+
+[bug.275]
+class = 2
+also = []
+impact = "functional"
+found_by = "review"
+triggers = 1
+contexts = []
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """The debug spec requires dcsr, dpc, dscratch0 and dscratch1 to be inaccessible outside debug mode;
+Ibex always allowed accesses. The fix (commit 9b51b11) exports debug_mode from the controller through ID to
+ibex_cs_registers and sets illegal_csr = ~debug_mode_i for those four CSRs. An unimplemented requirement (2), not
+a misreading. Consistent with Encarsia's broken conditional (classes 2/3). No property: nothing checks that an
+access rule exists. Out of scope: no CSRs or debug mode."""
+
+[bug.290]
+class = 4
+also = [5]
+impact = "functional"
+found_by = "review"
+triggers = 1
+contexts = ["fast interrupts"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """ibex_controller.sv's priority encoder gave fast interrupts mfip_id = 5'd0..5'd14 and formed the cause
+as exc_cause_e'({1'b1, mfip_id}), so mcause (and the vectored trap address) for irq_fast_i[n] was n instead of
+16 + n, colliding with the standard interrupt causes. The fix (commit 8d3d87ae) makes mfip_id 4 bits and the
+cause {2'b11, mfip_id}. A wrong encoding constant (4), a missing bit of the representation (5). Consistent with
+Encarsia's signal mix-up. No property: {1'b1, 5-bit} has exactly the 6 bits of exc_cause_e, and the cast is
+explicit, so strict-widths sees nothing. Out of scope: no interrupts or mcause."""
+
+[bug.340]
+class = 8
+also = [3]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 2
+contexts = ["instruction bus errors"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = ["typed-validity"]
+rationale = """When instr_err_i came back with a fetch response, the random instr_rdata (here decoding as a LUI) was
+executed and written to the register file before the core took the fetch-error trap. The fix (commit f2fccaa,
+shared with #320) gates the ID stage's instr_executing (and so register writes, LSU, multiply/divide requests)
+and the multicycle FSM with ~instr_fetch_err_i, qualifies CSR access with it (valid_csr_id), and gives
+special_req priority over branch_set/jump_set in the controller, so an errored word that decodes as a jump traps
+instead. The data of an errored bus response used as an instruction (8), via enables missing the error term (3).
+Encarsia classifies the fixing PR as a signal mix-up; that fits part of the prefetch-buffer changes bundled in
+the same commit, not this mechanism. typed-validity reduces it: if the fetch response were a result/option type,
+the instruction word would be reachable only on the success branch, putting the error case in front of the
+decoder; not prevented, as the errored instruction still has to flow to ID to trap, and its enables are
+hand-gated. Out of scope: no bus errors in the RV32I design."""
+
+[bug.393]
+class = 9
+also = [6]
+impact = "functional"
+found_by = "user"
+triggers = 1
+contexts = ["debug (dcsr.ebreakm or debug mode)"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """EBREAK in debug mode or with dcsr.ebreakm set went FLUSH -> DBG_TAKEN_ID, but the FLUSH state
+asserted flush_id unconditionally, so in DBG_TAKEN_ID the instruction was gone: ebrk_insn = ebrk_insn_i &
+instr_valid_i was 0, and the jump to the debug handler never happened (OpenOCD broke). The fix (commit 7aa8715)
+keeps ID in FLUSH on that path (flush_id = 0) and flushes in DBG_TAKEN_ID/DBG_TAKEN_IF instead (also qualifying
+single-step entry with instr_valid_i). A state read one cycle after the state that cleared it (9), the ID valid
+cleared too early (6). No property: the FSM states are hand-written cycles of one controller, which
+relative-timing (stage-relative references) doesn't describe; typed-validity concerns invalid data used, not a
+valid instruction dropped. Out of scope: no debug or EBREAK."""
+
+[bug.567]
+class = 1
+also = [4]
+impact = "functional"
+found_by = "review"
+triggers = 2
+contexts = ["interrupts"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """ibex_cs_registers.sv defined mip as the requests ANDed with mie_q and used it both as the readable
+mip CSR and for the controller, so a pending but disabled interrupt read as 0, contrary to the privileged spec.
+The fix (commit 2a42c23e) makes mip the raw requests and adds irqs_o = mip & mie_q for the controller and wakeup.
+The design did what was intended and the intent contradicted the spec (1), realized by reusing one signal for two
+meanings (4); the same bug and classification as CV32E40P #227. No property. Out of scope: no CSRs or
+interrupts."""
+
+[bug.709]
+class = 2
+also = []
+impact = "functional"
+found_by = "review"
+triggers = 2
+contexts = ["compressed instructions (misaligned 32-bit fetch)", "instruction access faults"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """For an instruction access fault in the second half of a 32-bit instruction straddling a word
+boundary, mtval was set to pc_id_i (the instruction's start) rather than the faulting portion (PC + 2), as the
+privileged spec requires. The fix (commit 42aa761) computes err_plus2 in the fetch FIFO and icache, carries it
+through IF and ID, and sets csr_mtval_o = instr_fetch_err_plus2_i ? pc_id_i + 2 : pc_id_i. An unimplemented
+requirement: the information wasn't tracked at all. No property. Out of scope: no compressed or misaligned fetch,
+faults or mtval."""
+
+[bug.1094]
+class = 8
+also = [4]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 2
+contexts = ["SecureIbex (PC increment check)", "instruction bus errors"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = ["typed-validity"]
+rationale = """The SecureIbex PC-increment check in ibex_if_stage.sv expected pc_if = pc_id + (instr_is_compressed_id
+? 2 : 4), with instr_is_compressed_id derived from the fetched word even when instr_err_i made that word garbage,
+while the fetch FIFO advanced its address by its own error rule (aligned_is_compressed = ... & ~err but
+unaligned_is_compressed = ... | err); the two disagreed and the alarm fired falsely. The fix (commit 8953d82,
+with #1080 and #1095) makes the FIFO treat errored fetches as uncompressed in both cases (| err -> & ~err) and the
+check use +4 when instr_fetch_err_o. Data of an errored fetch used by the checker (8), with inconsistent error
+conventions between two modules (4). typed-validity reduces it as in #340: with the word an option/result, the
+compressed bit isn't available for an errored fetch, so the checker must choose the error case's increment
+explicitly. Out of scope: no bus errors or PC checking."""
+
+[bug.1132]
+class = 3
+also = [1]
+impact = "functional"
+found_by = "formal"
+triggers = 1
+contexts = ["performance counters"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """minstret counted instructions that trap (illegal instructions, ECALL/EBREAK, load/store access
+faults): the retire event was instr_id_done, i.e. done rather than retired. The fix (commit 62405f9) adds
+instr_perf_count_id_o = ~ebrk_insn & ~ecall_insn_dec & ~illegal_insn_dec & ~illegal_csr_insn_i &
+~instr_fetch_err_i, carries it to the WB stage and masks LSU errors there; still open because DRET outside debug
+mode and MRET in U-mode (illegal via the controller's illegal_insn_d, not illegal_insn_dec) are still counted. A
+retire predicate missing terms (3), with the ECALL/EBREAK part a spec point (1); the same as CV32E40P #533. No
+property. Out of scope: no counters or traps."""
+
+[bug.1297]
+class = 1
+also = [2]
+impact = "functional"
+found_by = "review"
+triggers = 1
+contexts = ["PMPEnable"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """The ePMP spec defines mseccfg as 64 bits with mseccfgh at 0x391 on RV32 (read-only zero here); Ibex
+had no mseccfgh, so accessing it raised illegal-instruction. The maintainer: "I had initially interpreted this as
+the high 32-bits were only implemented for RV64": a demonstrated misreading (1), leaving the CSR unimplemented
+(2). The fix (commit 357b408) adds CSR_MSECCFGH reading zero and also makes both mseccfg CSRs illegal without
+PMPEnable. No property: a missing case-arm in a CSR decode with a default is not an exhaustiveness error. Out of
+scope: no CSRs or PMP."""
+
+[bug.1368]
+class = 14
+also = [11]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 2
+contexts = ["SecureIbex (lockstep)", "reset during operation"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """ibex_lockstep.sv delays the main core's inputs (bus responses, interrupts, debug request, icache
+data) by LockstepOffset cycles in shadow_inputs_q and friends for the shadow core, in an always_ff with no reset.
+A reset in mid-run left delayed responses in the line (the clock is gated, so they were held), and after reset
+they reached the shadow core as memory responses with no pending access (NoMemResponseWithoutPendingAccess). The
+fix (commit f3b163a) adds an asynchronous reset clearing the delay registers. Missing reset (14), in the lockstep
+configuration (11). No property covers reset coverage. Out of scope: no lockstep, and the RV32I spec's reset,
+held for the pipeline's depth with the clock running, flushes unreset pipeline data."""
+
+[bug.1465]
+class = 7
+also = [6]
+impact = "functional"
+found_by = "formal"
+triggers = 3
+contexts = ["BranchPredictor"]
+cross_module = true
+in_scope = true
+prevented_by = []
+reduced_by = ["pipeline-control"]
+rationale = """No fix (open, acknowledged). From the issue and ibex_if_stage.sv at the reported commit: with the
+branch predictor, a predicted-taken branch in IF is moved into a skid buffer when ID isn't ready (instr_skid_en =
+predicted_branch & ~id_in_ready_i & ~instr_skid_valid_q), and the skid buffer has priority as IF's output. When
+an MRET in ID (or a mispredicted not-taken branch) held ID through DECODE/FLUSH, the predicted branch at PC + 4
+entered the skid buffer, and after the PC was set to the MRET target the skid entry, never cleared by the
+redirect, was issued to ID first. Later code adds ~pc_set_i to instr_skid_en, but the skid valid still survives a
+redirect while ID stalls. An incomplete squash of a wrong-path instruction held in an extra buffer (7), its valid
+not cleared on the flush (6). pipeline-control reduces it: a flush derived from declared stages clears every
+stage register, a skid buffer included, if the skid is modeled as part of the stage; not prevented, as it's an
+ad hoc register outside a standard stage. In scope by nature, like pilot #434: the RV32I design must squash every
+younger instruction held in IF/ID on a redirect. typed-validity doesn't apply: the flag itself is wrong."""
+
+[bug.1485]
+class = 13
+also = [11]
+impact = "quality"
+found_by = "lint"
+triggers = 0
+contexts = ["RegFile=RegFileFPGA"]
+cross_module = false
+in_scope = true
+prevented_by = ["single-driver"]
+reduced_by = []
+rationale = """ibex_register_file_fpga.sv initialized mem in an initial block (added by commit 169785d for
+inverted-ECC reset values) and wrote it in always_ff, which the LRM forbids (always_ff variables may not be written
+by another process); Riviera-PRO refused to compile it while the developers' tools accepted it. The fix (commit
+fccdd63) keeps the initial block and uses plain always @(posedge clk_i). An LRM restriction on multiple writer
+processes (13), with no hardware misbehavior (quality). single-driver prevents it: a second process writing the
+same variable is rejected by the designer's own compiler, and those HDLs express memory initial contents as part
+of the declaration rather than as another writer. In scope: an SV implementation of the RV32I register file
+might well be initialized in an initial block and written in always_ff the same way."""
+
+[bug.1740]
+class = 2
+also = []
+impact = "security"
+found_by = "review"
+triggers = 2
+contexts = ["PMPEnable", "Smepmp mseccfg.MML=1, RLB=0"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """Smepmp requires that with mseccfg.MML set (and RLB clear) pmpcfg writes adding an M-mode-only
+executable or locked shared executable region be ignored; Ibex accepted them ("overlooked during the original
+epmp implementation"), letting M-mode add executable regions after lockdown. The fix (commit a646737) adds
+is_mml_m_exec_cfg() and pmp_cfg_wr_suppress into pmp_cfg_we. An unimplemented requirement (2). Encarsia
+classifies the fixing PR as a signal mix-up, which this doesn't match: the condition was absent, not built from
+the wrong signal. No property. Out of scope: no PMP or CSRs."""
+
+[bug.1772]
+class = 10
+also = [9]
+impact = "functional"
+found_by = "simulation/verification"
+triggers = 2
+contexts = ["debug"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """On re-entering debug mode right after DRET because debug_req_i was asserted, dcsr.cause was recorded
+as step instead of haltreq: the controller decided to enter debug in DECODE but computed debug_cause_o in
+DBG_TAKEN_IF a cycle later from the signals then present (trigger_match_i, else debug_req_i, else STEP), and
+debug_req_i had dropped. The fix (commit f2c1d6d) computes debug_cause_d at the decision with an explicit priority
+(trigger, ebreak, haltreq, step) and registers it. The same mechanism and classification as CV32E40P #529: a
+debug-request coincidence with the cause sampled in a later cycle than the decision. No property: the read is a
+later FSM state of one controller, not a reference to another pipeline stage, so relative-timing doesn't apply.
+Out of scope: no debug."""
+
+[bug.1827]
+class = 14
+also = [9]
+impact = "security"
+found_by = "review"
+triggers = 1
+contexts = ["SecureIbex (lockstep)", "fault injection"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """ibex_top.sv gated the clock of both the main and the shadow core with the main core's core_busy_o,
+while the lockstep compares the shadow's outputs LockstepOffset cycles later; a glitch forcing core_busy_o low
+stopped the shadow core before it produced the busy value to compare, so no alert fired (the core could be put to
+sleep instead of handling an alert; a mismatch would show only after wakeup). The fix (PR #1865) hardens
+core_busy_o into a multi-bit ibex_mubi_t built from separately buffered copies, enabling the clock unless it is
+exactly IbexMuBiOff. A clock-gating enable outside the redundancy it gates (14), whose timing defeats the delayed
+comparison (9); a hardening gap with no functional failure. No property: the delay and the gate are deliberate
+and well-typed. Out of scope: no lockstep or clock gating."""
+
+[bug.2030]
+class = 5
+also = [11]
+impact = "quality"
+found_by = "user"
+triggers = 1
+contexts = ["RV32E", "RegFile=RegFileFF"]
+cross_module = false
+in_scope = false
+prevented_by = []
+reduced_by = ["strict-widths", "two-state"]
+rationale = """No specific fix: the index notes say the change came as a lint fix inside the CHERIoT register-file
+commit 7015eb6. From the issue and that diff: with RV32E, ibex_register_file_ff.sv has 16 entries but read them
+with the full 5-bit address (rdata_b_o = rf_reg[raddr_b_i]); instructions whose rs2 field has bit 4 set without
+reading rs2 (e.g. lw a0, 16(sp), whose immediate supplies those bits) read out of range, giving X that tripped
+IbexDataReqPayloadX. The latch register file already sliced raddr[ADDR_WIDTH-1:0], and the fix does the same.
+An out-of-range index (5) in one configuration (11); no architectural effect, since real reads of x16-x31 are
+illegal in RV32E, so quality. strict-widths reduces it where the index type must match the array's address width
+(a 5-bit index into a 16-entry array would be an error, forcing the slice); not every strict-width HDL checks
+indices. two-state reduces it: without X, the unused out-of-range read yields some defined value and nothing
+fails, though the index is still wrong. Out of scope: the RV32I register file has 32 entries."""
+
+[bug.2178]
+class = 4
+also = [11]
+impact = "functional"
+found_by = "review"
+triggers = 1
+contexts = ["RV32E"]
+cross_module = false
+in_scope = true
+prevented_by = []
+reduced_by = []
+rationale = """No specific fix: the index notes say the rf_ren-based check came with the CHERIoT port (commit
+506eb31), which isn't specific to this bug. From the issue and ibex_decoder.sv: the RV32E register check was
+illegal_reg_rv32e = (rf_raddr_a_o[4] & (alu_op_a_mux_sel_o == OP_A_REG_A)) | (rf_raddr_b_o[4] &
+(alu_op_b_mux_sel_o == OP_B_REG_B)) | ..., deriving "reads rs2" from the ALU operand-B select; stores use OP_B_IMM
+(the address immediate) but read rs2 as store data, so a store of x16-x31 didn't trap. The current decoder checks
+the register-file read enables instead. A proxy signal used for "reads this register" (4), in RV32E (11). In
+scope by nature, as CV32E40P #870 and pilot #722: the RV32I load-use stall must count a store's rs2, and deriving
+reads from ALU operand selects misses it the same way. No property: both signals are well-typed and the check is
+a hand-written description of which registers an instruction reads."""
+
+[bug.2193]
+class = 7
+also = [3]
+impact = "security"
+found_by = "formal"
+triggers = 2
+contexts = ["PMPEnable", "mseccfg.RLB=1"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """ibex_id_stage.sv flushed the pipeline after PMP CSR modifications only for CSR_OP_WRITE and
+CSR_OP_SET (the list came from mstatus/mie, for which clears are safe; PMP was added by commit 46404cf), so after
+a csrrc removing execute permission the instruction already in IF, PMP-checked under the old configuration,
+executed. The fix (PR #2214) flushes on write, set and clear of all CSRs except mscratch and mepc (and takes
+csr_addr from the instruction, a refactor). A hazard between a CSR write and a younger instruction's check done at
+fetch (7), via a flush predicate missing a term (3), as CV32E40P #174. Security: one instruction can bypass a PMP
+execute restriction (needs RLB to alter M-mode-relevant regions, per the maintainer). No property: no listed
+pipeline-control mechanism derives hazards on state that fetch reads as a side input. Out of scope: no CSRs or
+PMP."""
+
+[bug.2252]
+class = 7
+also = [6]
+impact = "functional"
+found_by = "formal"
+triggers = 2
+contexts = ["WritebackStage", "performance counters"]
+cross_module = true
+in_scope = true
+prevented_by = []
+reduced_by = ["typed-validity"]
+rationale = """With the writeback stage, a minstret read in ID adds the speculative retire count of the instruction
+in WB (perf_instr_ret_wb_spec_o) so it sees its predecessor; that was wb_count_q alone, not qualified by
+wb_valid_q, so after a flush left WB empty, the stale flag of the departed instruction still counted and the read
+was one too high. A second commit excluded writes to minstret/minstreth from the count (the writing instruction
+incremented the value it had just written). The fix (PR #2446): perf_instr_ret_wb_spec_o = wb_count_q &
+wb_valid_q, and ~minstret_write in instr_perf_count_id_o. A bypass from a later stage that uses an empty stage's
+data (7), with a counter updated after its own write (6). typed-validity reduces it: with WB's contents an
+option type, wb_count_q is reachable only through wb_valid_q. In scope by nature: the RV32I design forwards from
+WB, and forwarding from a bubble or squashed instruction's stale rd/write-enable is the same mistake."""
+
+[bug.2539]
+class = 10
+also = [11, 14]
+impact = "functional"
+found_by = "user"
+triggers = 2
+contexts = ["SecureIbex (lockstep)", "RegFile=RegFileFPGA", "reset during operation"]
+cross_module = true
+in_scope = false
+prevented_by = []
+reduced_by = []
+rationale = """No fix (open; maintainers plan to document that lockstep requires the FF register file). From the
+issue and the code it cites: since PR #2364 split the register file's data and ECC, the main core writes the
+data and the shadow core writes the 7-bit ECC LockstepOffset cycles later; the FPGA (LUTRAM) register file is
+not reset, so a reset in between (e.g. a debug-module reset) drops the shadow's pending write (the WB stage
+resets) while the main data stays, leaving data and ECC inconsistent until rewritten, and a later read raises a
+fatal ECC alert (OpenTitan debug ROM flows). A reset coinciding with a split register write (10), in one
+configuration pair (11), involving unreset storage (14). No property: the delayed duplicate write is deliberate,
+and no listed property relates reset to multi-cycle updates. Out of scope: no lockstep, ECC or mid-run reset."""

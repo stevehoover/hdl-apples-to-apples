@@ -1,0 +1,227 @@
+name = "Bluespec (BSV)"
+# Variants that are languages in their own right: BSV is Bluespec SystemVerilog; @classic is the Haskell-like syntax.
+variant_names = { classic = "Bluespec Classic (BH)" }
+kind = "standalone"
+paradigms = ["rules"]
+replication = ["host-loop", "higher-order"]
+links = { home = "https://github.com/B-Lang-org", repo = "https://github.com/B-Lang-org/bsc" }
+
+[features.payload-generic]
+level = 1
+how = "interface Ring#(numeric type n, type t); module mkRing(Ring#(n, t)) provisos (Bits#(t, tSz))"
+note = """A type parameter on the interface and module, with the Bits proviso stated (bsc requires it and suggests \
+it when missing). A (* synthesize *) boundary must be monomorphic, so a wrapper instantiates Ring#(4, Bit#(16)). \
+Same netlist as the base."""
+evidence = "designs/ring/bluespec@generic/Ring.bsv"
+
+[features.timing-abstraction]
+level = 1
+how = "mkFIFO, mkPipelineFIFO, mkBypassFIFO; StmtFSM (seq ... endseq)"
+note = """Each rule fires in one cycle; pipelines are rules connected by library FIFOs, so stage placement is manual. \
+StmtFSM builds FSMs from sequential statements, but each statement's cycle is still explicit."""
+evidence = "https://github.com/B-Lang-org/bsc/tree/main/doc/libraries_ref_guide"
+
+[features.flow-control]
+level = 2
+how = "method Action put(Packet p) if (!ringValid[up(i)]);  // becomes RDY_put/EN_put"
+note = """Implicit conditions on methods and rules are compiled into ready/enable handshakes and firing logic: \
+in_ready and out_valid are derived, not written."""
+evidence = "designs/ring/bluespec/Ring.bsv"
+
+[features.declarations]
+level = 1
+how = "Vector#(n, Reg#(Bool)) ringValid <- replicateM(mkReg(False));"
+note = """Variables and state are declared with their types where instantiated/defined. `let` infers types, but \
+idiomatic BSV (and this ring) writes them, so the lower level."""
+evidence = "designs/ring/bluespec/Ring.bsv"
+
+[features.metaprogramming]
+level = 1
+how = "Integer, for loops, genWith, recursion, typeclasses (static elaboration)"
+note = """A typed, Haskell-like static-elaboration language within BSV (higher-order functions, Integer/String, \
+numeric types); it even has elaboration-time file I/O (openFile, hPutStr), but isn't a general-purpose host language."""
+evidence = "https://github.com/B-Lang-org/bsc/tree/main/doc/BSV_ref_guide"
+
+[features.type-safety]
+level = 2
+how = "truncate, zeroExtend, signExtend, pack/unpack"
+note = "No implicit extension or truncation (the reference guide's \"Proviso checking and bit-width constraints\")."
+evidence = "https://github.com/B-Lang-org/bsc/tree/main/doc/BSV_ref_guide"
+
+[features.implicit-clock]
+level = 1
+how = "mkReg(False); clocked_by / reset_by to override"
+note = "Modules have a default clock and reset (CLK, RST_N, active low) that instances and registers inherit."
+evidence = "designs/ring/bluespec/Ring.bsv"
+
+[features.clock-gating]
+level = 1
+how = "mkRegU(clocked_by gate.new_clk); mkGatedClockFromCC (setGateCond); import \"BVI\" with output_clock, ancestor"
+note = """Clocks are first-class values (an oscillator and a gate): the Clocks library makes gated clocks in the current \
+clock's family, whose registers rules can use without synchronizers, and rules on a gated clock fire only while it's \
+on. mkGatedClock's condition is registered (it applies the cycle after setGateCond), too late for the ring, so the \
+variant imports a clock-gate cell as a same-family Clock. Nothing is derived automatically."""
+evidence = "designs/ring/bluespec@low-power/Ring.bsv"
+
+[features.native-sim]
+level = 2
+how = "bsc -sim; Bluesim"
+note = "Bluesim simulates compiled BSV directly (cycle-based, with BSV testbenches); Verilog output can also be simulated."
+evidence = "https://github.com/B-Lang-org/bsc/tree/main/doc/user_guide"
+
+[learning]
+base = "SystemVerilog"
+base_relation = "imitates"
+vocabulary = { base = 43, new = 80 }
+grammar = { base = 21, new = 17 }
+grammar_items = [
+  "parameterized types: Type#(args) (Reg#(Bool), Vector#(n, t), UInt#(TLog#(n))), and typedefs with numeric type parameters",
+  "module definition: module mkX(Ifc); ... endmodule",
+  "provisos clauses: provisos (Bits#(t, sz))",
+  "instantiation with <-: Reg#(Bool) r <- mkReg(False); (and binding an ActionValue's result)",
+  "interface declarations: interface I; method declarations and subinterfaces; endinterface",
+  "method definitions: method T m(args) if (cond); ... endmethod, with implicit conditions",
+  "interface expressions and definitions: (interface Put; ... endinterface), interface in = e;",
+  "rule definitions: rule name (guard); ... endrule",
+  "action ... endaction and actionvalue ... endactionvalue blocks",
+  "tagged unions: typedef union tagged { ... }, and tagged constructors (tagged Valid x)",
+  "pattern matching: e matches tagged Valid .x, case (e) matches, with &&& guards",
+  "struct expressions: T {f: v, ...}",
+  "deriving clauses: deriving (Bits, Eq)",
+  "let bindings with type inference: let x = e;",
+  "expression bodies for functions and methods: function T f(args) = e; method T m = e;",
+  "case expressions: case (x) v: e; default: e; endcase as a value",
+  "attributes: (* synthesize *)",
+]
+concepts = { base = [
+  "elaboration: parameters and elaboration-time loops, unrolled into hardware",
+  "packed bit layout of structs and vectors (here via deriving (Bits) and pack/unpack)",
+], new = [
+  "guarded atomic rules, scheduled by the compiler (conflicts, urgency, firing at most once per cycle)",
+  "methods with implicit conditions, compiled into RDY/EN handshakes",
+  "state as module instances with method interfaces (Reg, RWire, FIFO), instantiated monadically (<-)",
+  "intra-cycle communication through wires (RWire, Wire, bypass FIFOs) and the schedule order of methods and rules",
+  "static elaboration as a functional language (Integer, loops, recursion, higher-order functions, Vector)",
+  "a Haskell-style type system: polymorphism, numeric types (TLog#(n)), typeclasses, provisos, deriving (Bits), pack/unpack",
+  "effect types (Action, ActionValue) and Maybe/tagged unions",
+  "clocks and resets as values: an implicit default domain, clocked_by/reset_by, clock families",
+] }
+days_scratch = 20
+days_base = 12
+note = """The rules-and-methods model dominates (scheduling, implicit conditions, intra-cycle wires), with \
+provisos for polymorphism. From SystemVerilog about 12 days: BSV borrows its look and keywords, but its semantics \
+are Haskell's, so fluency carries over mostly as syntax. From scratch about 20: the type system and functional \
+elaboration are new too, on top of a first HDL's simulation and debugging. Reference guides and errors are good."""
+counting = """Method: as for SystemVerilog (toolchains/systemverilog/features.toml). bsc reserves its 221 \
+SystemVerilog 3.1a keywords plus 32 of its own (253, in bsc's SystemVerilogKeywords.lhs). base: SystemVerilog's, \
+used with much the same meaning; new: Bluespec's own, plus SystemVerilog words and forms with new meanings \
+(module, interface: monadic modules and method interfaces; tagged, matches: in SystemVerilog 3.1a, but unused in \
+SystemVerilog designs; # for type parameters). vocabulary base (43): 19 reserved words (package endpackage import \
+typedef struct enum union type function endfunction if else case endcase default for begin end return), 22 \
+operators (= + - * / % << >> < <= > >= == != && || ! & | ^ ~ ?:; <= writes a register, a method call), 2 \
+punctuation (. members and method calls, :: package scope); new (80): 18 reserved words (module endmodule \
+interface endinterface method endmethod rule endrule action endaction actionvalue endactionvalue let deriving \
+provisos tagged matches numeric), 6 punctuation (# type parameters, <- instantiation, &&& pattern guards, (* *) \
+attributes, ? don't-care, . pattern variables), 56 Prelude and library names (types Bit UInt Int Bool Integer \
+Maybe Vector Reg RWire Wire FIFO Get Put RegFile PulseWire Action ActionValue; typeclasses Bits Eq; constructors \
+mkReg mkRegU mkRWire mkDWire mkFIFO mkRegFile mkPulseWire; methods wset wget enq deq first get put sub upd send; \
+functions valueOf pack unpack truncate zeroExtend signExtend fromInteger TLog isValid validValue fromMaybe \
+replicate replicateM map genWith; values Valid Invalid True False; the synthesize attribute). grammar base (21): \
+package definition; import; typedef struct; typedef enum (with values); function definition; variable declarations \
+(T x = e;); assignment (=); register write (<=, in SystemVerilog's nonblocking form); if/else statement; case \
+statement; for loop (elaboration-time); begin/end scoping; binary infix operators; unary operators; c ? a : b; \
+concatenation; selects ([i], [m:n]); calls; integer literals (3'b101); dotted names; scoped names (Pkg::*). \
+grammar new (17): grammar_items. Not counted: typeclass/instance declarations, StmtFSM (seq/par), \
+clocked_by/reset_by (multiple clocks), the scheduling attributes (fire_when_enabled, always_ready, always_enabled, \
+...), and less common library names (mkBypassWire, signedLT, signedShiftRight, ...). Bluespec Classic (BH, bsc's \
+other syntax; @classic) has Haskell's syntax and 36 reserved words (bsc's Lex.hs), so for a Haskell user only the \
+rule semantics are new."""
+sources = [
+  "https://github.com/B-Lang-org/bsc/blob/main/src/comp/SystemVerilogKeywords.lhs",
+  "https://github.com/B-Lang-org/bsc/blob/main/src/comp/Lex.hs",
+  "https://github.com/B-Lang-org/bsc/tree/main/doc/BSV_ref_guide",
+  "https://github.com/B-Lang-org/bsc/tree/main/doc/BH_ref_guide",
+]
+
+[ecosystem]
+# Line counts: non-blank, non-comment lines of mkRing4x16.v (the ring, before ring_dut wrapped it) / mkRiscv.v from
+# bsc 2026.07.1.
+codegen = [
+  { option = "-remove-dollar", effect = "Replaces $ in generated names (ring_ringPkt_0$D_IN) with _ (44 lines of the ring's output have such names)", used = false },
+  { option = "-keep-fires", effect = "Keeps CAN_FIRE_/WILL_FIRE_ scheduling signals for debug (ring 184 to 204 lines, RISC-V 434 to 463)", used = false },
+  { option = "-keep-inlined-boundaries", effect = "Keeps inlined registers' and wires' boundary signals (ring 184 to 200 lines)", used = false },
+  { option = "-opt-undetermined-vals, -unspecified-to X|0|1|Z|A", effect = "Don't-care values: by default filled with an alternating 'A' pattern (0xAAAA...); X leaves them to synthesis", used = false },
+  { option = "-remove-unused-modules, -remove-false-rules, -remove-empty-rules, -remove-starved-rules", effect = "Drops unconnected submodules and rules that can never fire", used = false },
+  { option = "-show-schedule, -show-method-conf, -show-method-bvi", effect = "Schedule and method-conflict information (-show-method-conf/-bvi as comments in the Verilog)", used = false },
+  { option = "-v95", effect = "Strict Verilog-95 output", used = false },
+  { option = "-reset-prefix NAME", effect = "Names the generated reset port (default RST_N)", used = false },
+  { option = "-verilog-filter CMD", effect = "Post-processes the generated Verilog with a command", used = false },
+]
+codegen_note = """A user producing Verilog for downstream tools would normally add -remove-dollar (some tools and scripts \
+mishandle $ in names) and keep -keep-fires for debug builds only; -opt-undetermined-vals -unspecified-to X is the \
+usual suggestion for letting synthesis exploit don't-cares. For fair generated-code metrics, keep the defaults (as \
+used): -remove-dollar is cosmetic, and in a quick generic Yosys synthesis of the RISC-V core (synth; abc to \
+AND/OR/XOR/MUX) -opt-undetermined-vals -unspecified-to X gave more cells (8,215) than the default (7,587; \
+-unspecified-to 0 gave the same 7,587), so it wouldn't flatter Bluespec. A sky130 run of it would settle the \
+question."""
+
+[ecosystem.source-mapping]
+level = 0
+how = "Comments name methods, rules and registers (// rule RL_..., // register ...), with a port table; no file:line"
+note = "The generated Verilog carries no source locations, so tools' messages point to the Verilog only."
+evidence = "build/ring/bluespec/gen/ring_dut.v; build/riscv/bluespec/gen/mkRiscv.v"
+
+[ecosystem.debug]
+level = 2
+how = "BDW (BSC Development Workstation) with GTKWave: signals shown as BSV types (enums, structs, tagged unions), signal sets per rule, method or instance; Bluesim; -keep-fires"
+note = """Source-level through BDW, which is released with bsc but barely developed (2 commits in the last year; Tcl/Tk). \
+In the Verilog itself, registers and methods keep their names but combinational logic is inlined: 27-33% of the \
+core's names survive (RESULTS.md, ANALYSIS.md)."""
+evidence = "https://github.com/B-Lang-org/bdw; designs/riscv/RESULTS.md; ANALYSIS.md"
+
+[ecosystem.verification]
+level = 2
+how = "BSV testbenches (StmtFSM, $display), Bluesim; Assert library (staticAssert, dynamicAssert, continuousAssert; checked with -check-assert) and OVLAssertions"
+note = """Testbenches and in-design assertions from the language's own libraries and simulator; no formal or coverage \
+of its own (the compiler's scheduling analysis catches rule conflicts statically)."""
+evidence = "https://github.com/B-Lang-org/bsc/tree/main/doc/libraries_ref_guide; tools/bsc/doc/bsc_libraries_ref_guide.pdf"
+
+[ecosystem.editor]
+level = 3
+how = "BDW (schedule analysis, module, package and type browsers, jump to source in Emacs/Vim, waveform viewer link); highlighting for VS Code, Vim, Emacs; community LSP (Blues, runtimetantrum.blues-lsp)"
+note = """BDW is an IDE with design-aware views (schedules, hierarchy, types), though dated and barely maintained; \
+editor support is otherwise highlighting plus one small community language server (175 installs)."""
+evidence = "https://github.com/B-Lang-org/bdw; https://marketplace.visualstudio.com/items?itemName=runtimetantrum.blues-lsp; https://marketplace.visualstudio.com/items?itemName=raamakrishnan.bluespec-system-verilog"
+
+[ecosystem.errors]
+level = 2
+how = "file, line, column and an error code with an explanation; type errors give expected and inferred types; proviso errors list the provisos needed; scheduling warnings name the conflicting rules"
+note = """Tried here: a 4-bit register written from an 8-bit one gives T0020 with "Expected type: Bit#(4), Inferred type: \
+Bit#(8)"; G0117 explains that one rule shadows another's write and how to silence it. Type-class (proviso) errors \
+can still be hard to read for newcomers."""
+evidence = "toolchains/bluespec/README.md"
+
+[ecosystem.libraries]
+level = 2
+how = "bsc libraries (FIFOs, BRAM, RegFile, Vector, Clocks, Arbiter, GetPut/ClientServer, FixedPoint, FloatingPoint, ...); bsc-contrib (AMBA AXI/AHB fabrics); Flute, Piccolo, Toooba and CHERI RISC-V cores; Connectal"
+note = """A rich standard library and processors up to out-of-order (Toooba), though several of the open-source cores \
+and frameworks have seen little recent activity."""
+evidence = "https://github.com/B-Lang-org/bsc-contrib; https://github.com/bluespec/Flute; https://github.com/bluespec/Toooba; https://github.com/CTSRD-CHERI/Toooba; https://github.com/cambridgehackers/connectal"
+
+[ecosystem.docs]
+level = 2
+how = "BSV and BH reference guides, libraries reference and user guide (shipped with each release); Nikhil's Learn_Bluespec_and_RISCV_Design textbook (2026) and tutorials (ICFP 2020, RISC-V Summit 2025)"
+note = "Current reference manuals plus a textbook, tutorials and worked RISC-V examples."
+evidence = "https://github.com/B-Lang-org/bsc/tree/main/doc; https://github.com/rsnikhil/Learn_Bluespec_and_RISCV_Design; https://github.com/rsnikhil/ICFP2020_Bluespec_Tutorial"
+
+[ecosystem.maintenance]
+level = 1
+how = "bsc: 2 releases in the last year (2026.01, 2026.07.1), 211 commits by 13 authors (63% by one maintainer); 1,153 stars"
+note = "Steadily maintained by a small team since open-sourcing in 2020, with infrequent releases."
+evidence = "https://github.com/B-Lang-org/bsc/releases; https://github.com/B-Lang-org/bsc/graphs/contributors"
+
+[ecosystem.generated-code]
+level = 1
+how = "A module per synthesized BSV module: methods as EN_/RDY_ ports, a reg plus $D_IN/$EN wires per register, structs as positional slices, compiler-named intermediates; BSC's library RegFile.v alongside"
+note = "Register and method names survive (ring_ringValid_0; the riscv's pc, id, ex, mem, wb) and expressions keep the source's operators, but let-bound locals are inlined and repeated or given compiler names (`IF_mem_BIT_80_AND_NOT_mem_BIT_69_4_AND_NOT_ex__ETC___d132`, `a__h1324`), and struct fields are slices (`ex[156:150] == 7'd103`). It needs BSC's Verilog library (RegFile.v) and the `BSV_ macros; -remove-dollar is cosmetic and -keep-fires only adds rule signals. Compact (3.6-4.3x source tokens) yet level 1: size understates how hard it is to read."
+evidence = "build/ring/bluespec/gen/ring_dut.v, build/riscv/bluespec/gen/mkRiscv.v, build/riscv/bluespec/gen/RegFile.v"

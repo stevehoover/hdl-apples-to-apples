@@ -1,0 +1,96 @@
+# Compiler: bsc 2026.07.1 (`bsc -verilog -u`, as toolchains/bluespec/build.sh runs it; ~0.5 s).
+
+[undefined]
+mutation = "Ring.bsv line 24: `ringValid[up(i)] ? ...` -> `ringVaild[up(i)] ? ...` (in `here`, which each stop's logic reads)"
+bug_line = 24
+stage = "compiler"
+cites = "source"
+reported_line = 24
+level = 3
+message = """
+Error: "/tmp/diag/bluespec/undefined/src/Ring.bsv", line 24, column 53: (T0004)
+  Unbound variable `ringVaild'
+"""
+note = "Exact location and name; no did-you-mean suggestion and no source excerpt. Single error."
+
+[width]
+mutation = "Ring.bsv line 30: `ringPkt[i] <= validValue(here(i));` -> `ringPkt[i] <= Packet {dest: validValue(here(i)).data, data: validValue(here(i)).data};` (the forwarded packet's dest from the data)"
+bug_line = 30
+stage = "compiler"
+cites = "source"
+reported_line = 30
+level = 3
+message = """
+Error: "/tmp/diag/bluespec/width/src/Ring.bsv", line 30, column 38: (T0020)
+  Type error at:
+    (validValue(here(i))).data
+  Expected type:
+    UInt#(TLog#(n))
+  Inferred type:
+    Bit#(w)
+"""
+note = "(Blank lines between the parts trimmed.) Illegal by design (no implicit width or type conversion). The core copies packets whole, so this writes the struct out; a one-token mistype, `ringPkt[i] <= validValue(here(i)).data;`, is caught the same way (T0020 at 30:24, expected `Ring::Packet#(n, w)`, inferred `Bit#(w)`). Types are in source terms (numeric type parameters, not 2 vs 16)."
+
+[syntax]
+mutation = "Ring.bsv line 31: the for loop's `end` (in rule advance) removed"
+bug_line = 31
+stage = "compiler"
+cites = "source"
+reported_line = 31       # In the mutated file: `endrule`, where the `end` was.
+level = 3
+message = """
+Error: "/tmp/diag/bluespec/syntax/src/Ring.bsv", line 31, column 4: (P0005)
+  Unexpected BSV 3.8 keyword `endrule'; expected attributes or V2K keyword
+  `end'
+"""
+note = "Says `end` is expected, at the right line. Single error, instant (parse stage)."
+
+[paren]
+mutation = "Ring.bsv line 22: `function Integer up(Integer i) = (i + valueOf(n) - 1) % valueOf(n);` -> `... = (i + valueOf(n) - 1 % valueOf(n);` (the closing `)` deleted)"
+bug_line = 22
+stage = "compiler"
+cites = "source"
+reported_line = 22
+level = 3
+message = """
+Error: "/tmp/diag2/bluespec/paren/src/Ring.bsv", line 22, column 69: (P0005)
+  Unexpected `;'; expected operator, SV 3.1a keyword `matches', `&&&', `?', or
+  `)'
+"""
+note = "At the `;`, listing `)` among the expected tokens (with some noise). Single error, instant (parse stage)."
+
+[multiple]
+mutation = "Ring.bsv line 29: `ringValid[i] <= isValid(here(i)) && !exits(i);` duplicated and edited, as line 30: `ringValid[i] <= isValid(here(i));`"
+bug_line = 30
+stage = "compiler"
+cites = "source"
+reported_line = 27       # `rule advance;`
+level = 2
+message = """
+Error: "/tmp/diag2/bluespec/multiple/src/Ring.bsv", line 27, column 9: (G0004)
+  Rule `RL_ring_advance' uses methods that conflict in parallel:
+    ring_ringValid_0.write(...)
+  and
+    ring_ringValid_0.write(...)
+  For the complete expressions use the flag `-show-range-conflict'.
+"""
+note = "Illegal by design: a rule's actions are simultaneous, so two writes to a register in one rule conflict (no last-assignment-wins). Explained in scheduling terms, located at the rule (3 lines above the bug), naming the register (by its elaborated instance name) but not the writes' lines. One error per register (4); `-show-range-conflict` prints the two written expressions, elaborated, still without lines."
+
+[loop]
+mutation = "Ring.bsv line 24: in `here`, `tagged Valid ringPkt[up(i)]` -> `tagged Valid validValue(here(up(i)))` (the upstream stop's current packet instead of its register)"
+bug_line = 24
+stage = "compiler"
+cites = "other"
+reported_line = 27       # In the elaboration context (rule advance); the warning itself is located in Prelude.bs.
+level = 1
+message = """
+Warning: "Prelude.bs", line 3024, column 0: (G0024)
+  The function unfolding steps interval has been exceeded when unfolding
+  `isStaticValue'. The current number of steps is 100000. Next warning at
+  200000 steps. Elaboration terminates at 1000000 steps.
+  During elaboration of the body of rule `advance' at
+  "/tmp/diag2/bluespec/loop/src/Ring.bsv", line 27, column 9.
+  During elaboration of `ring' at "/tmp/diag2/bluespec/loop/src/Ring.bsv",
+  line 49, column 17.
+"""
+note = "`here` is an elaboration-time function, so reading the upstream stop's current packet makes it recurse around the ring without end: bsc's static elaboration doesn't terminate. Two such warnings, then after ~5 s `bsc: Stack space overflow: current size 33616 bytes.` (exit status 2), with no error naming the loop or line 24. Making the packet registers wires instead (line 19, `replicateM(mkRegU)` -> `replicateM(mkDWire(?))`) gets a real diagnosis: G0032 'A cycle was detected in the design prior to scheduling. It is likely that an action in this module uses circular logic.', listing the wset/wget path around the four stops, but located at mkRing4x16 (line 48; level 2)."

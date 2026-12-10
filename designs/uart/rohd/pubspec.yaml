@@ -1,0 +1,7 @@
+name: uart
+publish_to: none
+environment:
+  sdk: ^3.6.0
+dependencies:
+  rohd: 0.7.6
+  rohd_hcl: 0.3.5

@@ -1,0 +1,76 @@
+[undefined]
+mutation = "Ring.scala line 32: `val exits = valid && dest == i` -> `val exits = vaild && dest == i`"
+bug_line = 32
+stage = "compiler"
+cites = "source"
+reported_line = 32
+level = 3
+message = """
+-- [E006] Not Found Error: /tmp/diag/dfhdl/undefined/src/Ring.scala:32:16 ------
+32 |    val exits = vaild && dest == i
+   |                ^^^^^
+   |                Not found: vaild - did you mean valid?
+"""
+note = "Scala 3's compiler (via scala-cli), ~8 s; then scala-cli's own `Error: Could not find or load main class Ring`."
+
+[width]
+mutation = "Ring.scala line 36: `ring_dest(i).din := dest` -> `ring_dest(i).din := data` (Bits(W) into UInt.until(N))"
+bug_line = 36
+stage = "lint"
+cites = "generated"
+level = 1
+message = """
+%Warning-USERFATAL: /tmp/diag/dfhdl/width/out/gen/Ring.sv:38:5: Design parameter violation found. Expected: clog2(N) >= W
+                                                              : ... note: In instance 'ring_dut.ring'
+   38 |     $fatal(1, "Design parameter violation found. Expected: clog2(N) >= W");
+      |     ^~~~~~
+"""
+note = "Surprising: DFHDL compiles, elaborates and commits without a word. Because N and W are design parameters (`<> CONST`), it turns the width check into a constraint, `clog2(N) >= W`, emitted as a generate-time `$fatal` in Ring.sv (with a cast, `$clog2(N)'(data_0)`, at the assignment), although elaboration had the concrete N = 4, W = 16 that violate it. Not legal truncation in DFHDL's semantics, just deferred. Verilator reports the $fatal (an error without -Wno-fatal), at the constraint rather than the assignment, citing neither Ring.scala nor line 36; the message names the parameters, not the signals. ~13 s."
+
+[syntax]
+mutation = "Ring.scala line 33: `in_ready(i) := !ring_valid(up)` -> `... := !ring_valid(up` (closing paren removed)"
+bug_line = 33
+stage = "compiler"
+cites = "source"
+reported_line = 35
+level = 3
+message = """
+-- [E040] Syntax Error: /tmp/diag/dfhdl/syntax/src/Ring.scala:35:4 -------------
+35 |    val payload = new noReset.RTRegion:
+   |    ^^^
+   |    ')' expected, but 'val' found
+"""
+note = "Two lines below the bug (line 34 is swallowed into the unclosed argument list). Followed by a cascade of 6 spurious type errors at lines 21-33 (`value init is not a member of Bit X Int`, `value apply is not a member of UInt[Int] X Int`, ...) and an infix warning, which misleadingly look like DFHDL API misuse. ~9 s."
+
+[paren]
+mutation = "Ring.scala line 32: `val exits = valid && dest == i` -> `val exits = valid && (dest == i` (parentheses added, closing one removed)"
+bug_line = 32
+stage = "compiler"
+cites = "source"
+reported_line = 35
+level = 2
+message = """
+-- [E040] Syntax Error: /tmp/diag2/dfhdl/paren/src/Ring.scala:35:4 -------------
+35 |    val payload = new noReset.RTRegion:
+   |    ^^^
+   |    ')' expected, but 'val' found
+"""
+note = "Explained, but three lines below the bug (lines 33-34 are swallowed into the unclosed parentheses), as for `syntax`. Followed by the same cascade of 5 spurious type errors at lines 21-31 (`value init is not a member of Bit X Int`, `value apply is not a member of UInt[Int] X Int`, ...) and an infix warning, then scala-cli's `Could not find or load main class Ring`. ~9 s."
+
+[multiple]
+mutation = "Ring.scala line 34 (inserted): `in_ready(i) := !ring_valid(up)` duplicated and edited to `in_ready(i) := !in_valid(i)`"
+bug_line = 34
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "Legal by DFHDL's semantics: in the RT domain, `:=` assignments are ordered like blocking assignments, and the last wins. DFHDL emits both into the always_comb (`in_ready[0] = ~ring_valid[3];` then `in_ready[0] = ~in_valid[0];`); Verilator -Wall reports nothing new (1 warning, the adapter's DECLFILENAME, as unmutated) and Yosys's check passes. ~14 s."
+
+[loop]
+mutation = "Ring.scala line 29: `val valid = ring_valid(up) || in_valid(i)` -> `val valid = ring_valid(up).din || in_valid(i)` (the upstream stop's next-state value instead of its register)"
+bug_line = 29
+stage = "none"
+cites = "none"
+level = 0
+message = ""
+note = "Surprising: no loop results. DFHDL accepts reading a register's `.din`, and its RT domain is ordered: `.din` reads the value assigned so far, defaulting to the register's current value. It emits `ring_valid_din = ring_valid;` at the top of one always_comb and the stops in order, so stop 0 reads `ring_valid_din[3]` before stop 3 assigns it (getting the register), while stops 1-3 read the upstream's freshly computed next state: a combinational chain through three stops, not a loop. Functionally wrong, but nothing to report: Verilator -Wall (no ALWCOMBORDER, since ring_valid_din is fully assigned before it's read) and Yosys `check -assert` are clean. ~14 s."

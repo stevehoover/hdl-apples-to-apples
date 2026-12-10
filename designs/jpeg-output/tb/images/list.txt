@@ -1,0 +1,8 @@
+# <file> <in-image pixels> <their checksum>, from the original core (jpeg_input_tb.sv +record); 0 0: not decodable by
+# the core (progressive), used standalone only.
+c420_48x32_q50.jpg 1536 2121738801
+c420_64x48_q95_com.jpg 3072 1487201243
+c444_24x16_q30_strip.jpg 384 274073287
+c444_48x32_q90.jpg 1536 3287022538
+gray_32x24_q75.jpg 768 40111537
+progressive_32x32.jpg 0 0

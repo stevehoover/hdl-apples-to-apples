@@ -1,0 +1,189 @@
+[bug.25]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.51]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.121]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.136]
+prevented_by = []
+reduced_by = ["sum-types", "transaction-gating"]
+note = """Same mechanism as #170: ibex_decoder.sv flagged the funct3 != 0 JALR illegal and cleared its other enables by hand in the illegal_insn block, but not jump_set_o, and the controller acted on the jump before the exception. transaction-gating reduces it: with the instruction's validity (not illegal) governing all its effects, the PC redirect would be suppressed with the register write instead of needing its own kill term. sum-types reduces it: a decoded Illegal variant carries no jump target or jump flag, so an illegal JALR can't also request a jump."""
+
+[bug.153]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.163]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.168]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.216]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.275]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.288]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.300]
+prevented_by = []
+reduced_by = ["hold-by-default"]
+note = """The controller's always_comb defaulted nmi_mode_d = 1'b0 instead of nmi_mode_q, clearing NMI mode every cycle outside IRQ_TAKEN. hold-by-default reduces it: where a register holds unless assigned, no per-register default is written, so a wrong constant default can't silently clear the state each cycle (a designer could still assign 0 explicitly)."""
+
+[bug.340]
+prevented_by = []
+reduced_by = ["transaction-gating"]
+note = """An instruction whose fetch returned instr_err_i (to trap, not execute) still wrote the register file, because its enables (instr_executing, the multicycle FSM, CSR access via valid_csr_id, jump/branch priority) each lacked the ~instr_fetch_err_i term; the fix adds it to each by hand. transaction-gating reduces it: with the errored fetch making the instruction invalid and that validity gating all of its register, CSR, LSU and PC effects together, no single effect could be missed; not prevented, as the instruction must still reach ID to trap."""
+
+[bug.374]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.463]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.567]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.650]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1018]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1094]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1129]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1134]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1297]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1367]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1379]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1465]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1472]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1720]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1740]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1754]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1803]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1827]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.2022]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.2144]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.2178]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.2188]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.2215]
+prevented_by = []
+reduced_by = ["replication"]
+note = """In ibex_register_file_latch.sv the hand-written per-port one-hot check for read port A (u_prim_onehot_check_raddr_a) was wired to raddr_b_int, a copy of port B's instance edited incompletely. replication reduces it: with the read ports a vector and the check instantiated once per port index, port A's check can't take port B's address."""
+
+[bug.2252]
+prevented_by = []
+reduced_by = ["transaction-gating"]
+note = """With WritebackStage, perf_instr_ret_wb_spec_o was wb_count_q alone, so after a flush left WB empty the departed instruction's stale count flag still added to minstret reads; the fix ANDs in wb_valid_q. transaction-gating reduces it: with WB's validity governing all the stage's logic (as #533's illegal-instruction minstret increments), an empty stage's counter contribution is gated off by construction. The second part (a minstret write counting itself) is not covered."""
+
+[bug.2474]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.2551]
+prevented_by = []
+reduced_by = []
+note = ""

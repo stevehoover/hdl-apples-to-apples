@@ -1,0 +1,198 @@
+// core_jpeg's jpeg_mcu_proc and jpeg_mcu_id: Huffman decoding of the scan, block by block, from the bit buffer. A
+// block starts when the dequantizer has space for it; then for each code: fetch (the bit buffer's next 32 bits), look
+// the code up in its table (dht, a cycle), and output its coefficient, popping the code and the coefficient's bits.
+// The first code is the DC difference from the component's previous DC; the rest are AC coefficients after runs of
+// zeros, to the end of the block. mcu_id gives each block's id; after the image's last block, end-of-image blocks
+// follow.
+
+// BEGIN-COMPONENT
+use lib::input::Mode;
+use lib::output::Kind;
+use lib::output::BlockId;
+use lib::huffman::dht;
+
+// BEGIN-CORE
+// BEGIN-STITCH
+// A stream of coefficients (each at its position in its block), with the ends of blocks.
+pub struct Coeffs {
+    valid: bool,  // A coefficient,
+    data: int<16>,
+    idx: uint<6>,
+    id: BlockId,  // of this block.
+    eob: bool,    // The block ends (with or without a coefficient).
+}
+
+// The kind (Y, Cb, Cr) and position of each block, in the scan's order of blocks within MCUs (monochrome: Y; 4:4:4:
+// Y Cb Cr; 4:2:0: four Y blocks, a 2x2 square, then Cb and Cr), and the end of the image: the block after the last
+// row's last MCU, for which it reports an end-of-image (Eoi) block.
+entity mcu_id(
+    clk: clock,
+    rst: bool,
+    img_start: bool,
+    img_end: bool,
+    img_width: uint<16>,
+    img_mode: Mode,
+    start: bool,  // A block starts,
+    end: bool,    // or ends.
+) -> (BlockId, bool) {  // The block's id, and whether the image's blocks have ended.
+    // END-STITCH
+    let clear = rst || img_start;
+    decl end_of_image;
+
+    // The block's kind, and in 4:2:0 its index in the MCU (0-3: Y, 4: Cb, 5: Cr).
+    reg(clk) mcu_idx: uint<3> reset(clear: 0) = match (start && end_of_image, img_mode, end) {
+        (true, _, _) => 0,
+        (false, Mode::Ycbcr420, true) => if mcu_idx == 5 { 0 } else { mcu_idx +. 1 },
+        _ => mcu_idx,
+    };
+    reg(clk) kind reset(clear: Kind::Y) = match (start && end_of_image, img_mode, end) {
+        (true, _, _) => Kind::Eoi,
+        (false, Mode::Monochrome, _) => Kind::Y,
+        (false, Mode::Ycbcr444, true) => match kind { Kind::Y => Kind::Cb, Kind::Cb => Kind::Cr, _ => Kind::Y },
+        (false, Mode::Ycbcr420, true) => match mcu_idx { 3 => Kind::Cb, 4 => Kind::Cr, _ => Kind::Y },
+        _ => kind,
+    };
+
+    // The block's position. Monochrome and 4:4:4 step a block at a time (at the end of an MCU's last block); 4:2:0
+    // places each Y block in its MCU's 2x2 square as it starts, from y_count (the Y blocks started in the MCU row,
+    // four per MCU) and mcu_row (the MCU row's top block row). The image ends at the end of the last block row (in
+    // 4:2:0, as the last MCU's Cr block starts).
+    let step = end && match (img_mode, kind) {
+        (Mode::Monochrome, _) => true,
+        (Mode::Ycbcr444, Kind::Cr) => true,
+        _ => false,
+    };
+    let (y_start, cr_start) = match (start, img_mode, kind) {
+        (true, Mode::Ycbcr420, Kind::Y) => (true, false),
+        (true, Mode::Ycbcr420, Kind::Cr) => (false, true),
+        _ => (false, false),
+    };
+    decl block_x, y_count, mcu_row;
+    let blocks_x = (img_width +. 7) >> 3;  // Blocks across.
+    let next_x = block_x +. 1;
+    let y_next = y_count +. 1;
+    let row_end = next_x == blocks_x;
+    let mcu_row_end = y_next == blocks_x << 1;
+    let mcu_y_start = y_start && mcu_idx < 4;
+    reg(clk) block_x: uint<16> reset(clear: 0) = if step {
+        if row_end { 0 } else { next_x }
+    } else if y_start {
+        (y_count >> 2 << 1) +. zext(mcu_idx & 1)
+    } else {
+        block_x
+    };
+    reg(clk) block_y: uint<16> reset(clear: 0) = if step {
+        if row_end { block_y +. 1 } else { block_y }
+    } else if y_start {
+        mcu_row +. zext(mcu_idx >> 1 & 1)
+    } else {
+        block_y
+    };
+    reg(clk) y_count: uint<16> reset(clear: 0) =
+        if mcu_y_start { if mcu_row_end { 0 } else { y_next } } else { y_count };
+    reg(clk) mcu_row: uint<16> reset(clear: 0) = if mcu_y_start && mcu_row_end { mcu_row +. 2 } else { mcu_row };
+    reg(clk) end_of_image reset(clear: false) =
+        if (step || cr_start) && img_end && row_end { true } else { end_of_image };
+    (BlockId$(kind, y: trunc(block_y), x: block_x), end_of_image)
+    // END-CORE
+}
+
+// BEGIN-CORE
+enum State { Idle, Fetch, Lookup, Output, EndBlock, EndImage }
+
+// T.81 F.2.2.1's EXTEND: an n-bit coefficient's value (a leading 0 is negative).
+fn extend(v: uint<16>, n: uint<4>) -> uint<16> {
+    if n != 0 && (v >> zext(n -. 1) & 1) == 0 { v -. (1 << zext(n)) +. 1 } else { v }
+}
+
+// BEGIN-STITCH
+pub entity mcu_proc(
+    clk: clock,
+    rst: bool,
+    img_start: bool,
+    img_end: bool,
+    img_width: uint<16>,
+    img_mode: Mode,
+    bits: Option<uint<32>>,  // The bit buffer's next 32 bits.
+    blk_space: bool,         // A block may start.
+) -> (uint<6>, Coeffs) {     // The bits consumed, and the coefficients.
+    // END-STITCH
+    decl state, first, coeff_idx, lookup, end_of_image;
+    let (idle, fetch, looking_up, output, end_block, end_image) = match state {
+        State::Idle => (true, false, false, false, false, false),
+        State::Fetch => (false, true, false, false, false, false),
+        State::Lookup => (false, false, true, false, false, false),
+        State::Output => (false, false, false, true, false, false),
+        State::EndBlock => (false, false, false, false, true, false),
+        State::EndImage => (false, false, false, false, false, true),
+    };
+    let start = idle && blk_space && (end_of_image || bits.is_some());
+    // BEGIN-STITCH
+    let (id, end_of_image) = inst mcu_id(clk, rst, img_start, img_end, img_width, img_mode, start, end_block);
+    // END-STITCH
+
+    // The sequence: a block's codes, or after the image's last block, end-of-image blocks (until the image ends).
+    reg(clk) state reset(rst || img_start: State::Idle) = match state {
+        State::Idle => if !start { state } else if end_of_image { State::EndImage } else { State::Fetch },
+        State::Fetch => if coeff_idx >= 63 { State::EndBlock } else if bits.is_some() { State::Lookup } else { state },
+        State::Lookup => if lookup.is_some() { State::Output } else { state },
+        State::Output => State::Fetch,
+        State::EndBlock => State::Idle,
+        State::EndImage => if !img_end { State::Idle } else { state },
+    };
+    reg(clk) first reset(rst: true) = if idle { true } else if output { false } else { first };  // The DC's code next.
+
+    // The lookup: the code's length and symbol (run of zeros [7:4], coefficient size in bits [3:0]), and the 16 bits
+    // after the code.
+    let data = bits.unwrap_or_undef();
+    let chroma = match id.kind { Kind::Y => false, _ => true };
+    let table = chroma.to_uint() `concat` (!first).to_uint();
+    // BEGIN-STITCH
+    let lookup = inst dht(clk, rst, if fetch && bits.is_some() { Some((table, trunc(data >> 16))) } else { None });
+    // END-STITCH
+    let (lookup_width, lookup_symbol) = lookup.unwrap_or_undef();
+    reg(clk) code = if looking_up && lookup.is_some() {
+        (lookup_width, lookup_symbol, trunc(data >> zext(16 -. lookup_width)))
+    } else {
+        code
+    };
+    let (width, symbol, rest): (uint<5>, uint<8>, uint<16>) = code;
+    let size: uint<4> = trunc(symbol);
+    let run: uint<4> = trunc(symbol >> 4);
+
+    // The coefficient: its size's bits, sign-extended; a DC coefficient's added to its component's previous DC (reset
+    // at each image's start).
+    let component: uint<2> = match id.kind { Kind::Y => 0, Kind::Cb => 1, Kind::Cr => 2, Kind::Eoi => 3 };
+    decl dc_pred;
+    let pred = if coeff_idx == 0 { dc_pred[component] } else { 0 };
+    let shift: uint<5> = 16 -. zext(size);
+    let value = extend(rest >> zext(shift), size) +. pred;
+    reg(clk) coeff = if output { value } else { coeff };
+    reg(clk) dc = if output && coeff_idx == 0 { value } else { dc };
+    let components: [uint<2>; 3] = [0, 1, 2];
+    reg(clk) dc_pred: [uint<16>; 3] = if img_start {
+        [0; 3]
+    } else if end_block {
+        dc_pred.zip(components).map(fn |(p, c)| if c == component { dc } else { p })
+    } else {
+        dc_pred
+    };
+
+    // The coefficient index: a step per code after the DC's, plus an AC code's run of zeros (ZRL, F0: 15 and its own
+    // step), or to 64 at an end of block (EOB, 00).
+    reg(clk) coeff_idx: uint<7> reset(rst || img_start || end_block: 0) = if fetch && !first && bits.is_some() {
+        coeff_idx +. 1
+    } else if output && coeff_idx != 0 {
+        if symbol == 0 { 64 } else { coeff_idx +. zext(run) }
+    } else {
+        coeff_idx
+    };
+
+    // Output, the cycle after Output (an EOB code's: not valid), or each cycle of an end-of-image block.
+    reg(clk) push reset(rst: false) = output || end_image;
+    let pop = if output { zext(width) +. zext(size) } else { 0 };
+    let eob = end_block || end_image && push;
+    (pop, Coeffs$(valid: push && coeff_idx < 64, data: coeff.as_int(), idx: trunc(coeff_idx), id, eob))
+    // END-CORE
+}
+// END-COMPONENT

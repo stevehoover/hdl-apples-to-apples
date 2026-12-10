@@ -1,0 +1,4 @@
+(executable
+ (name jpeg_input)
+ (libraries core hardcaml)
+ (preprocess (pps ppx_jane ppx_hardcaml)))

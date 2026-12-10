@@ -1,0 +1,261 @@
+// The UART (../SPEC.md) in Filament.
+//
+// Every signal is in the one-cycle interval ['G, 'G+1] of an invocation that recurs every cycle (delay 1), and the
+// state is in ContPrev registers (output: the previous cycle's input), as for the ring and the RISC-V core: see
+// ../../../toolchains/filament/README.md "Why the ring's timing isn't in its types". Filament has no FSM construct
+// for this: its own FSMs are generated for the static schedules of events ('G+k), while the UART's sequencing is
+// data-dependent (ticks are every `divisor` cycles, a run-time input; frames start when the FIFO isn't empty or the
+// line falls). So each state machine is a bit counter and a busy flag, with next-state logic as a netlist of
+// primitives, and the timeline types check widths and structure here, not the protocol's timing.
+// BEGIN-COMPONENT
+import "primitives/core.fil";
+
+// BEGIN-CORE
+// in == V.
+comp Is[W, V]<'G: 1>(in: ['G, 'G+1] W) -> (out: ['G, 'G+1] 1) where W > 0 {
+   value := new Const[W, V]<'G>();
+   eq := new Eq[W]<'G>(in, value.out);
+   out = eq.out;
+}
+
+// in{sel}: a tree of muxes, split on sel's MSB.
+comp Pick[W, K]<'G: 1>(sel: ['G, 'G+1] K, in[N]: ['G, 'G+1] W) -> (out: ['G, 'G+1] W) with {
+   let N = pow2(K);
+} where W > 0, K > 0 {
+   assume N == pow2(K);  // (Has the solver add pow2's facts, e.g. N == 2*pow2(K-1).)
+   msb := new Select[K, K-1]<'G>(sel);
+   if K == 1 {
+      m := new Mux[W]<'G>(msb.out, in{1}, in{0});
+      out = m.out;
+   } else {
+      let H = pow2(K-1);
+      rest := new Slice[K, K-2, 0]<'G>(sel);
+      lo := new Pick[W, K-1]<'G>(rest.out, in{0..H});
+      hi := new Pick[W, K-1]<'G>(rest.out, in{H..N});
+      m := new Mux[W]<'G>(msb.out, hi.out, lo.out);
+      out = m.out;
+   }
+}
+
+// An 8-entry FIFO with valid/ready handshakes. Its outputs are its state at the start of the cycle: an entry
+// written in a cycle can't leave in it, and in_ready ignores an entry leaving. (Filament's library has no FIFO.)
+comp Fifo[W]<'G: 1>(
+   in_valid: ['G, 'G+1] 1,
+   in_data: ['G, 'G+1] W,
+   out_ready: ['G, 'G+1] 1,
+) -> (
+   in_ready: ['G, 'G+1] 1,
+   out_valid: ['G, 'G+1] 1,
+   out_data: ['G, 'G+1] W,
+) where W > 0 {
+   bundle entry[8]: ['G, 'G+1] W;
+   // Write and read pointers with a wrap bit, to tell full from empty.
+   wr := new ContPrev[4, 1]<'G>(wr_next.out);
+   rd := new ContPrev[4, 1]<'G>(rd_next.out);
+   wr_at := new Slice[4, 2, 0]<'G>(wr.prev);
+   rd_at := new Slice[4, 2, 0]<'G>(rd.prev);
+   rd_wrap := new Select[4, 3]<'G>(rd.prev);
+   other_wrap := new Not[1]<'G>(rd_wrap.out);
+   rd_lapped := new Concat[1, 3]<'G>(other_wrap.out, rd_at.out);
+   empty := new Eq[4]<'G>(wr.prev, rd.prev);
+   full := new Eq[4]<'G>(wr.prev, rd_lapped.out);
+   not_full := new Not[1]<'G>(full.out);
+   not_empty := new Not[1]<'G>(empty.out);
+   push := new And[1]<'G>(in_valid, not_full.out);
+   pop := new And[1]<'G>(out_ready, not_empty.out);
+   for i in 0..8 {
+      at_wr := new Is[3, i]<'G>(wr_at.out);
+      write := new And[1]<'G>(push.out, at_wr.out);
+      d := new Mux[W]<'G>(write.out, in_data, r.prev);
+      r := new ContPrev[W, 0]<'G>(d.out);
+      entry{i} = r.prev;
+   }
+   oldest := new Pick[W, 3]<'G>(rd_at.out, entry{0..8});
+   one4 := new Const[4, 1]<'G>();
+   wr_inc := new Add[4]<'G>(wr.prev, one4.out);
+   wr_next := new Mux[4]<'G>(push.out, wr_inc.out, wr.prev);
+   rd_inc := new Add[4]<'G>(rd.prev, one4.out);
+   rd_next := new Mux[4]<'G>(pop.out, rd_inc.out, rd.prev);
+   in_ready = not_full.out;
+   out_valid = not_empty.out;
+   out_data = oldest.out;
+}
+// END-CORE
+
+#[toplevel]
+comp uart_dut<'G: 1>(
+   divisor: ['G, 'G+1] 16,
+   data_bits: ['G, 'G+1] 4,
+   parity: ['G, 'G+1] 2,
+   stop_bits: ['G, 'G+1] 1,
+   tx_valid: ['G, 'G+1] 1,
+   tx_data: ['G, 'G+1] 9,
+   rxd: ['G, 'G+1] 1,
+   rx_ready: ['G, 'G+1] 1,
+) -> (
+   tx_ready: ['G, 'G+1] 1,
+   txd: ['G, 'G+1] 1,
+   rx_valid: ['G, 'G+1] 1,
+   rx_data: ['G, 'G+1] 9,
+   rx_parity_error: ['G, 'G+1] 1,
+   rx_framing_error: ['G, 'G+1] 1,
+   rx_overrun: ['G, 'G+1] 1,
+) {
+   // BEGIN-CORE
+   // Registers are ContPrev[W, 1] (reset to 0) or ContPrev[W, 0] (not reset); those that reset to 1 (txd, the
+   // synchronizer) hold their complement.
+   zero1 := new Const[1, 0]<'G>();
+   one1 := new Const[1, 1]<'G>();
+   zero4 := new Const[4, 0]<'G>();
+   one4 := new Const[4, 1]<'G>();
+
+   // Frame layout: bit 0 is the start bit, 1..data_bits the data, then the parity bit (if any) and the stop bits.
+   parity_on := new ReduceOr[2]<'G>(parity);
+   odd := new Select[2, 1]<'G>(parity);
+   parity4 := new ZeroExtend[1, 4]<'G>(parity_on.out);
+   payload_end := new Add[4]<'G>(data_bits, parity4.out);  // The last data or parity bit.
+   stop4 := new ZeroExtend[1, 4]<'G>(stop_bits);
+   stops_less_one := new Add[4]<'G>(payload_end.out, stop4.out);
+   frame_end := new Add[4]<'G>(stops_less_one.out, one4.out);  // The last stop bit.
+
+   // Prescaler: a tick every divisor cycles; a bit is 16 ticks.
+   prescaler := new ContPrev[16, 1]<'G>(prescaler_next.out);
+   one16 := new Const[16, 1]<'G>();
+   zero16 := new Const[16, 0]<'G>();
+   last_count := new Sub[16]<'G>(divisor, one16.out);
+   tick := new Eq[16]<'G>(prescaler.prev, last_count.out);
+   prescaler_inc := new Add[16]<'G>(prescaler.prev, one16.out);
+   prescaler_next := new Mux[16]<'G>(tick.out, zero16.out, prescaler_inc.out);
+
+   // Transmitter: on a tick when idle or ending a frame, take the oldest entry (if any) and start its frame.
+   tx_busy := new ContPrev[1, 1]<'G>(tx_busy_next.out);
+   tx_tick := new ContPrev[4, 1]<'G>(tx_tick_next.out);  // Ticks into the bit.
+   tx_bit := new ContPrev[4, 1]<'G>(tx_bit_next.out);    // The bit of the frame.
+   tx_shift := new ContPrev[9, 0]<'G>(tx_shift_next.out);  // The data bits not yet sent, LSB first.
+   tx_par := new ContPrev[1, 1]<'G>(tx_par_next.out);    // XOR of the data bits sent.
+   txd_n := new ContPrev[1, 1]<'G>(txd_n_next.out);
+   txd_now := new Not[1]<'G>(txd_n.prev);
+   tx_last_tick := new ReduceAnd[4]<'G>(tx_tick.prev);
+   tx_ticking := new And[1]<'G>(tick.out, tx_busy.prev);
+   bit_end := new And[1]<'G>(tx_ticking.out, tx_last_tick.out);
+   at_frame_end := new Eq[4]<'G>(tx_bit.prev, frame_end.out);
+   frame_done := new And[1]<'G>(bit_end.out, at_frame_end.out);
+   tx_idle := new Not[1]<'G>(tx_busy.prev);
+   tx_free := new Or[1]<'G>(tx_idle.out, frame_done.out);
+   take := new And[1]<'G>(tick.out, tx_free.out);
+   txq := new Fifo[9]<'G>(tx_valid, tx_data, take.out);
+   start := new And[1]<'G>(take.out, txq.out_valid);
+   tx_busy_keep := new Not[1]<'G>(frame_done.out);
+   tx_busy_held := new And[1]<'G>(tx_busy.prev, tx_busy_keep.out);
+   tx_busy_next := new Or[1]<'G>(start.out, tx_busy_held.out);
+   tx_tick_inc := new Add[4]<'G>(tx_tick.prev, one4.out);
+   tx_tick_step := new Mux[4]<'G>(tx_ticking.out, tx_tick_inc.out, tx_tick.prev);
+   tx_tick_next := new Mux[4]<'G>(start.out, zero4.out, tx_tick_step.out);
+   next_bit := new Add[4]<'G>(tx_bit.prev, one4.out);
+   tx_bit_step := new Mux[4]<'G>(bit_end.out, next_bit.out, tx_bit.prev);
+   tx_bit_next := new Mux[4]<'G>(start.out, zero4.out, tx_bit_step.out);
+   // The next bit's value: data, else parity (when the parity bit is on, it's payload_end), else a stop bit.
+   next_is_data := new Lte[4]<'G>(next_bit.out, data_bits);
+   next_is_parity := new Eq[4]<'G>(next_bit.out, payload_end.out);
+   data_bit := new Select[9, 0]<'G>(tx_shift.prev);
+   parity_bit := new Xor[1]<'G>(tx_par.prev, odd.out);
+   parity_or_stop := new Mux[1]<'G>(next_is_parity.out, parity_bit.out, one1.out);
+   bit_value := new Mux[1]<'G>(next_is_data.out, data_bit.out, parity_or_stop.out);
+   txd_step := new Mux[1]<'G>(bit_end.out, bit_value.out, txd_now.out);
+   txd_next := new Mux[1]<'G>(start.out, zero1.out, txd_step.out);
+   txd_n_next := new Not[1]<'G>(txd_next.out);
+   sends_data := new And[1]<'G>(bit_end.out, next_is_data.out);
+   tx_par_acc := new Xor[1]<'G>(tx_par.prev, data_bit.out);
+   tx_par_step := new Mux[1]<'G>(sends_data.out, tx_par_acc.out, tx_par.prev);
+   tx_par_next := new Mux[1]<'G>(start.out, zero1.out, tx_par_step.out);
+   tx_rest := new Slice[9, 8, 1]<'G>(tx_shift.prev);
+   tx_shifted := new ZeroExtend[8, 9]<'G>(tx_rest.out);
+   tx_shift_step := new Mux[9]<'G>(bit_end.out, tx_shifted.out, tx_shift.prev);
+   tx_shift_next := new Mux[9]<'G>(start.out, txq.out_data, tx_shift_step.out);
+
+   // Receiver: rxd through two flip-flops, then 16 samples per bit; each bit is the majority of samples 7-9.
+   rxd_n := new Not[1]<'G>(rxd);
+   sync1_n := new ContPrev[1, 1]<'G>(rxd_n.out);
+   sync2_n := new ContPrev[1, 1]<'G>(sync1_n.prev);
+   line := new Not[1]<'G>(sync2_n.prev);
+   rx_busy := new ContPrev[1, 1]<'G>(rx_busy_next.out);
+   rx_tick := new ContPrev[4, 1]<'G>(rx_tick_next.out);  // The sample of the bit.
+   rx_bit := new ContPrev[4, 1]<'G>(rx_bit_next.out);    // The bit of the frame.
+   samples := new ContPrev[2, 0]<'G>(samples_next.out);  // Samples 7 and 8.
+   rx_word := new ContPrev[9, 0]<'G>(rx_word_next.out);
+   rx_par := new ContPrev[1, 0]<'G>(rx_par_next.out);    // XOR of the data and parity bits.
+   overrun := new ContPrev[1, 1]<'G>(dropped.out);
+   rx_idle := new Not[1]<'G>(rx_busy.prev);
+   idle_tick := new And[1]<'G>(tick.out, rx_idle.out);
+   rx_start := new And[1]<'G>(idle_tick.out, sync2_n.prev);  // The line is low.
+   rx_ticking := new And[1]<'G>(tick.out, rx_busy.prev);
+   rx_tick_inc := new Add[4]<'G>(rx_tick.prev, one4.out);
+   rx_tick_step := new Mux[4]<'G>(rx_ticking.out, rx_tick_inc.out, rx_tick.prev);
+   rx_tick_next := new Mux[4]<'G>(rx_start.out, zero4.out, rx_tick_step.out);
+   rx_last_tick := new ReduceAnd[4]<'G>(rx_tick.prev);
+   rx_wrap := new And[1]<'G>(rx_ticking.out, rx_last_tick.out);
+   rx_bit_inc := new Add[4]<'G>(rx_bit.prev, one4.out);
+   rx_bit_step := new Mux[4]<'G>(rx_wrap.out, rx_bit_inc.out, rx_bit.prev);
+   rx_bit_next := new Mux[4]<'G>(rx_start.out, zero4.out, rx_bit_step.out);
+   sample9 := new Is[4, 9]<'G>(rx_tick_inc.out);
+   decide := new And[1]<'G>(rx_ticking.out, sample9.out);
+   sample7 := new Select[2, 1]<'G>(samples.prev);
+   sample8 := new Select[2, 0]<'G>(samples.prev);
+   sample7_now := new Is[4, 7]<'G>(rx_tick_inc.out);
+   sample8_now := new Is[4, 8]<'G>(rx_tick_inc.out);
+   sample78_now := new Or[1]<'G>(sample7_now.out, sample8_now.out);
+   keep_sample := new And[1]<'G>(rx_ticking.out, sample78_now.out);
+   samples_shift := new Concat[1, 1]<'G>(sample8.out, line.out);
+   samples_next := new Mux[2]<'G>(keep_sample.out, samples_shift.out, samples.prev);
+   split := new Xor[1]<'G>(sample7.out, sample8.out);
+   value := new Mux[1]<'G>(split.out, line.out, sample7.out);
+   // Which bit: the start bit, data, parity, or the first stop bit (which completes the frame).
+   is_start := new Is[4, 0]<'G>(rx_bit.prev);
+   not_start := new Not[1]<'G>(is_start.out);
+   upto_data := new Lte[4]<'G>(rx_bit.prev, data_bits);
+   upto_payload := new Lte[4]<'G>(rx_bit.prev, payload_end.out);
+   is_data := new And[1]<'G>(not_start.out, upto_data.out);
+   is_payload := new And[1]<'G>(not_start.out, upto_payload.out);
+   past_payload := new Not[1]<'G>(upto_payload.out);
+   is_stop := new And[1]<'G>(not_start.out, past_payload.out);
+   ends := new Mux[1]<'G>(is_start.out, value.out, past_payload.out);  // A glitch, or the stop bit.
+   rx_end := new And[1]<'G>(decide.out, ends.out);
+   complete := new And[1]<'G>(decide.out, is_stop.out);
+   rx_busy_keep := new Not[1]<'G>(rx_end.out);
+   rx_busy_held := new And[1]<'G>(rx_busy.prev, rx_busy_keep.out);
+   rx_busy_next := new Or[1]<'G>(rx_start.out, rx_busy_held.out);
+   got_data := new And[1]<'G>(decide.out, is_data.out);
+   data_index := new Sub[4]<'G>(rx_bit.prev, one4.out);
+   value9 := new ZeroExtend[1, 9]<'G>(value.out);
+   placed := new ShiftLeft[9, 4]<'G>(value9.out, data_index.out);
+   merged := new Or[9]<'G>(rx_word.prev, placed.out);
+   zero9 := new Const[9, 0]<'G>();
+   rx_word_step := new Mux[9]<'G>(got_data.out, merged.out, rx_word.prev);
+   rx_word_next := new Mux[9]<'G>(rx_start.out, zero9.out, rx_word_step.out);
+   got_payload := new And[1]<'G>(decide.out, is_payload.out);
+   rx_par_acc := new Xor[1]<'G>(rx_par.prev, value.out);
+   rx_par_step := new Mux[1]<'G>(got_payload.out, rx_par_acc.out, rx_par.prev);
+   rx_par_next := new Mux[1]<'G>(rx_start.out, zero1.out, rx_par_step.out);
+   // The completed frame: {framing_error, parity_error, data}.
+   parity_wrong := new Xor[1]<'G>(rx_par.prev, odd.out);
+   parity_error := new And[1]<'G>(parity_on.out, parity_wrong.out);
+   framing_error := new Not[1]<'G>(value.out);
+   errors := new Concat[1, 1]<'G>(framing_error.out, parity_error.out);
+   frame := new Concat[2, 9]<'G>(errors.out, rx_word.prev);
+   rxq := new Fifo[11]<'G>(complete.out, frame.out, rx_ready);
+   full := new Not[1]<'G>(rxq.in_ready);
+   dropped := new And[1]<'G>(complete.out, full.out);
+   // END-CORE
+
+   out_data := new Slice[11, 8, 0]<'G>(rxq.out_data);
+   out_perr := new Select[11, 9]<'G>(rxq.out_data);
+   out_ferr := new Select[11, 10]<'G>(rxq.out_data);
+   tx_ready = txq.in_ready;
+   txd = txd_now.out;
+   rx_valid = rxq.out_valid;
+   rx_data = out_data.out;
+   rx_parity_error = out_perr.out;
+   rx_framing_error = out_ferr.out;
+   rx_overrun = overrun.prev;
+}
+// END-COMPONENT

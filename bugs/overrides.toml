@@ -1,0 +1,7 @@
+# Adjudications applied over the raters' classifications (flow/bug_study.py), each with its reason.
+
+[cv32e40p.2]
+class = 2
+also = [1]
+reason = """Consistency with #47, the same defect (CSRRS/CSRRC with rs1=x0 still wrote the CSR), which batch 1 classified
+as a missing case under SPEC.md's later rule: the rs1=x0 rule was unambiguous; only CSRRWI's wording had changed."""

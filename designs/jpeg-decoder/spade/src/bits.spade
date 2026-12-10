@@ -1,0 +1,45 @@
+// core_jpeg's jpeg_bitbuffer: the scan's bytes into an eight-byte circular buffer, and its next 32 bits out, from any
+// bit position: the decoder consumes a Huffman code and its coefficient's bits (up to 31) at once. Output is valid
+// with at least 32 bits buffered, or any after the scan's end.
+
+// BEGIN-COMPONENT
+use std::mem::clocked_memory;
+use std::mem::read_memory;
+
+// BEGIN-CORE
+// BEGIN-STITCH
+pub entity bitbuffer(
+    clk: clock,
+    rst: bool,
+    img_start: bool,     // Empties the buffer.
+    valid: bool,         // A scan byte,
+    data: uint<8>,
+    last: bool,          // or the scan's end (with no byte).
+    pop: uint<6>,        // Bits consumed (when valid).
+) -> (bool, Option<uint<32>>) {  // Whether the byte is taken, and the next 32 bits (the first in bit 31).
+    // END-STITCH
+    let clear = rst || img_start;
+    decl count, drain;
+    let accept = count <= 56;
+    let ready = count >= 32 || drain && count != 0;
+    let push = valid && accept;
+    let popped = ready && pop != 0;
+
+    // Pointers in bits (byte [5:3], bit [2:0]), and the bits buffered.
+    reg(clk) wr_ptr: uint<6> reset(clear: 0) = if push { wr_ptr +. 8 } else { wr_ptr };
+    reg(clk) rd_ptr: uint<6> reset(clear: 0) = if popped { rd_ptr +. pop } else { rd_ptr };
+    let added: uint<7> = if push { 8 } else { 0 };
+    let removed: uint<7> = if popped { zext(pop) } else { 0 };
+    reg(clk) count: uint<7> reset(clear: 0) = if push || popped { count +. added -. removed } else { count };
+    reg(clk) drain reset(clear: false) = if last { true } else { drain };
+
+    // The five bytes from the read pointer's, shifted to its bit.
+    let ram: Memory<uint<8>, 8> = inst clocked_memory(clk, [(push && !clear, trunc(wr_ptr >> 3), data)]);
+    let at: uint<3> = trunc(rd_ptr >> 3);
+    let window = inst read_memory(ram, at) `concat` inst read_memory(ram, at +. 1) `concat`
+        inst read_memory(ram, at +. 2) `concat` inst read_memory(ram, at +. 3) `concat` inst read_memory(ram, at +. 4);
+    let aligned: uint<40> = window << zext(rd_ptr & 7);
+    (accept, if ready { Some(trunc(aligned >> 8)) } else { None })
+    // END-CORE
+}
+// END-COMPONENT

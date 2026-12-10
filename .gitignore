@@ -1,0 +1,8 @@
+# Toolchains installed by bin/install.
+/tools/
+# Outputs of bin/compare.
+/build/
+__pycache__/
+# Toolchain build state kept beside toolchain project files (e.g. toolchains/clash/project).
+dist-newstyle/
+.ghc.environment.*

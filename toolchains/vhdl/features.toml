@@ -1,0 +1,201 @@
+name = "VHDL-2008"
+kind = "standalone"
+paradigms = ["rtl"]
+replication = ["generate"]
+links = { standard = "https://ieeexplore.ieee.org/document/4772740", ghdl = "https://github.com/ghdl/ghdl" }
+
+[features.payload-generic]
+level = 1
+how = "package ring_types is generic (type payload_t); ... generic (package types is new work.ring_types generic map (<>))"
+note = """VHDL-2008 generic types; since ports can't be arrays of a generic type, a generic package declares the array \
+type and the entity takes it as an interface package. Works (GHDL synthesizes it) but costs ~2x the code of the base."""
+evidence = "designs/ring/vhdl@generic/ring.vhd"
+
+[features.timing-abstraction]
+level = 0
+note = "Registers and stage boundaries are explicit (clocked processes)."
+
+[features.flow-control]
+level = 0
+note = "Valid/ready are plain signals (records can bundle them)."
+
+[features.declarations]
+level = 0
+how = "signal pkt : packet_t; ... pkt <= ..."
+note = "Signals are declared in declarative regions, apart from their drivers."
+evidence = "designs/ring/vhdl/ring.vhd"
+
+[features.metaprogramming]
+level = 0
+note = "Generics, generate statements and functions evaluated at elaboration; no general compile-time language."
+
+[features.type-safety]
+level = 2
+note = "Strongly typed: std_logic_vector vs unsigned vs integer need explicit conversions; width mismatches are errors."
+
+[features.implicit-clock]
+level = 0
+note = "Clocked processes name their clock (rising_edge(clk))."
+
+[features.clock-gating]
+level = 0
+how = "if rising_edge(clk) then if en then ..."
+note = "Enables are ordinary logic; gating is left to synthesis or explicit cells."
+
+[features.native-sim]
+level = 2
+note = "Simulated directly (GHDL, NVC, commercial simulators)."
+
+[learning]
+base = ""
+base_relation = ""
+vocabulary = { base = 0, new = 91 }
+grammar = { base = 0, new = 35 }
+grammar_items = [
+  "context clause: library ieee; use ieee.numeric_std.all;",
+  "entity declaration: entity e is generic (...); port (...); end entity;",
+  "architecture body: architecture a of e is <declarations> begin <statements> end architecture;",
+  "object declarations: signal, constant, variable name : subtype [:= value];",
+  "subtype declarations and constrained subtype indications (subtype t is unsigned(31 downto 0))",
+  "record type declaration: type t is record ... end record;",
+  "array type declaration: type t is array (0 to N - 1) of e;",
+  "enumeration type declaration: type t is (A, B, C);",
+  "function definition: [impure] function f(params) return T is <declarations> begin ... end function;",
+  "package declaration: package p is ... end package;",
+  "package body: package body p is ... end package body;",
+  "alias declaration: alias i : word_t is d.instr;",
+  "entity instantiation: u: entity work.m generic map (...) port map (a => s);",
+  "signal assignment: x <= e; (concurrent and in processes)",
+  "conditional assignment: x <= a when c else b;",
+  "selected assignment: with s select x <= a when v, b when others;",
+  "process statement: [label:] process (sensitivity | all) <declarations> begin ... end process;",
+  "for-generate: label: for i in r generate [<declarations> begin] ... end generate;",
+  "if-generate: label: if c generate ... end generate;",
+  "variable assignment: v := e;",
+  "if/elsif/else statement: if c then ... elsif c then ... else ... end if;",
+  "case statement: case e is when a | b => ... when others => ... end case;",
+  "for loop statement: for i in r loop ... end loop;",
+  "scoping: declarative regions before begin, closed by end [kind] [name]",
+  "binary infix operators (precedence and associativity, word operators included)",
+  "unary operators (not, -, and reductions)",
+  "indexing, slices and ranges: v(i), v(7 downto 0), 0 to N - 1",
+  "aggregates: positional, named and others ((others => '0'), (pc => x, instr => y))",
+  "type conversions T(x) and qualified expressions T'(x)",
+  "attribute names: x'range, x'length",
+  "calls, with positional or named association: f(a, b), f(x => a)",
+  "numeric literals (decimal, based 16#FF#)",
+  "character literals ('0', '1')",
+  "string and bit-string literals (\"0101\", x\"FF\")",
+  "selected names: ieee.numeric_std.all, r.wb.rd, work.m",
+]
+concepts = { base = [], new = [
+  "signals vs variables: scheduled (delta-delayed) vs immediate update",
+  "processes, sensitivity lists and delta cycles",
+  "strong typing with explicit conversions between closely related types (std_logic_vector vs unsigned vs integer; numeric_std)",
+  "multi-valued resolved std_logic (U, X, Z, ...): drivers and resolution",
+  "entity/architecture separation (and components and configurations)",
+  "libraries, packages and use-clause visibility",
+  "elaboration: generics, generate statements and functions (VHDL-2008 generic types and packages)",
+  "constrained vs unconstrained array types and subtypes: constraints fixed by declaration or at elaboration",
+  "the synthesizable subset vs simulation-only constructs (wait, after)",
+] }
+days_scratch = 10
+days_base = 10
+note = """About 10 days from scratch, like SystemVerilog, spent differently: more up front (verbose declarations, \
+libraries, and conversions between std_logic_vector, unsigned and integer, which dominate early compile errors), \
+less in debugging (the type checker rejects width and type mismatches SystemVerilog passes silently). Textbooks \
+and tutorials abound. No base: its syntax descends from Ada, which few learners know."""
+counting = """Method: as for SystemVerilog (toolchains/systemverilog/features.toml). vocabulary (91): 49 reserved \
+words (library use all entity is generic port in out end architecture of begin signal constant variable type \
+subtype record array range to downto others process if then elsif else case when for loop generate map function \
+impure return package body alias and or xor not mod null with select); 26 predefined names from std and ieee \
+(libraries and packages ieee std_logic_1164 numeric_std work; types std_logic std_ulogic std_logic_vector unsigned \
+signed integer natural positive boolean; true false; functions rising_edge to_unsigned to_signed to_integer resize \
+shift_left shift_right; attributes 'range 'length 'high 'low); 16 operators and punctuation (<= signal assignment \
+and less-or-equal, :=, =>, = /= < > >=, + - * **, & concatenation, | choices, ' attributes and qualification, . \
+selected names). grammar (35): grammar_items. Not counted: components and configurations (entity instantiation \
+suffices), procedures, VHDL-2008 generic types and packages, / rem abs sll and the other shift and nand-family \
+words, 'event and 'left/'right, PSL and verification words, delays and wait, files, access and protected types, \
+physical units and the obsolete guarded/bus/register/linkage/disconnect. The full language: VHDL-2008's 115 \
+reserved words, from GHDL's std_names.ads (VHDL-2019 adds private, view, vpkg)."""
+sources = [
+  "https://ieeexplore.ieee.org/document/4772740",
+  "https://github.com/ghdl/ghdl/blob/master/src/std_names.ads",
+  "https://github.com/ghdl/ghdl/blob/master/src/vhdl/vhdl-tokens.ads",
+]
+
+[ecosystem]
+codegen = [
+  { option = "--out=verilog", effect = "GHDL synthesis writes a Verilog netlist: synthesized operators and muxes with src attributes, few names (vs --out=vhdl, a VHDL netlist keeping the top unit's interface; raw-vhdl, dot, none)", used = true },
+  { option = "-gNAME=VALUE", effect = "Overrides a top-level generic, specializing the netlist", used = false },
+  { option = "--no-formal", effect = "Drops assert and PSL directives from the netlist (by default GHDL synthesizes them, e.g. for formal)", used = false },
+  { option = "Yosys ghdl plugin: ghdl ...; proc; write_verilog [-noattr]", effect = "Alternative path through Yosys's netlist and writer: 139 lines for the ring (with -noattr, no src attributes) vs GHDL's 331", used = false },
+]
+codegen_note = """A VHDL user rarely produces Verilog: downstream tools take VHDL directly (vendor synthesis, Yosys via the \
+GHDL plugin, VHDL or mixed-language simulators). When Verilog is required, GHDL's --out=verilog (used) is the open \
+path, and its output is a synthesized netlist, so the generated-code metrics (lines, names preserved, gen. cells) \
+measure GHDL's synthesis rather than VHDL's style. Keep build.sh as is (the alternative is also a netlist), but \
+label VHDL's generated-code rows as netlist output when comparing them."""
+
+[ecosystem.source-mapping]
+level = 2
+how = "None needed in VHDL tools (GHDL, NVC, Questa, Riviera-PRO, vendor synthesis cite .vhd file:line); GHDL --synth's Verilog carries src attributes"
+note = """Rated for working in VHDL itself, which its simulators and synthesis tools read directly. In this flow's \
+Verilog (GHDL synthesis), locations survive only as src attributes (file:line.col, absolute paths) on wires, which \
+Yosys keeps and Verilator ignores: level 1 for that path."""
+evidence = "build/ring/vhdl/gen/ring.v; https://ghdl.github.io/ghdl/using/Synthesis.html"
+
+[ecosystem.debug]
+level = 2
+how = "GHDL --wave (GHW, keeping VHDL records, enums and arrays) or NVC (FST) in GTKWave or Surfer; Questa and Riviera-PRO source-level debug"
+note = """Rated for working in VHDL itself: GHW waveforms show enums by name and records as hierarchy, and commercial \
+simulators debug at the source. Debugging this flow's generated Verilog is level 0: GHDL's netlist keeps 19% of the \
+RISC-V core's names (designs/riscv/RESULTS.md) and no types."""
+evidence = "https://ghdl.github.io/ghdl/using/Simulation.html; https://www.nickg.me.uk/nvc/; https://surfer-project.org; designs/riscv/RESULTS.md"
+
+[ecosystem.verification]
+level = 2
+how = "assert/report; PSL (part of VHDL-2008) in GHDL simulation and synthesis; OSVVM, UVVM, VUnit, cocotb; formal: ghdl-yosys-plugin with SymbiYosys"
+note = """VHDL-2008 includes PSL, which GHDL supports in simulation and synthesis (so SymbiYosys proves VHDL \
+properties); OSVVM adds functional coverage, constrained random and scoreboards, and VUnit test running."""
+evidence = "https://ghdl.github.io/ghdl/using/ImplementationOfVHDL.html; https://github.com/ghdl/ghdl-yosys-plugin; https://github.com/OSVVM/OSVVM; https://github.com/UVVM/UVVM; https://github.com/VUnit/vunit"
+
+[ecosystem.editor]
+level = 3
+how = "LSPs: VHDL-LS (rust_hdl), ghdl-ls; IDEs: Sigasi Visual HDL, AMIQ DVT, TerosHDL, vendor IDEs (Vivado, Quartus)"
+note = """Mature open-source language servers and commercial IDEs with design-aware views (block and state-machine \
+diagrams, hierarchy)."""
+evidence = "https://github.com/VHDL-LS/rust_hdl; https://github.com/ghdl/ghdl-language-server; https://marketplace.visualstudio.com/items?itemName=Sigasi.sigasi-visual-hdl; https://github.com/TerosTechnology/vscode-terosHDL"
+
+[ecosystem.errors]
+level = 1
+how = "GHDL: file:line:col with the source line and a caret; NVC; Sigasi and VHDL-LS in the editor"
+note = """Strict typing turns many mistakes into errors, but GHDL's messages are terse: tried here, `no declaration for \
+"cnt_typo"`, and an 8-bit to 4-bit assignment is only a warning ("value constraints don't match target ones", a \
+run-time error); the README's ambiguous `&` gives "can't resolve overload". NVC and Sigasi give fuller diagnostics; \
+taking the lower for GHDL, this repo's toolchain."""
+evidence = "toolchains/vhdl/README.md; https://www.nickg.me.uk/nvc/"
+
+[ecosystem.libraries]
+level = 2
+how = "IEEE numeric_std, fixed_pkg, float_pkg; Open Logic (FIFOs, CDC, AXI), neorv32 (RISC-V SoC); OSVVM/UVVM verification models; vendor IP"
+note = "A long-established IP ecosystem, especially for FPGAs, with open-source standard libraries, buses and processors."
+evidence = "https://github.com/open-logic/open-logic; https://github.com/stnolting/neorv32"
+
+[ecosystem.docs]
+level = 2
+how = "IEEE 1076-2019, GHDL and NVC manuals, many books, courses and tutorials"
+note = "Current reference and abundant learning material; tools' VHDL-2008/2019 support varies and is documented per tool."
+evidence = "https://ieeexplore.ieee.org/document/8938196; https://ghdl.github.io/ghdl/"
+
+[ecosystem.maintenance]
+level = 2
+how = "IEEE 1076-2019; GHDL (v6.1.0, Nov 2026; 1,279 commits by 22 authors in the last year), NVC (r1.23.1, Oct 2026), commercial simulators"
+note = "An IEEE standard with several actively developed open-source and commercial toolchains."
+evidence = "https://github.com/ghdl/ghdl; https://github.com/nickg/nvc"
+
+[ecosystem.generated-code]
+level = 0
+how = "GHDL --synth --out=verilog netlist: one flat module, a numbered nN wire per operator and bit extract, records as slices of a packed vector, /*# file:line:col */ locators and src attributes; only signals and ports keep names"
+note = "This rates GHDL's synthesis, not VHDL style: declared signals survive (`\\stops[1]_pkt`, `\\stops[1]_exits`, ring_valid), but every operator is a separate assign (`assign n45 = n43 == 31'b0000...01`, after zero-extending a 2-bit dest to 31 bits) and the riscv's pipeline record is sliced as `r[290:259]`. The ring's names preserved (87%) overstates readability, while the riscv's (19%) and both sizes (8-11x) agree. The Yosys ghdl-plugin route (write_verilog -noattr) is shorter but still a netlist; VHDL users normally hand tools the VHDL itself."
+evidence = "build/ring/vhdl/gen/ring.v, build/riscv/vhdl/gen/riscv.v"

@@ -1,0 +1,96 @@
+[undefined]
+mutation = "src/main.spade line 17: `p.dest == index` -> `p.dest == indx`"
+bug_line = 17
+stage = "compiler"
+cites = "source"
+reported_line = 17
+level = 3
+message = """
+error: Use of undeclared name indx
+   ┌─ src/main.spade:17:33
+   │
+17 │         Some(p) => if p.dest == indx { (Some(p.data), None) } else { (None, pkt) },
+   │                                 ^^^^ Undeclared name
+"""
+note = "Rust-style span at the exact column; no \"did you mean\" suggestion. Followed by swim's own error and a Rust error-report footer (\"Location: spade-compiler/src/main.rs:173:23\", backtrace hint), noise but harmless. ~1.3 s (mostly swim checks)."
+
+[width]
+mutation = "src/main.spade line 17: `p.dest == index` -> `p.data == index` (the 16-bit data compared with the 2-bit stop index; packets are forwarded whole)"
+bug_line = 17
+stage = "compiler"
+cites = "source"
+reported_line = 17
+level = 3
+message = """
+error: Expected type uint<2>, got uint<16>
+   ┌─ src/main.spade:17:23
+   │
+ 6 │     data: uint<16>,
+   │                -- Type 16 inferred here
+11 │ fn stop(index: uint<2>, up: Option<Packet>, input: Option<Packet>) -> ((bool, Option<uint<16>>), Option<Packet>) {
+17 │         Some(p) => if p.data == index { (Some(p.data), None) } else { (None, pkt) },
+   │                       ^^^^^^ Expected uint<2>
+"""
+note = "Also marks where each width was inferred (the struct field, line 6, and the `index: uint<2>` parameter, line 11), with an Expected/Got note; trimmed here. Spade requires equal widths for ==, so no lint step."
+
+[syntax]
+mutation = "src/main.spade line 17: the `}` closing the `else` block removed (`(None, pkt) },` -> `(None, pkt) ,`)"
+bug_line = 17
+stage = "compiler"
+cites = "source"
+reported_line = 17
+level = 2
+message = """
+error: Unexpected `,`, expected expression
+   ┌─ src/main.spade:17:83
+   │
+17 │         Some(p) => if p.dest == index { (Some(p.data), None) } else { (None, pkt) ,
+   │                                                                                   ^ expected expression here
+"""
+note = "At the exact column of the missing `}`, but it says an expression is expected rather than that a `}` is missing. Two follow-on errors: \"expected item, got `;`\" (line 19) and an output type mismatch spanning the whole fn (lines 11-19)."
+
+[paren]
+mutation = "src/main.spade line 20: `((up.is_none(), out), next)` -> `((up.is_none(), out, next)` (the `)` closing the inner tuple deleted)"
+bug_line = 20
+stage = "compiler"
+cites = "source"
+reported_line = 21
+level = 3
+message = """
+error: Unexpected `}`, expected `expression`, `,`, or `)`
+   ┌─ src/main.spade:21:1
+   │
+21 │ }
+   │ ^ expected `expression`, `,`, or `)`
+"""
+note = "At the `}` closing `stop` on the next line, where the parser ran out of tuple; `)` is only one of three expected tokens listed. Followed by a cascade error, \"Use of undeclared name stop\" (line 30: `stop` failed to parse), and swim's error footer. ~1.4 s."
+
+[multiple]
+mutation = "src/main.spade: `let pkt = input;` added after line 15 (line 16 in the mutated file), a second binding of `pkt` after the `match` one"
+bug_line = 16
+stage = "lint"
+cites = "generated"
+level = 1
+message = """
+%Warning-UNUSEDSIGNAL: /tmp/diag2/spade/multiple/out/gen/spade.sv:175:17: Signal is not used: 'pkt'
+                                                                        : ... note: In instance 'ring_dut.ring.call_3.stop_0'
+  175 |     logic[18:0] \\pkt ;
+      |                 ^~~~
+"""
+note = "Legal in Spade: the second `let` shadows the first (as in Rust), and the compiler warns about neither the shadowing nor the dead first binding. Verilator's only clue is UNUSEDSIGNAL on that first `pkt` (and on `pkt_n1` and the match's `result_n69`, just before it), in the generated spade.sv, among 72 warnings (70 without the bug, 66 of them UNUSEDSIGNAL), so easy to miss. Yosys `check` is clean; the testbench fails."
+
+[loop]
+mutation = "src/main.spade line 29: `ring.shift_front(ring.last())` -> `next.shift_front(next.last())` (each stop reads the upstream stop's next value, `decl next`, instead of the ring register)"
+bug_line = 29
+stage = "lint"
+cites = "generated"
+level = 1
+message = """
+%Warning-UNOPTFLAT: /tmp/diag2/spade/loop/out/gen/spade.sv:633:17: Signal unoptimizable: Circular combinational logic: 'ring_dut.ring.next'
+  633 |     logic[75:0] \\next ;
+      |                 ^~~~~
+                    /tmp/diag2/spade/loop/out/gen/spade.sv:633:17:      Example path: ring_dut.ring.next
+                    /tmp/diag2/spade/loop/out/gen/spade.sv:232:26:      Example path: ASSIGNW
+                    /tmp/diag2/spade/loop/out/gen/spade.sv:175:17:      Example path: ring_dut.ring.call_3.stop_0.pkt
+"""
+note = "Spade accepts it: `decl` allows the use before the definition, and nothing checks for combinational cycles. Verilator's UNOPTFLAT names source names (`next`, `pkt`) but locates only the generated spade.sv; just before it, a new UNUSEDSIGNAL on the register `ring` (now unread) is another clue. Yosys `check -assert` fails with 44 problems (\"found logic loop in module ring_dut\"), some wires citing `src/main.spade:12,15` (`let pkt`) through Spade's `(* src *)` attributes, not the bug's line."

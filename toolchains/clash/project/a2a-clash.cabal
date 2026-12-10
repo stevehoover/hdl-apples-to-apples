@@ -1,0 +1,10 @@
+cabal-version: 2.4
+name:          a2a-clash
+version:       0.1
+synopsis:      Provides the clash compiler (and its libraries) for this repo's Clash designs.
+
+executable clash
+  main-is:          bin/Clash.hs
+  default-language: Haskell2010
+  build-depends:    base, clash-ghc == 1.10.4, clash-prelude == 1.10.4,
+                    ghc-typelits-extra, ghc-typelits-knownnat, ghc-typelits-natnormalise

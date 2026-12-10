@@ -1,0 +1,5 @@
+packages: .
+-- Pin the Hackage snapshot, so installs resolve the same dependency versions.
+index-state: 2026-11-27T23:00:00Z
+-- So the clash exe (via GHC_ENVIRONMENT, see ../build.sh) finds clash-prelude etc. when compiling designs.
+write-ghc-environment-files: always

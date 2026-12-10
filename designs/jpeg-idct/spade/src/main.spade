@@ -1,0 +1,152 @@
+// core_jpeg's 1-D IDCTs, jpeg_idct_x (rows) and jpeg_idct_y (columns) (../../SPEC.md), from one generic entity,
+// `idct`, with the differences as its generic parameters, Spade's means of specialization (each instantiation is
+// monomorphized into a module of its own):
+// - the input width W, a type parameter of the data (`[int<W>; 4]`), inferred at each `inst` from the module's
+//   port types; the data are sign-extended to 32 bits;
+// - the output shift SHIFT, a `#uint` const generic, used as a value;
+// - TRANSPOSE, a `#bool` const generic selecting (`gen if`) the column-major output index.
+// The two modules are `#[no_mangle(all)]` entities with the originals' ports (outputs are `inv` ports, driven with
+// `set`), each an `inst` of `idct` with its parameters, named (`::$<...>`) since W is inferred.
+
+// BEGIN-COMPONENT
+// BEGIN-CORE
+// The five multipliers' operands for input index `idx`, given their current ones `ops`: inputs and coefficients
+// cos(k pi/16) x 4096. The data are the row's even coefficients (0, 2, 4, 6) at indexes 0, 2 and 5, its odd ones at
+// 1, 3 and 4. Operands whose products aren't used hold.
+fn operands(idx: uint<3>, d: [int<32>; 4], i0: int<32>, ops: [(int<32>, int<13>); 5]) -> [(int<32>, int<13>); 5] {
+    let (c1, c2, c3, c4, c5, c6, c7) = (4017, 3784, 3406, 2896, 2276, 1567, 799);
+    let odd = [(d[0], c7), (d[3], c1), (d[2], c3), (d[1], c5), ops[4]];  // (Indexes 3 and 4.)
+    match idx {
+        0 => [(d[1], c2), (d[3], c6), ops[2], ops[3], ops[4]],
+        1 => [(d[0], c1), (d[3], c7), (d[2], c5), (d[1], c3), (i0, c4)],
+        3 => odd,
+        4 => odd,
+        5 => [(d[1], c6), (d[3], c2), ops[2], ops[3], (i0, c4)],
+        _ => ops,
+    }
+}
+
+// x / sqrt(2), as x * 181 / 256 (rounding toward zero), with the product wrapped to 32 bits as in the original.
+fn div_sqrt2(x: int<32>) -> int<32> {
+    let product: int<32> = trunc(x * 181i9);
+    product / 256
+}
+// END-CORE
+
+// A row of eight coefficients comes four per cycle over eight cycles (`idx` 0-7 says what to do with them); its
+// eight results come out on consecutive cycles, the first 11 cycles after the row's first input, with a running
+// index (TRANSPOSE: column-major) that `img_start` restarts.
+entity idct<#uint W, #uint SHIFT, #bool TRANSPOSE>(
+    clk: clock,
+    rst: bool,
+    img_start: bool,
+    valid: bool,
+    idx: uint<3>,
+    data: [int<W>; 4],
+) -> Option<(uint<6>, int<32>)> {
+    // BEGIN-CORE
+    // Each input's (valid, idx), one to four cycles on.
+    reg(clk) valids: [bool; 4] reset(rst: [false; 4]) = valids.shift_front(valid);
+    reg(clk) idxs: [uint<3>; 4] = idxs.shift_front(idx);
+    let (idx2, valid3, idx3) = (idxs[2], valids[3], idxs[3]);
+
+    // The products of a cycle's inputs, in m three cycles on, with idx2 (registered operands, products, a delay).
+    let d: [int<32>; 4] = data.map(fn |x| sext(x));
+    reg(clk) i0: int<32> = match idx { 0 => d[0] +. d[2], 2 => d[0] -. d[2], _ => i0 };
+    reg(clk) ops = operands(idx, d, i0, ops);
+    reg(clk) products: [int<32>; 5] = ops.map(fn |(a, c)| trunc(a * c));
+    reg(clk) m: [int<32>; 5] = products;
+
+    // The butterflies, by the products' index: each register holds several of the algorithm's values in turn.
+    decl t0, t3, t4, t5, t6, s5, s6, s7;
+    reg(clk) t3 = match idx2 { 0 => m[0] +. m[1], 2 => t0 -. t3, 5 => m[0] -. m[1], _ => t3 };
+    reg(clk) t0 = match idx2 { 1 => m[4], 2 => t0 +. t3, 4 => m[0] -. m[1], _ => t0 };
+    reg(clk) t4 = match idx2 { 3 => (m[0] -. m[1]) +. (m[2] -. m[3]), 5 => m[4], _ => t4 };
+    reg(clk) s7 = match idx2 { 1 => m[0] +. m[1], _ => s7 };
+    reg(clk) t7 = match idx2 { 2 => s6 +. s7, _ => t7 };
+    reg(clk) t5 = match idx2 { 5 => t0 -. s5, _ => t5 };
+    reg(clk) t6 = match idx2 { 5 => s7 -. s6, _ => t6 };
+    reg(clk) t1 = match idx2 { 6 => t4 +. t3, _ => t1 };
+    reg(clk) t2 = match idx2 { 6 => t4 -. t3, _ => t2 };
+    reg(clk) t6_5 = match idx2 { 6 => t6 -. t5, _ => t6_5 };
+    reg(clk) t5_6 = match idx2 { 6 => t5 +. t6, _ => t5_6 };
+    reg(clk) s5 = match idx2 { 4 => m[2] -. m[3], 7 => div_sqrt2(t6_5), _ => s5 };
+    reg(clk) s6 = match idx2 { 1 => m[2] +. m[3], 7 => div_sqrt2(t5_6), _ => s6 };
+
+    // The results, scaled, as they're ready: 0, 3, 4 and 7 at index 3 (7 kept back until index 6, when the
+    // previous row's has been output), the rest at index 7.
+    let shift: int<32> = SHIFT;
+    let (at3, at6, at7) = (valid3 && idx3 == 3, valid3 && idx3 == 6, valid3 && idx3 == 7);
+    reg(clk) y7_next = if at3 { (t0 -. t7) >>> shift } else { y7_next };
+    reg(clk) y0 = if at3 { (t0 +. t7) >>> shift } else { y0 };
+    reg(clk) y3 = if at3 { (t3 +. t4) >>> shift } else { y3 };
+    reg(clk) y4 = if at3 { (t3 -. t4) >>> shift } else { y4 };
+    reg(clk) y7 = if at6 { y7_next } else { y7 };
+    reg(clk) y1 = if at7 { (t1 +. s6) >>> shift } else { y1 };
+    reg(clk) y6 = if at7 { (t1 -. s6) >>> shift } else { y6 };
+    reg(clk) y2 = if at7 { (t2 +. s5) >>> shift } else { y2 };
+    reg(clk) y5 = if at7 { (t2 -. s5) >>> shift } else { y5 };
+
+    // Output: the results in order, from seven cycles after its index 0 reached idx3.
+    reg(clk) valid_q: [bool; 7] reset(rst: [false; 7]) =
+        if img_start { [false; 7] } else { valid_q.shift_front(valid3) };
+    let out_valid = valid_q[6];
+    reg(clk) ptr: uint<6> reset(rst: 0) = if img_start { 0 } else if out_valid { ptr +. 1 } else { ptr };
+    let (row, col): (uint<3>, uint<3>) = (trunc(ptr >> 3), trunc(ptr));
+    let out_idx = gen if TRANSPOSE { col `concat` row } else { ptr };
+    if out_valid { Some((out_idx, [y0, y1, y2, y3, y4, y5, y6, y7][col])) } else { None }
+    // END-CORE
+}
+// END-COMPONENT
+
+#[no_mangle(all)]
+entity jpeg_idct_x(
+    clk_i: clock,
+    rst_i: bool,
+    img_start_i: bool,
+    img_end_i: bool,
+    inport_valid_i: bool,
+    inport_data0_i: int<16>,
+    inport_data1_i: int<16>,
+    inport_data2_i: int<16>,
+    inport_data3_i: int<16>,
+    inport_idx_i: uint<3>,
+    outport_valid_o: inv bool,
+    outport_data_o: inv int<32>,
+    outport_idx_o: inv uint<6>,
+) {
+    let data = [inport_data0_i, inport_data1_i, inport_data2_i, inport_data3_i];
+    let out = inst idct::$<W: _, SHIFT: 11, TRANSPOSE: false>(
+        clk_i, rst_i, img_start_i, inport_valid_i, inport_idx_i, data,
+    );
+    let (idx, value) = out.unwrap_or_undef();
+    set outport_valid_o = out.is_some();
+    set outport_data_o = value;
+    set outport_idx_o = idx;
+}
+
+#[no_mangle(all)]
+entity jpeg_idct_y(
+    clk_i: clock,
+    rst_i: bool,
+    img_start_i: bool,
+    img_end_i: bool,
+    inport_valid_i: bool,
+    inport_data0_i: int<32>,
+    inport_data1_i: int<32>,
+    inport_data2_i: int<32>,
+    inport_data3_i: int<32>,
+    inport_idx_i: uint<3>,
+    outport_valid_o: inv bool,
+    outport_data_o: inv int<32>,
+    outport_idx_o: inv uint<6>,
+) {
+    let data = [inport_data0_i, inport_data1_i, inport_data2_i, inport_data3_i];
+    let out = inst idct::$<W: _, SHIFT: 15, TRANSPOSE: true>(
+        clk_i, rst_i, img_start_i, inport_valid_i, inport_idx_i, data,
+    );
+    let (idx, value) = out.unwrap_or_undef();
+    set outport_valid_o = out.is_some();
+    set outport_data_o = value;
+    set outport_idx_o = idx;
+}

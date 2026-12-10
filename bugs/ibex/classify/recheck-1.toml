@@ -1,0 +1,189 @@
+[bug.16]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.46]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.75]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.130]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.143]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.162]
+prevented_by = []
+reduced_by = ["sum-types", "transaction-gating"]
+note = """A load whose bus response had data_err_i still wrote rd: regfile_we_wb = regfile_we_dec in id_stage's completion arm ignored lsu_load_err_i (fix adds & ~lsu_load_err_i), while the load trapped. transaction-gating reduces it: the faulting load is killed, and its register write is one of the effects gated together by that kill instead of a separately hand-qualified enable. sum-types reduces it: a response typed Ok(data) | Err carries no data in the error variant, so the write-back can only take data from the success arm (the same mechanism the first pass credited to typed-validity). Not prevented: the error arrives late and the designer must still make it kill the instruction or type the response that way."""
+
+[bug.164]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.170]
+prevented_by = []
+reduced_by = ["sum-types", "transaction-gating"]
+note = """The decoder's if (illegal_insn) block cleared each side-effect enable by hand (regfile_we, data_req, mult/div, jump_in_dec_o, branch_in_dec_o, csr_access_o) and missed jump_set_o, so an illegal JALR still redirected the PC. transaction-gating reduces it: with the instruction's register, PC, CSR and memory effects all gated by one validity/kill, the redirect can't escape a hand-written list. sum-types reduces it: a decoded Illegal variant carries no jump target or jump request, so the redirect has nothing to act on. Neither prevents it: the designer still decides that illegality kills the transaction (it must still trap)."""
+
+[bug.270]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.285]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.290]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.320]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.370]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.393]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.557]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.612]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.709]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1080]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1095]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1132]
+prevented_by = []
+reduced_by = ["transaction-gating"]
+note = """minstret counted instructions that trapped (illegal, ECALL/EBREAK, load/store faults; still DRET outside debug mode and MRET in U-mode) because the counter increment was keyed to instr_id_done rather than retirement, with the fix hand-listing exclusions (instr_perf_count_id_o = ~ebrk_insn & ~ecall_insn_dec & ~illegal_insn_dec & ...). Like CV32E40P #533, transaction-gating reduces it: the counter increment is one of a killed instruction's effects, gated together with its register and CSR updates by the same kill/commit condition, so a trapping instruction can't count while its other effects are suppressed. Not prevented: which instructions count as retired (ECALL/EBREAK) is still a spec decision."""
+
+[bug.1278]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1339]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1368]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1462]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1471]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1485]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1736]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1743]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1772]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.1814]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.2006]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.2030]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.2169]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.2186]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.2193]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.2230]
+prevented_by = []
+reduced_by = ["replication"]
+note = """The read-port one-hot check (prim_onehot_enc, prim_buf, prim_onehot_check, prim_onehot_mux per port, and the RdataMuxCheck=0 tie-offs of oh_raddr_a_err/oh_raddr_b_err) was hand-copied into the FF, latch and FPGA register files by commit 35bbdb7b; the FF and latch copies' gen_no_rdata_mux_check branches tied the error signals to 0, the FPGA copy didn't, so err_o was X. replication reduces it: a read port with its optional check written once (a parameterized generator or sub-module returning data and error) and instantiated per port and per register file can't lose the tie-off in one copy. Not prevented: the storage differs per register file, so the shared part must be factored out deliberately."""
+
+[bug.2268]
+prevented_by = []
+reduced_by = []
+note = ""
+
+[bug.2539]
+prevented_by = []
+reduced_by = []
+note = ""
