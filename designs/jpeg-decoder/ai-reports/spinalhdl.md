@@ -87,6 +87,6 @@ a `mux`, and `isResetActive` inside a `ResetArea`.
 | | spinalhdl | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 9,110 / 2,135 / None / 9,374 / 9,423 | 11,975 / 3,873 / 398 / 12,123 / 12,123 |
-| sky130 area (µm²) / flops | 1,243,405 / 30,103 | 1,262,318 / 30,116 |
+| sky130 area (µm²) / flops | 1,304,889 / 30,103 | 1,262,318 / 30,116 |
 | Logic depth | 34 | 35 |
-| Power / tool-gated power (mW) | 164.7084 / 35.6917 | 174.978 / 47.338 |
+| Power / tool-gated power (mW) | 153.1367 / 23.686 | 174.978 / 47.338 |

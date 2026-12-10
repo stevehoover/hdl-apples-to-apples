@@ -108,6 +108,6 @@ type-inference cases).
 | | spade | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 12,165 / 2,498 / 408 / 12,576 / 12,617 | 11,975 / 3,873 / 398 / 12,123 / 12,123 |
-| sky130 area (µm²) / flops | 1,264,346 / 30,116 | 1,262,318 / 30,116 |
+| sky130 area (µm²) / flops | 1,325,868 / 30,116 | 1,262,318 / 30,116 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 181.3186 / 50.5334 | 174.978 / 47.338 |
+| Power / tool-gated power (mW) | 155.4268 / 25.5131 | 174.978 / 47.338 |

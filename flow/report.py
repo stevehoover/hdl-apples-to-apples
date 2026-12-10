@@ -5,12 +5,15 @@ import base64
 import collections
 import copy
 import csv
+import difflib
 import functools
 import html
 import json
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -985,9 +988,64 @@ def core_listing(lines):
     return "\n".join(out)
 
 
+def change_versions(design, hdl):
+    """A change study's implementation at each step, rebuilt from the base implementation and the recorded step
+    patches (designs/<design>/changes/<hdl>/step<k>.patch): [{path: text}] for steps 0 (the base) to the last
+    recorded."""
+    base = ROOT / "designs" / tomllib.loads((ROOT / "designs" / design / "change.toml").read_text())["base"] / hdl
+    names = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "."], cwd=base, capture_output=True,
+                           text=True).stdout.split()
+    patches = sorted((ROOT / "designs" / design / "changes" / hdl).glob("step*.patch"), key=lambda f: int(f.stem[4:]))
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        for name in names:
+            (work / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(base / name, work / name)
+        read = lambda: {str(f.relative_to(work)): f.read_text(errors="replace") for f in work.rglob("*") if f.is_file()}
+        versions = [read()]
+        for patch in patches:
+            subprocess.run(["patch", "-s", "-p1", "-E", "-d", str(work), "-i", str(patch)], check=True)
+            versions.append(read())
+    return versions
+
+
+def diff_html(old, new, sources):
+    """The core listings (core_listing) of two versions of an implementation's files ({path: text}) as a unified
+    diff, in HTML: changed lines marked, unchanged runs elided (⋯), each file named if several changed. Lines are
+    compared ignoring whitespace, as the change measures are (METRICS.md "Change studies"), so a re-indented line
+    is unchanged (shown as in the new version)."""
+    def listings(files):
+        files = {n: t.splitlines() for n, t in files.items() if n in sources}
+        marked = {n for n, l in files.items() if any("BEGIN-CORE" in x for x in l)}
+        return {n: core_listing(l).splitlines() for n, l in files.items() if not marked or n in marked}
+    a, b = listings(old), listings(new)
+    parts = []
+    key = lambda ls: [" ".join(l.split()) for l in ls]
+    for name in sorted(set(a) | set(b)):
+        old_l, new_l = a.get(name, []), b.get(name, [])
+        lines = []
+        for group in difflib.SequenceMatcher(None, key(old_l), key(new_l), autojunk=False).get_grouped_opcodes(3):
+            lines.append("@@")
+            for tag, i1, i2, j1, j2 in group:
+                lines += [" " + l for l in new_l[j1:j2]] if tag == "equal" else (
+                    ["-" + l for l in old_l[i1:i2]] + ["+" + l for l in new_l[j1:j2]])
+        if lines:
+            parts.append((name, lines))
+    cls = {"+": "dadd", "-": "ddel"}
+    out = []
+    for name, lines in parts:
+        if len(parts) > 1:
+            out.append(f'<span class="dfile">── {html.escape(name)} ──</span>')
+        for l in lines:
+            out.append('<span class="dhunk">⋯</span>' if l.startswith("@@") else
+                       f'<span class="{cls[l[0]]}">{html.escape(l)}</span>' if l[:1] in cls else html.escape(l))
+    return "\n".join(out) or "(No change to the core.)"
+
+
 def code_gallery(design, results, hdls):
     """Cards of each implementation's core code, with controls to choose, arrange and size them (variants start
-    hidden). See SCRIPT for the behavior."""
+    hidden); for a change study, also each step's diff and all steps' together. See SCRIPT for the behavior."""
+    steps = change_steps(design)
     size = lambda r: r["code"].get("core") or r["code"]["total"]  # (The whole file, where nothing is marked core.)
     ordered = sorted(results, key=lambda r: ("@" in r["hdl"], size(r).get("tokens") or 1e9))
     cards = []
@@ -1002,20 +1060,37 @@ def code_gallery(design, results, hdls):
         name = html.escape(display(r["hdl"], hdls))
         impl = html.escape(r["hdl"])
         variant = "@" in r["hdl"]
+        modes, badges = "", ""
+        log = ROOT / "designs" / design / "changes" / r["hdl"] / "log.json"
+        if steps and log.exists():
+            versions = change_versions(design, r["hdl"])
+            current = {rel: (src / rel).read_text() for rel in r.get("sources", [])}
+            core = {e["step"]: e["change"]["core"] for e in json.loads(log.read_text()) if e.get("change")}
+            mstats = lambda cs: html.escape(f'+{sum(c["tokens_added"] for c in cs)} / '
+                                            f'−{sum(c["tokens_removed"] for c in cs)} tokens · '
+                                            f'{sum(c["hunks"] for c in cs)} hunks')
+            for mode, old, new, cs in [("all", versions[0], current, list(core.values()))] + [
+                    (f"step{k}", versions[k - 1], versions[k], [core[k]]) for k in range(1, len(versions)) if k in core]:
+                modes += f'<template data-mode="{mode}">{diff_html(old, new, set(r.get("sources", [])))}</template>'
+                badges += f' data-{mode}="{mstats(cs)}"'
         cards.append(
             f'<article class="card" data-impl="{impl}">'
             f'<header draggable="true" title="Drag to move"><span class="grip" aria-hidden="true">⠿</span><a href="{REPO_URL}designs/{design}/{impl}/">{name}</a>'
-            f'<span class="badge" data-source="{stats(size(r))}" data-generated="{stats(r.get("generated") or {})}">'
+            f'<span class="badge" data-source="{stats(size(r))}" data-generated="{stats(r.get("generated") or {})}"{badges}>'
             f'{stats(size(r))}</span>'
             f'<span class="cardbtns"><button type="button" data-hide aria-label="Hide {name}">✕</button></span></header>'
-            f'<pre><code>{html.escape(chr(10).join(parts))}</code></pre></article>')
+            f'<pre><code>{html.escape(chr(10).join(parts))}</code></pre>{modes}</article>')
+    changes = ('<option value="all">Changes: all steps</option>'
+               + "".join(f'<option value="step{k}">Step {k}: {html.escape(st["name"])}</option>'
+                         for k, st in enumerate(steps, 1))) if steps else ""
     tools = ('<div class="gtools"><div class="gbtns"><select data-add aria-label="Add a model"></select>'
-             '<label>Show <select data-show><option value="source">Source</option>'
+             f'<label>Show <select data-show>{changes}<option value="source">Source</option>'
              '<option value="generated">Generated Verilog</option></select></label>'
              '<label>Columns <select data-cols><option value="">Auto</option>'
              '<option>1</option><option>2</option><option>3</option><option>4</option></select></label>'
              '<button type="button" data-reset>Reset order</button></div></div>')
-    return tools + f'<div class="gallery" data-design="{html.escape(design)}">{"".join(cards)}</div>'
+    return tools + (f'<div class="gallery" data-design="{html.escape(design)}"{" data-change" if steps else ""}>'
+                    f'{"".join(cards)}</div>')
 
 
 VARIANT_ORDER = ["", "generic", "low-power"]  # Then any others, alphabetically.
@@ -1177,6 +1252,9 @@ dl.paradigms { display: grid; grid-template-columns: max-content 1fr; gap: 4px 1
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
 .card header { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--grid); font-weight: 600; }
 .card header a { color: var(--primary); text-decoration: none; } .badge { color: var(--muted); font-weight: 400; font-size: 12px; }
+.dadd { display: inline-block; min-width: 100%; background: color-mix(in srgb, var(--series3) 18%, transparent); }
+.ddel { display: inline-block; min-width: 100%; background: color-mix(in srgb, #e34948 18%, transparent); }
+.dhunk, .dfile { color: var(--muted); }
 .card pre { margin: 0; padding: 10px 12px; overflow: auto; font-size: 11.5px; line-height: 1.45; max-height: 420px; }
 .designtabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin: 10px 0; }
 .designtabs button { font: inherit; background: none; border: 0; border-bottom: 3px solid transparent; padding: 6px 12px; cursor: pointer; color: var(--secondary); }
@@ -1364,13 +1442,16 @@ galleries.forEach(gallery => {
     }
     return c.dataset.gen;
   };
+  // (A change study's gallery also shows diffs, from each card's templates, and keeps its own choice: MKEY.)
+  const MKEY = SHKEY + ('change' in gallery.dataset ? '-change' : ''), MDEF = 'change' in gallery.dataset ? 'all' : 'source';
   const show = async mode => { showSel.value = mode;
-    for (const c of cards()) { c.querySelector('code').textContent = mode === 'generated' ? await generated(c) : source.get(c);
+    for (const c of cards()) { const t = c.querySelector(`template[data-mode="${mode}"]`), code = c.querySelector('code');
+      if (t) code.innerHTML = t.innerHTML; else code.textContent = mode === 'generated' ? await generated(c) : source.get(c);
       const badge = c.querySelector('.badge'); badge.textContent = badge.dataset[mode]; } };
-  show(localStorage.getItem(SHKEY) || 'source');
-  showSel.addEventListener('change', e => { localStorage.setItem(SHKEY, e.target.value);
+  show(localStorage.getItem(MKEY) || MDEF);
+  showSel.addEventListener('change', e => { localStorage.setItem(MKEY, e.target.value);
     document.querySelectorAll('[data-show]').forEach(s => s.dispatchEvent(new Event('sync'))); });
-  showSel.addEventListener('sync', () => show(localStorage.getItem(SHKEY) || 'source'));
+  showSel.addEventListener('sync', () => show(localStorage.getItem(MKEY) || MDEF));
   // Add a card (a model of this design not shown: one closed, or a variant), which selects it everywhere.
   const addSel = tools.querySelector('[data-add]');
   adders.push(() => { const ids = shownIds(), off = cards().filter(c => !ids.includes(c.dataset.impl));
