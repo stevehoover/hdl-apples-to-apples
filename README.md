@@ -111,6 +111,7 @@ toolchains/<hdl>/
 hosts/                     Existing Verilog designs that drop-in designs plug into (vendored, unmodified)
 flow/                      bin/compare and bin/report implementations; metric definitions in METRICS.md
 ANALYSIS.md                What the comparisons show, across designs
+DISTINCTIVE.md             What each HDL uniquely contributes: properties held by one or a few languages
 diagnostics/               The same seeded bugs in each HDL: what each toolchain reports, and where
 bugs/                      Real bugs from an open-source SystemVerilog core, judged for each HDL (bugs/SPEC.md)
 ```

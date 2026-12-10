@@ -75,6 +75,6 @@ Passed simulation after three compile iterations:
 | | dfhdl | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 1,946 / 317 / 255 / 2,213 / 2,213 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,277,542 / 33,190 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,337,629 / 33,190 | 1,278,110 / 33,190 |
 | Logic depth | 40 | 41 |
-| Power / tool-gated power (mW) | 237.2621 / 41.272 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 178.8652 / 21.5107 | 237.7357 / 42.1674 |

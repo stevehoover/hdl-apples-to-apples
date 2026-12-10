@@ -121,6 +121,6 @@ All found by building, each a few minutes; recorded in `toolchains/tl-verilog/RE
 | | tl-verilog | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 10,646 / 2,050 / 678 / 10,820 / 11,325 | 11,975 / 3,873 / 398 / 12,123 / 12,123 |
-| sky130 area (µm²) / flops | 1,243,991 / 30,116 | 1,262,318 / 30,116 |
+| sky130 area (µm²) / flops | 1,302,269 / 30,116 | 1,323,307 / 30,116 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 166.8487 / 38.8717 | 174.978 / 47.338 |
+| Power / tool-gated power (mW) | 153.3353 / 23.8457 | 154.1794 / 24.6805 |

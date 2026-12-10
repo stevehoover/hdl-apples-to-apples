@@ -98,6 +98,6 @@ against SV's 19 s).
 | | vhdl | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 14,996 / 4,529 / 546 / 15,477 / 15,477 | 11,975 / 3,873 / 398 / 12,123 / 12,123 |
-| sky130 area (µm²) / flops | 1,263,990 / 30,101 | 1,262,318 / 30,116 |
+| sky130 area (µm²) / flops | 1,326,307 / 30,101 | 1,323,307 / 30,116 |
 | Logic depth | 34 | 35 |
-| Power / tool-gated power (mW) | 180.9126 / 48.5497 | 174.978 / 47.338 |
+| Power / tool-gated power (mW) | 154.1975 / 24.4389 | 154.1794 / 24.6805 |

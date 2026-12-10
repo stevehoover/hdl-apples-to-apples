@@ -39,6 +39,6 @@ results below predate this change.
 | | clash | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 1,560 / 156 / 215 / 1,941 / 2,033 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,276,883 / 33,171 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,337,361 / 33,171 | 1,278,110 / 33,190 |
 | Logic depth | 42 | 41 |
-| Power / tool-gated power (mW) | 220.6372 / 43.2505 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 169.8423 / 16.3026 | 237.7357 / 42.1674 |

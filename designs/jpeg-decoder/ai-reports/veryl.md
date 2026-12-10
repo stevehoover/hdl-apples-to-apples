@@ -92,6 +92,6 @@ Recorded in `toolchains/veryl/README.md`.
 | | veryl | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 12,335 / 4,333 / None / 12,509 / 12,571 | 11,975 / 3,873 / 398 / 12,123 / 12,123 |
-| sky130 area (µm²) / flops | 1,264,434 / 30,118 | 1,262,318 / 30,116 |
+| sky130 area (µm²) / flops | 1,325,798 / 30,118 | 1,323,307 / 30,116 |
 | Logic depth | 34 | 35 |
-| Power / tool-gated power (mW) | 178.2543 / 46.8994 | 174.978 / 47.338 |
+| Power / tool-gated power (mW) | 154.276 / 24.661 | 154.1794 / 24.6805 |

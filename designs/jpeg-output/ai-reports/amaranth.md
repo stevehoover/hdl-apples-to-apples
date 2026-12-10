@@ -79,6 +79,6 @@ doesn't stop), recorded in `toolchains/amaranth/README.md`.
 | | amaranth | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 1,611 / 267 / None / 1,958 / 2,073 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,278,360 / 33,187 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,338,568 / 33,187 | 1,278,110 / 33,190 |
 | Logic depth | 40 | 41 |
-| Power / tool-gated power (mW) | 230.5945 / 42.5541 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 178.9138 / 21.5778 | 237.7357 / 42.1674 |

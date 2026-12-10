@@ -3,7 +3,8 @@
 What the comparisons show, across all designs. Numbers are in each design's `RESULTS.md` (definitions:
 [METRICS.md](METRICS.md)); feature ratings and learning-curve assessments, with mechanisms and evidence, in each
 `toolchains/<hdl>/features.toml` (taxonomy: [features.toml](features.toml)); per-toolchain experience in
-`toolchains/<hdl>/README.md`. The evidence comes from these designs:
+`toolchains/<hdl>/README.md`. [DISTINCTIVE.md](DISTINCTIVE.md) summarizes the properties unique to one or a few
+languages, and what each contributes. The evidence comes from these designs:
 
 - The **ring** ([spec](designs/ring/SPEC.md), [results](designs/ring/RESULTS.md)): replication, a cyclic register
   structure, valid/ready conventions and payload handling.

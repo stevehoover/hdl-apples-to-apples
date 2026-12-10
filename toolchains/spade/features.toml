@@ -55,10 +55,10 @@ evidence = "https://docs.spade-lang.org/registers.html"
 [features.clock-gating]
 level = 2
 how = "#[optimize(split_compound_regs, enum_clock_gating)] (or swim.toml optimizations = [...])"
-note = """Level 2 (features.toml counts derived enables): An opt-in compiler pass (enum_clock_gating, documented only in the 0.9.0 changelog) splits each Option register \
-into a tag register and a payload register that loads only on Some: enables derived from validity, which synthesis \
-can turn into clock gates. No gated-clock construct (only an unsafe bool.as_clock()). Between 1 and 2 (derived, but \
-enables, not gates): 1."""
+note = """An opt-in compiler pass (enum_clock_gating, documented only in the 0.9.0 changelog) splits each Option \
+register into a tag register and a payload register that loads only on Some: enables derived from validity, which \
+synthesis can turn into clock gates (level 2, as features.toml counts derived enables; enables, not gates). No \
+gated-clock construct (only an unsafe bool.as_clock())."""
 evidence = "designs/ring/spade@low-power/src/main.spade"
 
 [features.native-sim]

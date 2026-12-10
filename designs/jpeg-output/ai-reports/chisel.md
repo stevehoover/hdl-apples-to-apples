@@ -20,9 +20,9 @@ dep org.chipsalliance::chisel:7.17.0 > using plugin org.chipsalliance:::chisel-p
 | | chisel | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 1,416 / 245 / None / 1,679 / 1,733 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,277,047 / 33,187 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,337,112 / 33,187 | 1,278,110 / 33,190 |
 | Logic depth | 42 | 41 |
-| Power / tool-gated power (mW) | 245.1361 / 43.6159 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 178.9337 / 21.5658 | 237.7357 / 42.1674 |
 
 ## Memories and library code
 

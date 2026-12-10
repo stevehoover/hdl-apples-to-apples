@@ -44,6 +44,6 @@ whose arguments reach the rules through wires.
 | | bluespec | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 2,064 / 458 / 345 / 2,661 / 2,727 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,276,669 / 33,187 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,336,907 / 33,187 | 1,278,110 / 33,190 |
 | Logic depth | 41 | 41 |
-| Power / tool-gated power (mW) | 234.8823 / 42.6281 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 178.9277 / 21.5591 | 237.7357 / 42.1674 |

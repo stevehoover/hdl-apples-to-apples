@@ -59,10 +59,10 @@ evidence = "https://hackage.haskell.org/package/clash-prelude/docs/Clash-Signal.
 [features.clock-gating]
 level = 2
 how = "autoReg (a Maybe's payload register is enabled by isJust); Enable dom, andEnable, regEn"
-note = """Level 2 (features.toml counts derived enables): No gated clocks (Clash 1.0 removed them; they were enable lines anyway), but enables belong to the domain (a \
-hidden Enable that andEnable narrows for a component), and autoReg derives a payload enable from a Maybe's \
-constructor, which synthesis can turn into clock gates. Validity-derived, but enables, not gates, opted into per \
-register: between 1 and 2, so 1."""
+note = """No gated clocks (Clash 1.0 removed them; they were enable lines anyway), but enables belong to the domain \
+(a hidden Enable that andEnable narrows for a component), and autoReg derives a payload enable from a Maybe's \
+constructor, which synthesis can turn into clock gates: level 2, as features.toml counts derived enables (opted into \
+per register; enables, not gates)."""
 evidence = "designs/ring/clash@low-power/Ring.hs"
 
 [features.native-sim]

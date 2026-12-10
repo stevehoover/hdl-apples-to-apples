@@ -125,9 +125,9 @@ split into extra functions.
 | | xls | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 12,932 / 2,691 / 399 / 13,150 / 13,438 | 11,975 / 3,873 / 398 / 12,123 / 12,123 |
-| sky130 area (µm²) / flops | 1,306,095 / 30,212 | 1,262,318 / 30,116 |
+| sky130 area (µm²) / flops | 1,392,541 / 30,212 | 1,323,307 / 30,116 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 147.2079 / 57.6128 | 174.978 / 47.338 |
+| Power / tool-gated power (mW) | 136.5245 / 38.6488 | 154.1794 / 24.6805 |
 
 ## Write enables (after the recorded results)
 
