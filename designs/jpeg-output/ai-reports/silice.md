@@ -65,6 +65,6 @@ timing above needed checking in the generated Verilog. Gotchas recorded in `tool
 | | silice | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 1,913 / 385 / 239 / 2,119 / 2,345 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,275,991 / 33,190 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,336,567 / 33,190 | 1,278,110 / 33,190 |
 | Logic depth | 41 | 41 |
-| Power / tool-gated power (mW) | 222.3359 / 42.5042 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 178.7713 / 21.5923 | 237.7357 / 42.1674 |

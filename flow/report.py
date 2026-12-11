@@ -1042,6 +1042,28 @@ def diff_html(old, new, sources):
     return "\n".join(out) or "(No change to the core.)"
 
 
+def code_heading(design, results):
+    """The heading of a design's code cards."""
+    if change_steps(design):
+        return "Changes, side by side"
+    return f'{"Core logic" if any(r["code"].get("core") for r in results) else "Code"}, side by side'
+
+
+def code_intro(design, results):
+    """What a design's code cards show (see code_gallery)."""
+    if change_steps(design):
+        base = tomllib.loads((ROOT / "designs" / design / "change.toml").read_text())["base"]
+        return (f"Each implementation's changes to its core: all steps together, from its "
+                f"{html.escape(design_intro(base)[0])} implementation, or one step at a time (Show), with added and removed lines marked and lines "
+                "compared ignoring whitespace, as the change measures are (see methodology); the badge counts the "
+                "view's tokens and hunks. Show also offers the finished core (Source) and the Verilog generated "
+                "from it.")
+    if any(r["code"].get("core") for r in results):
+        return ("The marked core of each implementation (see methodology), or the Verilog generated from it "
+                "(Show).")
+    return "Each implementation, whole, or the Verilog generated from it (Show)."
+
+
 def code_gallery(design, results, hdls):
     """Cards of each implementation's core code, with controls to choose, arrange and size them (variants start
     hidden); for a change study, also each step's diff and all steps' together. See SCRIPT for the behavior."""
@@ -1558,11 +1580,10 @@ def page(taxonomy, hdls, designs, all_specs, data):
 <p class="section-intro">Every chart's data is in the results table below. Definitions:
 <a href="#metrics">methodology</a>.</p>
 <div class="charts">{charts}</div>
-<h3 id="{d}-code">{"Core logic" if any(r["code"].get("core") for r in designs[d]) else "Code"}, side by side</h3>
-<p class="section-intro">{"The marked core of each implementation (see methodology)" if any(r["code"].get("core") for r in designs[d])
-else "Each implementation, whole"}, ordered by size: the selected
-models, or with none selected, the base implementations. Drag a card by its header to put languages side by side
-(remembered in this browser). Click a name for the full source.</p>
+<h3 id="{d}-code">{code_heading(d, designs[d])}</h3>
+<p class="section-intro">{code_intro(d, designs[d])} Cards are ordered by size and show the selected models, or with
+none selected, the base implementations; drag a card by its header to put languages side by side, ✕ hides one and
+the menu adds it back (remembered in this browser). Click a name for the full source.</p>
 {code_gallery(d, designs[d], hdls)}
 <h3 id="{d}-results">Results table</h3>
 {results_table(d, records[d])}

@@ -73,6 +73,6 @@ declared and written in a `case`; reads are trees of `assign`ed muxes), against 
 | | rohd | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 2,028 / 384 / 496 / 2,480 / 2,611 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,276,150 / 33,187 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,337,041 / 33,187 | 1,278,110 / 33,190 |
 | Logic depth | 42 | 41 |
-| Power / tool-gated power (mW) | 221.9326 / 43.4334 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 178.7569 / 21.5891 | 237.7357 / 42.1674 |

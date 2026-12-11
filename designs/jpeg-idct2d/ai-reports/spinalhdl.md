@@ -90,6 +90,6 @@ Generated Verilog: 1,304 lines, 6 modules (the two `BlockBuffer` and two `JpegId
 | | spinalhdl | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 2,404 / 689 / None / 2,593 / 2,645 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 450,198 / 9,569 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 468,125 / 9,569 | 457,304 / 9,577 |
 | Logic depth | 34 | 35 |
-| Power / tool-gated power (mW) | 56.8756 / 16.1595 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 52.7323 / 13.6679 | 55.2358 / 16.7777 |

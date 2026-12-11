@@ -64,6 +64,6 @@ None: it built cleanly (`veryl check` too) and passed on the first simulation. T
 | | veryl | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 1,872 / 522 / None / 2,100 / 2,162 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,278,387 / 33,190 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,338,317 / 33,190 | 1,338,407 / 33,190 |
 | Logic depth | 40 | 41 |
-| Power / tool-gated power (mW) | 232.2834 / 42.4047 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 178.9581 / 21.5676 | 178.9006 / 21.5596 |

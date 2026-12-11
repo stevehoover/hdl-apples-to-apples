@@ -128,6 +128,6 @@ It passed `--sim-only` on the first run, and the Kanagawa compile takes about 5 
 | | kanagawa | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 2,473 / 336 / 170 / 2,586 / 3,039 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 485,880 / 9,703 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 502,636 / 9,703 | 457,304 / 9,577 |
 | Logic depth | 37 | 35 |
-| Power / tool-gated power (mW) | 58.0444 / 19.257 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 55.3471 / 16.7536 | 55.2358 / 16.7777 |

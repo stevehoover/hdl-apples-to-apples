@@ -75,6 +75,6 @@ names, `math_real` for the address width); the new ones are added to `toolchains
 | | vhdl | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 2,612 / 518 / 311 / 2,932 / 2,932 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,277,034 / 33,187 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,337,999 / 33,187 | 1,338,407 / 33,190 |
 | Logic depth | 41 | 41 |
-| Power / tool-gated power (mW) | 221.8363 / 44.4409 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 178.8569 / 21.6139 | 178.9006 / 21.5596 |

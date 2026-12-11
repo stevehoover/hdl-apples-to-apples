@@ -94,6 +94,6 @@ Only markers changed (no hardware); `bin/compare jpeg-idct2d clash --sim-only --
 | | clash | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 2,649 / 546 / 146 / 2,874 / 2,994 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 466,205 / 9,576 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 481,835 / 9,576 | 457,304 / 9,577 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 53.8412 / 15.794 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 50.571 / 12.9887 | 55.2358 / 16.7777 |

@@ -86,6 +86,6 @@ Only markers changed (no hardware); `bin/compare jpeg-idct2d myhdl --sim-only --
 | | myhdl | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 3,199 / 702 / 201 / 3,363 / 3,500 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 452,891 / 9,579 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 470,210 / 9,579 | 457,304 / 9,577 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 58.5696 / 16.2548 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 52.856 / 13.5253 | 55.2358 / 16.7777 |

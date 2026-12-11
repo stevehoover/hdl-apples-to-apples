@@ -80,6 +80,6 @@ cycle's always block, so values bound to instances are computed before any updat
 | | silice | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 3,199 / 823 / 165 / 3,324 / 3,492 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 457,247 / 9,573 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 475,407 / 9,573 | 457,304 / 9,577 |
 | Logic depth | 34 | 35 |
-| Power / tool-gated power (mW) | 55.3628 / 16.4347 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 52.6048 / 13.8808 | 55.2358 / 16.7777 |

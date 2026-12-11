@@ -103,6 +103,6 @@ to `toolchains/filament/README.md`.
 | | filament | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 6,851 / 711 / 512 / 7,204 / 7,368 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 462,406 / 9,579 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 478,028 / 9,579 | 457,304 / 9,577 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 56.2238 / 18.4448 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 52.2745 / 13.9707 | 55.2358 / 16.7777 |

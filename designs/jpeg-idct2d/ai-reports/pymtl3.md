@@ -112,6 +112,6 @@ The first `--sim-only` run passed: Sim=PASS, 0.4 s build, 1,014 generated lines.
 | | pymtl3 | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 3,558 / 725 / 178 / 3,794 / 4,004 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 460,390 / 9,579 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 478,753 / 9,579 | 457,304 / 9,577 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 56.1303 / 17.2411 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 53.0684 / 13.2881 | 55.2358 / 16.7777 |

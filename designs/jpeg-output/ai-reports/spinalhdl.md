@@ -74,6 +74,6 @@ Recorded run (`bin/compare jpeg-output spinalhdl`): Sim PASS, Gate sim PASS, too
 | | spinalhdl | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 1,514 / 279 / None / 1,762 / 1,811 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,276,098 / 33,188 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,336,763 / 33,188 | 1,278,110 / 33,190 |
 | Logic depth | 43 | 41 |
-| Power / tool-gated power (mW) | 221.0266 / 43.6149 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 178.7581 / 21.5756 | 237.7357 / 42.1674 |

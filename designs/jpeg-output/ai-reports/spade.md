@@ -40,6 +40,6 @@ Only markers and comments changed (no hardware). `bin/compare jpeg-output spade 
 | | spade | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 1,779 / 270 / 239 / 2,079 / 2,120 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,276,900 / 33,190 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,337,761 / 33,190 | 1,278,110 / 33,190 |
 | Logic depth | 40 | 41 |
-| Power / tool-gated power (mW) | 221.514 / 42.1049 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 178.7956 / 21.5797 | 237.7357 / 42.1674 |

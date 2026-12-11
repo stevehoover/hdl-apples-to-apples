@@ -91,6 +91,6 @@ Sim=PASS.
 | | hardcaml | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 3,121 / 710 / 220 / 3,361 / 3,437 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 442,411 / 9,573 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 459,489 / 9,573 | 457,304 / 9,577 |
 | Logic depth | 34 | 35 |
-| Power / tool-gated power (mW) | 53.4924 / 17.4635 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 52.143 / 13.086 | 55.2358 / 16.7777 |

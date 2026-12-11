@@ -88,6 +88,6 @@ Gotchas recorded in `toolchains/rohd/README.md`: no memory primitive, no partial
 | | rohd | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 3,325 / 840 / 350 / 3,676 / 3,804 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 455,919 / 9,580 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 471,181 / 9,580 | 457,304 / 9,577 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 55.1603 / 14.9871 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 52.8177 / 12.7504 | 55.2358 / 16.7777 |

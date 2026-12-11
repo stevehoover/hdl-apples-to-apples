@@ -41,6 +41,6 @@ Only markers and comments changed (no hardware). `bin/compare jpeg-idct2d spade 
 | | spade | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 2,981 / 396 / 170 / 3,188 / 3,230 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 456,741 / 9,577 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 475,366 / 9,577 | 457,304 / 9,577 |
 | Logic depth | 34 | 35 |
-| Power / tool-gated power (mW) | 55.4431 / 17.4308 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 51.9701 / 13.0399 | 55.2358 / 16.7777 |

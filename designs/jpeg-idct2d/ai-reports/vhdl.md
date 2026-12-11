@@ -80,6 +80,6 @@ expression directly as a port map actual. Both gotchas added to `toolchains/vhdl
 | | vhdl | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 3,520 / 864 / 235 / 3,812 / 3,812 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 457,425 / 9,568 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 476,366 / 9,568 | 475,801 / 9,577 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 55.5731 / 16.6948 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 52.8446 / 14.0038 | 52.7377 / 14.0381 |

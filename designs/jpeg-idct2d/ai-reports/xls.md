@@ -104,6 +104,6 @@ otherwise unchanged. The fix came from jpeg-decoder's copy (its `jpeg_core.x` "W
 | | xls | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 3,679 / 845 / 219 / 3,904 / 4,449 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 481,611 / 9,680 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 508,937 / 9,680 | 475,801 / 9,577 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 51.2852 / 22.7065 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 46.8804 / 16.9228 | 52.7377 / 14.0381 |

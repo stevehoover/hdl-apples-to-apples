@@ -95,6 +95,6 @@ differences (a few more stage bits, `int16_t` constant operands).
 | | pipelinec | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 3,084 / 418 / 150 / 3,325 / 3,332 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 459,653 / 9,576 | 457,304 / 9,577 |
-| Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 57.2258 / 16.0492 | 55.2358 / 16.7777 |
+| sky130 area (µm²) / flops | 473,829 / 9,576 | 457,304 / 9,577 |
+| Logic depth | 34 | 35 |
+| Power / tool-gated power (mW) | 52.7641 / 14.214 | 55.2358 / 16.7777 |

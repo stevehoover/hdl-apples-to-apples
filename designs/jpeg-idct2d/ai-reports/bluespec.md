@@ -41,6 +41,6 @@ every cycle (or as their enables), by one connecting rule.
 | | bluespec | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 3,253 / 977 / 193 / 3,721 / 3,808 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 447,623 / 9,582 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 464,927 / 9,582 | 457,304 / 9,577 |
 | Logic depth | 36 | 35 |
-| Power / tool-gated power (mW) | 54.0317 / 17.9512 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 52.2291 / 13.5616 | 55.2358 / 16.7777 |

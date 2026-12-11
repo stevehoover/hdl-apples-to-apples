@@ -95,6 +95,6 @@ came from jpeg-decoder's copy of this design (its `jpeg_core.x` "Write enables")
 | | xls | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 2,026 / 309 / 220 / 2,333 / 2,675 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,368,969 / 33,187 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,460,760 / 33,187 | 1,338,407 / 33,190 |
 | Logic depth | 39 | 41 |
-| Power / tool-gated power (mW) | 195.0117 / 80.9988 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 154.0056 / 37.5611 | 178.9006 / 21.5596 |

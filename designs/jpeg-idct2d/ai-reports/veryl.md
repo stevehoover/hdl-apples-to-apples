@@ -74,6 +74,6 @@ Veryl rejects with a helpful message). Gotchas added to `toolchains/veryl/README
 | | veryl | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 2,760 / 856 / None / 2,897 / 2,963 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 457,996 / 9,579 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 476,058 / 9,579 | 475,801 / 9,577 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 55.315 / 16.6234 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 52.8284 / 13.9548 | 52.7377 / 14.0381 |

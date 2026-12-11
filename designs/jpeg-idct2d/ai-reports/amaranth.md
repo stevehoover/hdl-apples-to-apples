@@ -96,6 +96,6 @@ signature members can't be `reset_less`; `build.sh` runs every `*.py`, so a copi
 | | amaranth | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 2,810 / 742 / None / 3,069 / 3,189 | 2,705 / 691 / 166 / 2,844 / 2,844 |
-| sky130 area (µm²) / flops | 454,889 / 9,560 | 457,304 / 9,577 |
+| sky130 area (µm²) / flops | 469,806 / 9,560 | 457,304 / 9,577 |
 | Logic depth | 35 | 35 |
-| Power / tool-gated power (mW) | 55.3443 / 16.7966 | 55.2358 / 16.7777 |
+| Power / tool-gated power (mW) | 52.5802 / 13.6968 | 55.2358 / 16.7777 |

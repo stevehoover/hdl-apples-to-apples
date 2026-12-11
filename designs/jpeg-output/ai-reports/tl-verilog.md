@@ -19,9 +19,9 @@ state. (--clkAlways: when-conditions don't gate clocks here.)
 | | tl-verilog | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 1,818 / 310 / 274 / 1,839 / 2,195 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,278,728 / 33,190 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,339,123 / 33,190 | 1,338,407 / 33,190 |
 | Logic depth | 41 | 41 |
-| Power / tool-gated power (mW) | 237.7513 / 43.6711 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 178.8863 / 21.5736 | 178.9006 / 21.5596 |
 
 ## Memories and library code
 
