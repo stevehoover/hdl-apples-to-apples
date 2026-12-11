@@ -22,8 +22,8 @@ Code size is a proxy for effort and clarity, not a measure of either. Read the c
 
 ### Code tiers
 
-Every design delivers a Verilog module with a given name and ports (`<design>_dut`, or for a drop-in design the
-module it replaces). Implementations measure three tiers, each containing the one before:
+Every design delivers a Verilog module with a given name and ports (`<design>_dut` unless its `design.toml` names
+another, or for a drop-in design the module it replaces). Implementations measure three tiers, each containing the one before:
 
 - **Core** (`BEGIN-CORE`/`END-CORE` regions): the design's logic ("Core regions", below). The primary measure of a
   language's compactness.
@@ -56,19 +56,24 @@ and its libraries spare a designer.
 
 ### Core regions
 
-Each implementation marks its core between `BEGIN-CORE` and `END-CORE` comment lines (several regions are fine).
-So that cores compare like for like, they include:
+Each implementation marks its core between `BEGIN-CORE` and `END-CORE` comment lines (several regions are fine; the
+report's code cards show them together, `⋮` marking elided code). So that cores compare like for like, they include:
 
-- The design's own type definitions (e.g. a packet struct, bundle or record) and constants derived for its logic.
-- Its state (register declarations) and logic, including replication constructs (loops, generate blocks, replicated
-  scopes) with their headers and closers.
-- Logic that drives ports (e.g. `in_ready = !up`).
+- The design's own type definitions (e.g. a packet struct, bundle or record) and constants derived for its logic,
+  including tables computed at elaboration and the code computing them (e.g. the decoder's Huffman tables).
+- Its state (register and memory declarations) and logic, including replication constructs (loops, generate blocks,
+  replicated scopes) with their headers and closers.
+- Logic that drives the top's ports (e.g. `in_ready = !up`).
+- In a design composed of sub-blocks, everything inside the top: each internal sub-block's definition with its
+  interface, and its instantiations and connections, marked as stitching where they only compose and as library
+  code where they're a generic building block ("Code tiers"). A sub-block reused from another design (e.g. the
+  decoder's stages) keeps its logic as core; its interface, once the design's top, becomes stitching.
 
 They exclude:
 
-- The module/component/entity header and port declarations (including interface bundles declared for the ports),
-  imports and package boilerplate, and generator code (e.g. a `main` emitting Verilog).
-- Pure wiring between ports and internal signals: connections, slicing or packing without logic (e.g.
+- The top's module/component/entity header and port declarations (including interface bundles declared for its
+  ports), imports and package boilerplate, and generator code that only emits Verilog (e.g. a `main`).
+- Pure wiring between the top's ports and internal signals: connections, slicing or packing without logic (e.g.
   `out_valid = exit`).
 - In a `@generic` variant, the instantiation of the generic component at the spec's parameters (module tier).
 
