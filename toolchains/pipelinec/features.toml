@@ -92,7 +92,7 @@ concepts.new = [
   "MAIN functions: the body runs once per clock cycle in a clock domain set by a pragma; the design is the set of MAINs",
   "static locals are registers (with power-on initial values; reset is ordinary logic); locals and arguments are wires",
   "C sequential semantics within a cycle: the last assignment wins, so next state is built aside before registers are overwritten",
-  "Automatic pipelining: pure functions (no static state) are pipelined to a MAIN's frequency target, using synthesis timing feedback",
+  "Automatic pipelining: a MAIN with no static state (or a call marked #pragma AUTOPIPELINE) is pipelined to its frequency target, using synthesis timing feedback; pure functions called from stateful code are not",
   "Every function call is a hardware instance; constant-bound loops are unrolled",
   "Global variables as wires between MAINs and clock domains (DECL_INPUT/OUTPUT, FEEDBACK, ASYNC_WIRE, clock-crossing FIFOs)",
   "Macro-based generic types and components (DECL_STREAM_TYPE, stream(T), the library's handshake helpers)",

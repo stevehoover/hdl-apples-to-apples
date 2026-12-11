@@ -204,7 +204,7 @@ evidence = "https://errors.haskell.org; toolchains/clash/README.md"
 
 [ecosystem.libraries]
 level = 1
-how = "clash-prelude (block RAM/ROM, synchronizers, asyncFIFOSynchronizer, DataFlow, Xilinx/Intel clock primitives); clash-protocols (Df, PacketStream; experimental AXI4, Wishbone, Avalon); clash-cores (UART, SPI, CRC, Ethernet MAC/ARP/UDP, SGMII, Xilinx IP wrappers); clash-vexriscv"
+how = "clash-prelude (block RAM/ROM, synchronizers, asyncFIFOSynchronizer, Xilinx/Intel clock primitives); clash-protocols (Df, PacketStream; experimental AXI4, Wishbone, Avalon); clash-cores (UART, SPI, CRC, Ethernet MAC/ARP/UDP, SGMII, Xilinx IP wrappers); clash-vexriscv"
 note = """A good standard library and growing protocol and core libraries (QBayLogic, the bittide project), but small \
 (tens of GitHub stars; clash-cores isn't on Hackage), and the processor is VexRiscv wrapped from SpinalHDL. \
 Between 1 and 2, so the lower."""

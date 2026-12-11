@@ -24,9 +24,9 @@ evidence = "toolchains/xls/README.md"
 [features.flow-control]
 level = 2
 how = "recv_if_non_blocking(tok, ins[i], !up.valid, zero!<Packet>()); send_if(tok, outs[i], exits, data)"
-note = """Channels are the language's communication primitive; codegen derives valid/ready ports and the stall \
-logic. Channels are always ready/valid (no valid-only), so the ring's backpressure-free outputs cost a done-flop \
-each."""
+note = """Channels are the language's communication primitive; codegen derives valid/ready ports and the stall logic. \
+DSLX channels are always ready/valid at this release (the IR's valid-only and no-flow-control channels aren't produced \
+from DSLX), so the ring's backpressure-free outputs cost a done-flop each."""
 evidence = "designs/ring/xls/ring.x"
 
 [features.declarations]

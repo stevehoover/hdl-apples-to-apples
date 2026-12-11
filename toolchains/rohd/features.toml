@@ -16,9 +16,10 @@ evidence = "designs/ring/rohd@generic/ring.dart"
 [features.timing-abstraction]
 level = 2
 how = "Pipeline(clk, stages: [(p) => [...], (p) => [...]]) with p.get(signal)"
-note = """Core ROHD's Pipeline places logic in stage lambdas and inserts the flops for every signal used across \
-stages (with per-stage stalls); retiming means moving statements between stages. It is a library construct with \
-Conditional-only stage bodies; plain designs (like the ring) place flops manually. Not exercised by the ring."""
+note = """Core ROHD's Pipeline places logic in stage lambdas and inserts the flops for every signal used across stages \
+(with per-stage stalls); retiming means moving statements between stages. It is a library construct with \
+Conditional-only stage bodies; plain designs (like the ring) place flops manually. Exercised by the RISC-V core and \
+change study, not the ring."""
 evidence = "https://intel.github.io/rohd-website/docs/pipelines/"
 
 [features.flow-control]

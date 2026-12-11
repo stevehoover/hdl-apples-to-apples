@@ -178,8 +178,8 @@ evidence = "https://docs.myhdl.org/en/stable/manual/; toolchains/myhdl/README.md
 [ecosystem.maintenance]
 level = 0
 how = "GitHub myhdl/myhdl: 0.11.52 (Sep 2026) after 0.11.51 (Dec 2024); 4 commits from 4 people in the year to Nov 2026"
-note = """A small community keeps it working on new Pythons (3.13/3.14) and fixes VHDL output, with no feature \
-development; 39 contributors over 20 years."""
+note = """A small community keeps it working on new Pythons (3.13/3.14) and fixes VHDL output; its last feature \
+additions were in 2024 (class-based design, #447); 39 contributors over 20 years."""
 evidence = "https://github.com/myhdl/myhdl/commits/master; https://pypi.org/project/myhdl/#history"
 
 [ecosystem.generated-code]

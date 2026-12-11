@@ -194,7 +194,7 @@ evidence = "https://filamenthdl.com/docs/lang/tutorial.html; toolchains/filament
 [ecosystem.maintenance]
 level = 0
 how = "GitHub cucapra/filament: one commit in the year to Nov 2026 (a .gitignore change, July 2026); the last development was Aug 2025; no releases or tags"
-note = "A research prototype (Cornell's Capra group) that is effectively dormant, with no Cargo.lock, so dependencies float."
+note = "A research prototype (Cornell's Capra group) whose repo is effectively dormant (the research continues: ASPLOS 2026 describes it as Lilac), with no Cargo.lock, so dependencies float."
 evidence = "https://github.com/cucapra/filament/commits/main"
 
 [ecosystem.generated-code]

@@ -50,8 +50,9 @@ evidence = "designs/ring/dfhdl/Ring.scala"
 [features.clock-gating]
 level = 0
 how = "if (en) r.din := x"
-note = """Enables are ordinary conditional logic in the RT domain; no clock-enable or gated-clock construct in 0.23 \
-(domain configs set clock edge and reset, not enables)."""
+note = """Enables are ordinary conditional logic in the RT domain; no clock-enable construct in 0.23 (domain configs \
+set clock edge and reset, not enables). Related domains may derive (typically gate) a clock (RTDerivedClkDomain), but \
+the cell is supplied by hand; not exercised."""
 evidence = "https://dfianthdl.github.io/user-guide/design-domains/"
 
 [features.native-sim]

@@ -172,10 +172,10 @@ evidence = "https://github.com/VHDL-LS/rust_hdl; https://github.com/ghdl/ghdl-la
 [ecosystem.errors]
 level = 1
 how = "GHDL: file:line:col with the source line and a caret; NVC; Sigasi and VHDL-LS in the editor"
-note = """Strict typing turns many mistakes into errors, but GHDL's messages are terse: tried here, `no declaration for \
-"cnt_typo"`, and an 8-bit to 4-bit assignment is only a warning ("value constraints don't match target ones", a \
-run-time error); the README's ambiguous `&` gives "can't resolve overload". NVC and Sigasi give fuller diagnostics; \
-taking the lower for GHDL, this repo's toolchain."""
+note = """Strict typing turns many mistakes into errors, but GHDL's messages are terse: tried here, `no declaration \
+for "cnt_typo"`, and an 8-bit to 4-bit assignment is a warning at analysis ("value constraints don't match target \
+ones") and an error at elaboration and in --synth ("out of bound expression"); the README's ambiguous `&` gives "can't \
+resolve overload". NVC and Sigasi give fuller diagnostics; taking the lower for GHDL, this repo's toolchain."""
 evidence = "toolchains/vhdl/README.md; https://www.nickg.me.uk/nvc/"
 
 [ecosystem.libraries]

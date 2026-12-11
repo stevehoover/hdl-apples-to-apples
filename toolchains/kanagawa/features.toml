@@ -37,7 +37,7 @@ evidence = "https://github.com/microsoft/kanagawa/tree/v1.4.0/doc"
 [features.type-safety]
 level = 1
 how = "uint9 z = x + y (widening); uint2 z = x + 1 narrows silently"
-note = "Arithmetic widens to avoid loss, and struct/bool/type mismatches are errors, but assignments narrow integers silently (--Wconversion warns, for initializers only; designated initializers reject narrowing)."
+note = "Arithmetic widens to avoid loss, and struct/bool/type mismatches are errors, but assignments narrow integers silently (--Wconversion warns, for initializers only; designated initializers reject narrowing; --check-narrowing-assignment asserts in simulation that no value is lost, unused here)."
 evidence = "https://github.com/microsoft/kanagawa/tree/v1.4.0/doc"
 
 [features.implicit-clock]

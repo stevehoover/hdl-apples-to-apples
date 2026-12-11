@@ -16,9 +16,9 @@ evidence = "designs/ring/pyrope@generic/ring.prp"
 [features.timing-abstraction]
 level = 2
 how = "stage[2] x = a * b; pipe[3] f(...); out:U8@[2]"
-note = """Language-level stages: `stage[N]`/`pipe[N]` insert the flops (left to synthesis to retime) and `@[N]` \
-cycle annotations are checked. Range latencies (`pipe[A..<B]`) and `retime` go further, but `retime` isn't \
-implemented in LiveHD."""
+note = """Language-level stages: `stage[N]`/`pipe[N]` insert the flops (at a comb body's outputs; LiveHD doesn't \
+retime) and `@[N]` cycle annotations are checked. Range latencies (`pipe[A..<B]`) and `retime` go further, but \
+`retime` isn't implemented in LiveHD."""
 evidence = "https://masc-ucsc.github.io/docs/pyrope/06c-pipelining/"
 
 [features.flow-control]

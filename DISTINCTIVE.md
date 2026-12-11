@@ -17,11 +17,10 @@ Logic is assigned to stages, and the compiler inserts the flip-flops that carry 
 retiming means moving logic between stages rather than rewriting registers. On the RISC-V core, pipeline
 constructs that also let a stage refer to other stages' values gave the smallest cores ([Code][code]).
 
-- **TL-Verilog**: `|pipe` pipelines with `@N` stages; `>>N$sig` refers to a value from N transactions (cycles)
-  earlier, and staging flip-flops are inferred. `>>1$ANY` is the ring's whole register logic (120 core tokens, the
-  smallest base ring). The RISC-V core has the fewest characters with Silice's (0.77x SystemVerilog's), though its
-  sigils tokenize into more LLM tokens (0.94x). Using a value before its stage is an error, but a wrong `>>N`
-  offset shows only in simulation.
+- **TL-Verilog**: `|pipe` pipelines with `@N` stages; `>>N$sig` refers to a value N transactions (cycles) earlier, and
+  staging flip-flops are inferred. `>>1$ANY` is the ring's whole register logic (120 core tokens, the smallest base
+  ring); the RISC-V core ties Silice's for fewest characters (0.77x SystemVerilog's; 0.94x in tokens, as sigils split).
+  A use before its stage is an error, but a wrong `>>N` offset shows only in simulation.
 - **Silice**: `->` separates the stages of an `always` or algorithm pipeline; assigned variables trickle down to
   later stages, and `^=` publishes a value to earlier stages in the same cycle (hazards, redirects, bypasses), `v=`
   to later ones and `vv=` to all, a cycle later. The smallest RISC-V core in tokens and characters (1,470 / 3,023).
@@ -36,11 +35,11 @@ constructs that also let a stage refer to other stages' values gave the smallest
   rejects mixes rather than aligning them. `retime` is documented but not implemented in LiveHD, and no design here
   used `stage` or `pipe` (they have no stall).
 
-Moving branch resolution a stage later needed no new pipeline registers where stages refer to each other's values,
-but its cost tracked the squash logic more than the pipeline style (Clash 77 tokens, Spade 119, Silice 124,
-SpinalHDL 152, SystemVerilog 199, TL-Verilog 202) ([Changing a design][change]). Stage references didn't shrink
-every core (Spade's is 1.28x SystemVerilog's, mostly typed decode), and with no flush outside SpinalHDL, every other
-core carries a hand-written valid bit for squashes ([Code][code]).
+Moving branch resolution a stage later needed no new pipeline registers where stages refer to each other's values, but
+its cost tracked the squash logic (Clash 77 tokens, Spade 119, Silice 124, SpinalHDL 152, SystemVerilog 199, TL-Verilog
+202) ([Changing a design][change]). Stage references didn't shrink every core (Spade's is 1.28x SystemVerilog's, mostly
+typed decode), and with no flush outside SpinalHDL, every other core hand-writes a valid bit for squashes
+([Code][code]).
 
 #### Holding and flushing a pipeline
 
@@ -62,13 +61,12 @@ Kanagawa 97, with its memory response retyped). Language or library constructs t
   **Silice**: `stall;` in an algorithm pipeline (not exercised: the core's `always`-block pipeline can't stall).
 
 Where a pipeline construct has no hold, or the agent didn't use one, it was rebuilt: TL-Verilog (832 tokens: a
-when-condition makes values don't-care rather than held, so each stage became a scope recirculating `$ANY` and every
+when-condition makes values don't-care rather than held, so each stage became a scope recirculating `$ANY`, and every
 cross-stage reference was re-pathed; TL-Verilog CPUs such as WARP-V replay instead), Silice (649: `always`-block
-pipelines can't stall), Filament (1,800, mechanical: enables come from static invocation events, so 33 register
-instances became holding ones). Clash's 476 were its agent's choice of an enable per register: `andEnable` around a
-stage function holds every register in it, and a reproduction passed in 129. Step 3 had already exposed a
-stall/squash hazard in six cores: ROHD's and Spade's built-in stalls held a squashed instruction, which then ran,
-and four hand-written stalls lost the jump; each was a one-line fix.
+pipelines can't stall) and Filament (1,800, mechanical: enables come from static invocation events, so 33 register
+instances became holding ones). Clash's 476 were its agent's choice of an enable per register; `andEnable` around a
+stage function passed in 129. Step 3 had exposed a stall/squash hazard in six cores (ROHD's and Spade's built-in stalls
+ran a squashed instruction; four hand-written stalls lost the jump), each fixed in one line.
 
 #### Compiler scheduling
 
@@ -98,10 +96,11 @@ clock-by-clock designs cost none (-3% to +5%).
 The compiler knows when values are valid, so misaligned reads are compile errors.
 
 - **Filament**: timeline types: each port's value is available in an interval relative to its component's event
-  (`in: ['G, 'G+1] 32`), events have delays (initiation intervals), and an SMT solver proves every read in range
-  ("if it type checks, it's correctly pipelined"); output parameters (`some L`) carry a child's latency, a
-  generated core's included, to its callers' checked schedules (not exercised). The types describe one invocation,
-  so every design needed a trusted state primitive, and only the IDCT's product stages kept typed latencies.
+  (`in: ['G, 'G+1] 32`), events have delays (initiation intervals), and an SMT solver proves every read in range ("if it
+  type checks, it's correctly pipelined"); output parameters (`some L`) carry a child's latency, a generated core's
+  included, to its callers' checked schedules, and `extern` gives existing Verilog a trusted timeline signature (not
+  exercised beyond state primitives). The types describe one invocation, so every design needed a trusted state
+  primitive; only the IDCT's product stages kept typed latencies.
 - **Spade**: unit kinds as latency contracts (`fn` combinational, `entity` stateful, `pipeline(N)` with its depth
   checked at every `inst(N)`); reading a sub-pipeline's result before its latency has elapsed is a compile error
   (only the depth checks were exercised).
@@ -122,11 +121,11 @@ to data among the few properties that make pipeline hazards less likely ([Real b
   SandPiper derives gating from them ([Gating][gating]); its X-injection (`--xinj`) makes invalid values X, so in a
   four-state simulator a consumed one propagates X toward checked outputs (not exercised: Verilator is two-state).
   `$StateSig` state holds across invalid transactions. Conditions are opt-in, and misuse outside them isn't flagged.
-- **Clash** (`Maybe`), **Spade** (`Option<T>`) and **Bluespec** (`Maybe`, and implicit conditions that make a
-  method's value unreadable unless valid): the payload is unreadable without a match or an explicit unwrap
-  (`fromJustX`, `unwrap_or_undef`, `validValue`), the bug study's only full typed validity. Their `'x` payloads cost
-  gating logic Yosys doesn't optimize: ring +14% (Clash) and +17% (Spade) area; `@valid-bit` variants recover the
-  baseline ([Hardware][hardware]).
+- **Clash** (`Maybe`), **Spade** (`Option<T>`) and **Bluespec** (`Maybe`, and implicit conditions that make a method's
+  value unreadable unless valid): the payload is unreadable without a match or an explicit unwrap (`fromJustX`,
+  `unwrap_or_undef`, `validValue`), the bug study's only full typed validity. Their `'x` payloads cost gating logic
+  Yosys doesn't optimize (ring area +14% Clash, +17% Spade; `@valid-bit` variants recover the baseline,
+  [Hardware][hardware]).
 - **Hardcaml** (`With_valid`), **Chisel** (`Valid`, with `Pipe`), **SpinalHDL** (`Flow`, `Stream`), **Kanagawa**
   (`optional<T>`) and **PipelineC** (`stream(T)`) pair data with a valid bit in the library, without compiler
   semantics.
@@ -367,14 +366,12 @@ elaborating, and one builds the crossing.
 
 #### Guarded atomic rules
 
-- **Bluespec**: hardware is rules that fire atomically when their guards hold, at most once a cycle, scheduled by
-  the compiler (conflicts, urgency, and attributes such as `(* fire_when_enabled *)` that it checks), with methods
-  whose implicit conditions become handshakes. Atomicity means a killed instruction can't take one effect without
-  the rest, and the real-bug study ranked Bluespec highest (4 bugs unlikely, 49 less likely, with that ranking
-  called soft) ([Real bugs][bugs]). The costs: intra-cycle communication goes through wires the scheduler must
-  order (WB < MEM < EX < ID < IF on the RISC-V core; the change study's first hold formed a cycle bsc rejected), and
-  turning methods into Verilog ports takes a wrapper (module tier 80-522 tokens) ([Semantics that needed
-  care][semantics]).
+- **Bluespec**: hardware is rules that fire atomically when their guards hold, at most once a cycle, scheduled by the
+  compiler (conflicts, urgency, and attributes such as `(* fire_when_enabled *)` that it checks), with methods whose
+  implicit conditions become handshakes. A killed instruction can't take one effect without the rest, and the real-bug
+  study ranked Bluespec highest (4 bugs unlikely, 49 less likely; a soft ranking) ([Real bugs][bugs]). The cost is
+  intra-cycle communication through wires the scheduler must order (WB < MEM < EX < ID < IF on the RISC-V core; the
+  change study's first hold formed a cycle bsc rejected) ([Semantics that needed care][semantics]).
 - **Kanagawa**: `atomic` blocks (`[[schedule(N)]]`) make a thread's read-modify-write of shared state indivisible
   among concurrent threads: opt-in and unguarded, unlike rules. With state written only by a passing thread, the
   bug study ranked Kanagawa second (3 unlikely, 47 less likely).
@@ -466,117 +463,108 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
 
 ### SystemVerilog
 
-- The baseline and the common target: every tool reads it directly (nothing to map back), and, with Veryl, the
-  only language whose reuse survives as a parameterized Verilog module ([Verilog output][output]).
-- An IEEE standard with several independent implementations and the largest ecosystem: coverage, constrained random
-  and `bind` in the language beside SVA (UVM on top) ([Verification][verification]), the most editor support,
-  commercial source-level debuggers, and the form hardware IP is delivered in.
-- Port lists make a backward signal just a port, and module-scoped types let the decoder reuse its stages unedited;
-  the cost is stitching (32% of the decoder core) ([Backward signals][backward]).
-- Costs: the pitfalls other languages remove (silent truncation, context-determined signedness, blocking vs
-  nonblocking, separate declarations). Of the 7 real bugs other languages prevent outright, 5 are its own pitfalls,
-  one is illegal SystemVerilog that its open-source tools accepted, and one needs the tagged unions they don't
-  support ([Real bugs][bugs]).
+- The baseline and common target: every tool reads it directly, and, with Veryl, its reuse alone survives as a
+  parameterized Verilog module ([Verilog output][output]); port lists make a backward signal just a port, and
+  module-scoped types let the decoder reuse its stages unedited, at the cost of stitching (32% of the decoder core)
+  ([Backward signals][backward]).
+- An IEEE standard with several independent implementations and the largest ecosystem: coverage, constrained random and
+  `bind` beside SVA ([Verification][verification]), the most editor support, commercial source-level debuggers, and the
+  form hardware IP is delivered in.
+- Costs: the pitfalls other languages remove (silent truncation, context-determined signedness, blocking vs nonblocking,
+  separate declarations). Of the 7 real bugs other languages prevent outright, 5 are its own pitfalls, one is illegal
+  SystemVerilog that its open-source tools accepted, and one needs the tagged unions they don't support ([Real
+  bugs][bugs]).
 
 ### VHDL-2008
 
-- Strong typing with explicit conversions (`std_logic_vector` vs `unsigned` vs `integer`): type mismatches are
-  compile errors and length mismatches elaboration errors, and a `case` must cover its type ([Sum types][sumtypes]);
-  with Bluespec, the best seeded-bug reporting after SpinalHDL (15 vs 17 of 18).
-- Delivers a Verilog module with no wrapping (module tier 0 on all four measured designs), and PSL is part of the
-  language (GHDL supports it, so SymbiYosys proves VHDL properties); OSVVM and VUnit add coverage and test running.
-- Costs: verbose on every design (1.24-1.5x SystemVerilog's core tokens), with no conditional expressions in
-  VHDL-2008; case-insensitive names (alone among the 21) that collided with other names and keywords; a generic
-  payload port needs a generic package (1.7x the base's total; VHDL-2019 drops it, but GHDL doesn't support that);
-  GHDL's Verilog, needed only by this study's flow, is netlist-like (19% of the RISC-V core's names).
+- Strong typing with explicit conversions: type mismatches are compile errors, length mismatches elaboration errors, and
+  a `case` must cover its type ([Sum types][sumtypes]); with Bluespec, the best seeded-bug reporting after SpinalHDL (15
+  vs 17 of 18). Integer subtypes are sized by their range ([Ranges][ranges]).
+- An entity is the delivered Verilog module (module tier 0 on all four measured designs); the two-process record style
+  held the pipeline with `v := r` (35 tokens), with the lowest change-study churn (0.68, with PipelineC); PSL is part of
+  the language.
+- Costs: verbose on every design (1.24-1.5x SystemVerilog's core tokens), with no conditional expressions in VHDL-2008;
+  case-insensitive names (alone among the 21) that collided with other names and keywords; a generic payload port needs
+  a generic package (1.7x the base's total; VHDL-2019 drops it, but GHDL doesn't support that); GHDL's Verilog, needed
+  only by this study's flow, is netlist-like (19% of the RISC-V core's names).
 
 ### Veryl
 
-- SystemVerilog semantics in modern syntax (`let`/`var`, no blocking/nonblocking choice): a day to learn from
-  SystemVerilog, the shortest from-base time here.
-- Typed clocks and resets with project-wide polarity ([Clocks][clocks]), domain annotations whose crossings are
-  errors ([Crossings][cdc]), and an analyzer that rejects multiple drivers and combinational loops in source terms
-  (with SpinalHDL, full marks on both seeded bugs).
-- The only hand-written-quality generated output, with source maps, and shared parameterized modules ([Verilog
-  output][output]); `$std` components (`fifo`, `ram`); `veryl synth` estimates area, timing and power on built-in
-  cell libraries (not exercised).
-- Costs: SystemVerilog's expression semantics (silent truncation; signedness through `? :`, its agent's main
-  stumble), arrays declared by size without `[lo:hi]` ranges, and pre-1.0 releases, mostly by one developer.
+- SystemVerilog semantics in modern syntax (`let`/`var`, no blocking/nonblocking choice), a day to learn from
+  SystemVerilog; typed clocks and resets with project-wide polarity ([Clocks][clocks]) and checked crossings
+  ([Crossings][cdc]); an analyzer that rejects multiple drivers and combinational loops in source terms (with SpinalHDL,
+  full marks on both seeded bugs).
+- The only hand-written-quality generated output, with source maps and shared parameterized modules ([Verilog
+  output][output]); `$std` components; `veryl synth` area, timing and power estimates (not exercised).
+- Costs: SystemVerilog's expression semantics (silent truncation; signedness through `? :`, its agent's main stumble),
+  arrays declared by size without `[lo:hi]` ranges, and pre-1.0 releases, mostly by one developer.
 
 ### TL-Verilog
 
-- The only structural payload transport, `$ANY` ([Payloads][payloads]), and timing-abstract pipelines (`@N`,
-  `>>N`) with inferred staging ([Pipeline stages][stages]): the smallest base ring and, with Silice, the fewest
-  RISC-V characters.
-- Validity as when-conditions, from which SandPiper derives clock gates or enables, the only gates here derived from
-  validity ([Validity][validity], [Gating][gating]).
-- Replicated scopes with implicit index matching ([Replicated scopes][scopes]); sub-blocks connected by naming each
-  other's signals ([Backward signals][backward]); the smallest vocabulary (53 tokens, 23 new) and the leanest
-  component tier (macros add 18-86 tokens to the core).
-- Output that keeps every name, line for line, with `` `line `` directives, and source-level debug and `\viz_js`
-  visualization in Makerchip ([Verilog output][output], [Debugging][debug]).
-- Costs: no stall (the change study's hold took 832 tokens; its CPUs replay), `>>N` offsets checked only in
-  simulation, untyped M5 macros, SystemVerilog's permissive widths, sigils that tokenize into more pieces, no memory
-  construct, and a proprietary compiler, used here as a cloud service whose build (October 2026) trails development.
+- The only structural payload transport, `$ANY` ([Payloads][payloads]); timing-abstract pipelines with inferred staging
+  ([Pipeline stages][stages]): the smallest base ring and, with Silice, the fewest RISC-V characters; validity as
+  when-conditions, from which SandPiper derives the only validity-derived clock gates or enables here
+  ([Validity][validity], [Gating][gating]).
+- Replicated scopes ([Replicated scopes][scopes]) and sub-blocks connected by naming each other's signals ([Backward
+  signals][backward]); the smallest vocabulary (53 tokens, 23 new) and leanest component tier; output that keeps every
+  name, line for line, with `` `line `` directives, and Makerchip's source-level debug and `\viz_js` visualization
+  ([Verilog output][output], [Debugging][debug]).
+- Costs: no stall (the change study's hold took 832 tokens; its CPUs replay), `>>N` offsets checked only in simulation,
+  untyped M5 macros, SystemVerilog's permissive widths, sigils that tokenize into more pieces, no memory construct, and
+  a proprietary compiler, used here as a cloud service whose build (October 2026) trails development.
 
 ### Bluespec (BSV)
 
-- Guarded atomic rules scheduled by the compiler, which checks the order of same-cycle communication, and methods
-  whose implicit conditions become `RDY`/`EN` handshakes and guard their values ([Rules][rules],
-  [Handshakes][handshakes], [Validity][validity]); a rule that doesn't fire writes nothing, so the hold was three
-  guards ([Hold][hold]).
-- `StmtFSM`, the only exercised sequential style that stayed cycle-exact ([FSMs][fsms]); the smallest Zba/Zbb change
-  (551 tokens).
-- Clocks as first-class values in clock families, with crossings checked ([Clocks][clocks], [Crossings][cdc]);
-  Bluesim; the BDW IDE ([Debugging][debug]); a second, Haskell-like syntax (Bluespec Classic, same compiler).
+- Guarded atomic rules whose same-cycle order the compiler derives and checks ([Rules][rules]), implicit conditions that
+  become `RDY`/`EN` handshakes and guard values ([Handshakes][handshakes], [Validity][validity]), a hold of three rule
+  guards ([Hold][hold]), the only exercised sequential style that stayed cycle-exact ([FSMs][fsms]), and clock families
+  with checked crossings ([Clocks][clocks], [Crossings][cdc]).
+- The smallest Zba/Zbb change (551 tokens); seeded-bug reporting with VHDL's, after SpinalHDL's (15 of 18); Bluesim, the
+  BDW IDE ([Debugging][debug]) and a second, Haskell-like syntax (Bluespec Classic, same compiler).
 - Costs: 20 days from scratch (rules, provisos, numeric types), a ring core 1.7x SystemVerilog's (methods and wires;
-  RISC-V and UART near or below it), a wrapper turning methods into ports, numeric types for a size parameter (713
-  tokens, [Sizes][sizes]), and few names surviving into the Verilog (31% on the RISC-V core).
+  RISC-V and UART near or below it), a wrapper turning methods into ports (module tier 80-522 tokens), numeric types for
+  a size parameter (713 tokens, [Sizes][sizes]), and few names surviving into the Verilog (31% on the RISC-V core).
 
 ### Spade
 
-- First-class pipelines: stage references (`stage(ex).x`) and dynamic pipelines whose stalls compose, so the hold
-  was one condition (47 tokens) ([Pipeline stages][stages], [Hold][hold]); latency-checked unit kinds ([Timing in
-  types][timing-types]); type-level sizes with defaults (RV32E 364 tokens, [Sizes][sizes]).
-- Rust's ADTs in hardware: `Option<T>` and enums with payloads, matched exhaustively ([Sum types][sumtypes]); `inv`
-  ports for backward signals, checked to be set exactly once ([Backward signals][backward]).
+- First-class pipelines: stage references and dynamic pipelines whose stalls compose (the hold: one condition)
+  ([Pipeline stages][stages], [Hold][hold]); latency-checked unit kinds ([Timing in types][timing-types]); type-level
+  sizes with defaults ([Sizes][sizes]); `Option<T>` and enums with payloads, matched exhaustively ([Sum
+  types][sumtypes]); `inv` ports set exactly once ([Backward signals][backward]).
 - An opt-in pass deriving register enables from `Option` ([Gating][gating]), Spade values in Surfer and cocotb, and
   Rust-style errors with suggested fixes, which stood out in the study.
-- Costs: option-type payload overhead (ring +17% area), a stall that fans out to every earlier register and no
-  flush, no compile-time evaluation beyond type-level integers (its first Huffman tables made 22.5 million wire
-  bits), and, in v0.20.0, a compiler panic and a codegen bug, each with a workaround.
+- Costs: option-type payload overhead (ring +17% area), a stall that fans out to every earlier register and no flush, no
+  compile-time evaluation beyond type-level integers (its first Huffman tables made 22.5 million wire bits), and, in
+  v0.20.0, a compiler panic and a codegen bug, each with a workaround.
 
 ### Pyrope
 
-- Function kinds and checked `@[N]` output cycles as latency contracts, and `stage[N]` delays whose cycles are
-  tracked ([Timing in types][timing-types]).
-- Unbounded-precision integers with range checking (`wrap`, `sat`) ([Ranges][ranges]) and a per-memory read
-  ordering (`ordering="fwd"` gave write-through) ([Sequential semantics][sequential]); its memory was the only
-  register file Yosys mapped to iCE40 block RAM.
-- Clock gates emitted by lhd, explicit or derived from conditional calls ([Gating][gating]); `Clock`/`Reset` port
-  types that made its JPEG drop-in wrapper-free; `test` blocks, and formal checking that produced a counterexample
-  test. Inferred validity and `fluid` handshakes landed in LiveHD after the study's pin ([Validity][validity]).
-- Costs: at the pinned commit, no `fluid` or `retime`, explicit template binding, no tuple payloads in registers,
-  and a simulator that crashed here; no releases (an hour-long source build), netlist-like output, no component
-  library, and the most failed attempts in the later rounds.
+- Function kinds and checked `@[N]` output cycles as latency contracts, and tracked `stage[N]` delays ([Timing in
+  types][timing-types]); range-checked unbounded integers ([Ranges][ranges]); a per-memory read ordering (`"fwd"` gave
+  write-through, the only register file Yosys mapped to iCE40 block RAM) ([Sequential semantics][sequential]).
+- Clock gates emitted by lhd ([Gating][gating]); `Clock`/`Reset` port types that made its JPEG drop-in wrapper-free;
+  `test` blocks, and formal checking that produced a counterexample test. Inferred validity and `fluid` handshakes
+  landed in LiveHD after the study's pin ([Validity][validity]).
+- Costs: at the pinned commit, no `fluid` or `retime`, explicit template binding, no tuple payloads in registers, and a
+  simulator that crashed here; no releases (an hour-long source build), netlist-like output, no component library, and
+  the most failed attempts in the later rounds.
 
 ### Silice
 
 - Language-level pipelines whose variables trickle down, with `^=` for hazards: the smallest RISC-V core in tokens
-  ([Pipeline stages][stages]).
-- Algorithms compiled to FSMs by documented per-construct cycle rules, with generated run/done handshakes
-  ([FSMs][fsms], [Handshakes][handshakes]); `<::` bindings that read a cycle-start value
+  ([Pipeline stages][stages]); algorithms compiled to FSMs by documented per-construct cycle rules, with generated
+  run/done handshakes ([FSMs][fsms], [Handshakes][handshakes]); `<::` bindings that read a cycle-start value
   ([Sequential semantics][sequential]).
 - A Lua preprocessor rerun per instantiation with its port widths ([Text generation][textgen]), and a `riscv` block
   embedding a soft core with its C firmware (not exercised).
-- Costs: sequential semantics caused a decoder bug, `always`-block pipelines can't stall (hold: 649 tokens), and a
-  cycle check that assumes every output depends on every input needs `output(!)` on two-way handshakes.
+- Costs: sequential semantics caused a decoder bug, `always`-block pipelines can't stall (hold: 649 tokens), and a cycle
+  check that assumes every output depends on every input needs `output(!)` on two-way handshakes.
 
 ### Filament
 
 - Timeline types: pipelining correctness, including that no instance is reused too early, and parameterized widths
   proved by an SMT solver ([Timing in types][timing-types], [Sizes][sizes]); output parameters that carry a child's
-  latency, including a generated core's, to its callers (not exercised).
+  latency, a generated core's included, to its callers (not exercised).
 - Costs: the types describe one invocation, so every design needs a trusted state primitive; structural code with no
   operators, `case` or `if` on signals (cores 1.8-3.5x SystemVerilog's; a run-time hold touched all 33 register
   instances, 1,800 tokens); netlist-like output with 50 global modules in a drop-in; and a research prototype quiet
@@ -586,35 +574,32 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
 
 - Untimed functions and procs scheduled to a clock period with technology delay models ([Scheduling][scheduling]);
   channels with derived valid/ready ([Handshakes][handshakes]); an all-or-nothing activation, so the hold was one
-  blocking receive ([Hold][hold]).
-- Arithmetic on sizes in types ([Sizes][sizes]), exhaustive `match`, and immutable values: with SpinalHDL, third in
-  the real-bug ranking; `#[quickcheck]` properties tested or proved ([Verification][verification]), and `` `line ``
-  directives.
+  blocking receive ([Hold][hold]); arithmetic on sizes in types ([Sizes][sizes]), exhaustive `match` and immutable
+  values (with SpinalHDL, third in the real-bug ranking); `#[quickcheck]` properties tested or proved
+  ([Verification][verification]).
 - Costs: the scheduler can't build a feedback pipeline (2.2-2.9x the cycles), all proc state resets, with no opt-out
-  (RISC-V +16% tool-gated power; the decoder's RAMs +57%), procs coupled both ways in a cycle can't be composed,
-  typed literals lengthen code, the optimizer hid RAM write enables (+77% area until rephrased), and an adapter is
-  always needed.
+  (RISC-V +16% tool-gated power; the decoder's RAMs +57%), procs coupled both ways in a cycle can't be composed, typed
+  literals lengthen code, the optimizer hid RAM write enables (+77% area until rephrased), and an adapter is always
+  needed.
 
 ### Kanagawa
 
-- Wavefront threading: C++-like classes whose methods become compiler-scheduled pipelines with derived valid/rdy,
-  FIFOs and arbiters ([Scheduling][scheduling]); production use at Microsoft, with a multi-hart RISC-V core in its
-  standard library.
-- State written only by a passing valid thread (derived enables) and `atomic` blocks: second in the real-bug
-  ranking ([Rules][rules], [Gating][gating]); sub-blocks as calls gave the least stitching on the 2-D IDCT
-  ([Backward signals][backward]).
+- Wavefront threading: C++-like classes whose methods become compiler-scheduled pipelines with derived valid/rdy, FIFOs
+  and arbiters ([Scheduling][scheduling]); production use at Microsoft, with a multi-hart RISC-V core in its standard
+  library. State written only by a passing valid thread (derived enables) and `atomic` blocks: second in the real-bug
+  ranking ([Rules][rules], [Gating][gating]); sub-blocks as calls gave the least stitching on the 2-D IDCT ([Backward
+  signals][backward]).
 - Costs, mostly of pinning threads to `[[latency(0)]]` methods: +3% to +53% area and a ~20-cycle startup the specs'
-  post-reset traffic can't wait for (its scheduled UART passes RTL simulation only). Its own: weak diagnostics (5 of
-  18; width, double-write and ordering bugs are legal), documented automatic clock gating not yet implemented, a
-  miscompile, and an adapter everywhere.
+  post-reset traffic can't wait for (its scheduled UART passes RTL simulation only). Its own: weak diagnostics (5 of 18;
+  width, double-write and ordering bugs are legal), documented automatic clock gating not yet implemented, a miscompile,
+  and an adapter everywhere.
 
 ### PipelineC
 
 - Automatic pipelining of stateless functions to a frequency target using synthesis and place-and-route timing
-  ([Scheduling][scheduling]; not exercised), alongside clock-by-clock `MAIN` functions whose hardware matched
-  SystemVerilog's (-3% to +5% area).
-- Conditional calls as clock enables ([Domain enables][domains]), globals as wires between `MAIN`s and clock domains
-  ([Crossings][cdc]), and the third-smallest change-study total (1,527 tokens).
+  ([Scheduling][scheduling]; not exercised), beside clock-by-clock `MAIN` functions whose hardware matched
+  SystemVerilog's (-3% to +5% area); conditional calls as clock enables ([Domain enables][domains]), globals as wires
+  between `MAIN`s and clock domains ([Crossings][cdc]), and the third-smallest change-study total (1,527 tokens).
 - Costs, of the C front end used here (upstream now calls it legacy; its Python front end, untried, adds generics,
   resets and native simulation): C macros as the only generics, sequential semantics (a decoder bug), derived FSMs
   without reset, 47 helper modules in a drop-in, builds of ~25 s (RISC-V) to ~6 minutes (decoder), and the weakest
@@ -622,100 +607,92 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
 
 ### Clash
 
-- The only inferred generic transport: a ring with no type signatures at all, the fewest ring tokens (109)
-  ([Payloads][payloads]); backward signals as lazy recursive bindings, giving the smallest decoder top ([Backward
-  signals][backward]).
-- Hidden clock, reset and enable, with domains as types (crossing one is a type error), `andEnable` over any group
-  of registers ([Domain enables][domains], [Crossings][cdc]), and `autoReg` enables from `Maybe` ([Gating][gating]).
-- Designs are Haskell functions, simulated by running them (with `Index n` range checks, [Ranges][ranges]);
-  `DSignal` puts cycles in types; Template Haskell computes tables at compile time; temporal assertions render to
-  SVA/PSL.
-- Costs: 20 days from scratch (Haskell), `Maybe` payload overhead (ring +14% area), a type-level size in every
-  signature (510 tokens), and few names surviving (27% ring, 38% RISC-V), with no source locations.
+- The only inferred generic transport, the fewest ring tokens (109) ([Payloads][payloads]); backward signals as lazy
+  recursive bindings, giving the smallest decoder top ([Backward signals][backward]); hidden clock, reset and enable,
+  with domains as types ([Crossings][cdc]), `andEnable` over any group of registers ([Domain enables][domains]), and
+  `autoReg` enables from `Maybe` ([Gating][gating]).
+- Designs are Haskell functions, simulated by running them (with `Index n` range checks, [Ranges][ranges]); `DSignal`
+  puts cycles in types; Template Haskell computes tables at compile time; temporal assertions render to SVA/PSL.
+- Costs: 20 days from scratch (Haskell), `Maybe` payload overhead (ring +14% area), a type-level size in every signature
+  (510 tokens), and few names surviving (27% ring, 38% RISC-V), with no source locations.
 
 ### Chisel
 
 - The largest open hardware-generator ecosystem (Rocket Chip, Chipyard; Diplomacy negotiates parameters across
-  generators), and library valid/ready types (`Decoupled`, `Valid`, `Queue`, `Pipe`).
-- Resets typed by kind and inferred per module, and `withReset`/`withClock` for a region ([Clocks][clocks], [Domain
-  enables][domains]); assertions emitted as SVA in verification layers through CIRCT's `firtool`
-  ([Verification][verification]); the fewest agent output tokens after SystemVerilog (3k on the RISC-V core, which
-  passed on its first build), and a 26-token pipeline hold.
-- Costs: `:=`, the common connect, truncates silently (the checked `:#=` wasn't used), firtool's lowering hid an
-  enable from synthesis on the IDCT (+8% tool-gated power), and `SyncReadMem` can't hold a read.
+  generators), and library valid/ready types (`Decoupled`, `Valid`, `Queue`, `Pipe`); resets typed by kind and inferred
+  per module, and `withReset`/`withClock` for a region ([Clocks][clocks], [Domain enables][domains]); assertions as SVA
+  in verification layers ([Verification][verification]).
+- The fewest agent output tokens after SystemVerilog (3k on the RISC-V core, which passed on its first build), and a
+  26-token pipeline hold.
+- Costs: `:=`, the common connect, truncates silently (the checked `:#=` wasn't used), firtool's lowering hid an enable
+  from synthesis on the IDCT (+8% tool-gated power), and `SyncReadMem` can't hold a read.
 
 ### SpinalHDL
 
-- The Pipeline API: `haltWhen`, `bypass`, and `throwWhen`, the only first-class flush here, and the bug study's
-  only full derived pipeline control ([Hold][hold]); in tokens, the smallest change-study total, UART core, IDCT
-  total and decoder core (with `Area`s, [Backward signals][backward]).
-- `Stream`/`Flow` with an operator library, clock domains with `ClockEnableArea`, `ResetArea` and checked crossings
-  ([Domain enables][domains], [Crossings][cdc]), and elaboration errors for latches, loops and width mismatches: the
-  best seeded-bug reporting (17 of 18).
-- SpinalFormal runs SymbiYosys from Scala; VexRiscv and SoC generators built on its Fiber elaboration.
+- The Pipeline API: `haltWhen`, `bypass`, and `throwWhen`, the only first-class flush here, and the bug study's only
+  full derived pipeline control ([Hold][hold]); in tokens, the smallest change-study total, UART core, IDCT total and
+  decoder core (with `Area`s, [Backward signals][backward]).
+- `Stream`/`Flow` with an operator library; clock domains with `ClockEnableArea`, `ResetArea` and checked crossings
+  ([Domain enables][domains], [Crossings][cdc]); elaboration errors for latches, loops and width mismatches, the best
+  seeded-bug reporting (17 of 18); SpinalFormal; VexRiscv and SoC generators on its Fiber elaboration.
 - Costs: library semantics its agents read the source for (bubble-collapsing links, payloads loaded on bubbles,
   `StreamFifo`'s `latency = 2` default, documented under older flag names), and a glitchy `ClockGating` (no latch).
 
 ### DFHDL
 
-- Dataflow, register-transfer and event-driven domains in one syntax ([Levels][levels]).
-- `process` steps with `onEntry`/`fallThrough`, and documented zero-cost control flow in its waits and loops
-  ([FSMs][fsms]); related domains that drop a region's reset ([Domain enables][domains]); widths as Scala types where
-  known; readable output keeping parameters, structs and enums ([Verilog output][output]).
+- Dataflow, register-transfer and event-driven domains in one syntax ([Levels][levels]); `process` steps with
+  `onEntry`/`fallThrough`, and documented zero-cost control flow in its waits and loops ([FSMs][fsms]); related domains
+  that drop a region's reset ([Domain enables][domains]); widths as Scala types where known; readable output keeping
+  parameters, structs and enums ([Verilog output][output]).
 - Costs: registers without a reset value hold during reset unless placed in a no-reset domain (the dataflow ring's
-  +41%), no component library, a struct that can't be sized by a `CONST` parameter, and 0.23.3's crashes and a
-  silent miscompile: the most failed attempts in the controlled rounds (24; 6 in the later ones).
+  +41%), no component library, a struct that can't be sized by a `CONST` parameter, and 0.23.3's crashes and a silent
+  miscompile: the most failed attempts in the controlled rounds (24; 6 in the later ones).
 
 ### Amaranth
 
-- Domain transformations of finished modules, library components included: `EnableInserter`, `ResetInserter`,
-  `DomainRenamer` ([Domain enables][domains]).
-- Arithmetic that never overflows, mixed-sign operands included ([Ranges][ranges]); signatures checked by
-  `wiring.connect`, data layouts as views over bits, a built-in Python simulator with typed VCDs, and
-  `Assert`/`Print` in the language.
+- Domain transformations of finished modules, library components included (`EnableInserter`, `ResetInserter`,
+  `DomainRenamer`, [Domain enables][domains]); arithmetic that never overflows, mixed-sign operands included
+  ([Ranges][ranges]); signatures checked by `wiring.connect`, data layouts as views over bits, a built-in Python
+  simulator with typed VCDs, and `Assert`/`Print` in the language.
 - Costs: `.eq()` narrows and the last assignment wins, both silently, every `sync` signal resets unless marked
   `reset_less`, and a wrapper class for fixed port names (module tier 288-418 tokens).
 
 ### MyHDL
 
-- The smallest API of the embedded DSLs (27 new vocabulary tokens, 3 days from Python; 7 from scratch, the fewest of
-  all 21), one of the oldest embedded HDLs (2003), simulated by its own event-driven simulator and converted to
-  Verilog or VHDL.
-- `intbv` ranges as integers, with signedness from the range and `modbv` wrap-around ([Ranges][ranges]); ports with
-  no types or directions, so every block is width-generic (decoder stitching 2,678 tokens to SystemVerilog's 3,873).
-- Costs: a narrow convertible subset with converter bugs found by trial (some emit wrong Verilog with only a
-  warning), no record values in process code or output (payloads packed by hand), flattened output, and little
-  recent maintenance.
+- The smallest API of the embedded DSLs (27 new vocabulary tokens, 3 days from Python; 7 from scratch, the fewest of all
+  21), one of the oldest embedded HDLs (2003), with its own event-driven simulator and conversion to Verilog or VHDL;
+  `intbv` ranges as integers ([Ranges][ranges]); ports with no types or directions, so every block is width-generic
+  (decoder stitching 2,678 tokens to SystemVerilog's 3,873).
+- Costs: a narrow convertible subset with converter bugs found by trial (some emit wrong Verilog with only a warning),
+  no record values in process code or output (payloads packed by hand), flattened output, and little recent maintenance.
 
 ### PyMTL3
 
-- Function-, cycle- and register-transfer-level models in one framework, mixed in one simulation ([Levels][levels]).
-- Readable output that keeps names and structs, quoting each update block's Python source ([Debugging][debug]);
-  translation errors with a caret, among the study's best; hypothesis strategies for property-based tests.
+- Function-, cycle- and register-transfer-level models mixed in one simulation ([Levels][levels]); readable output that
+  keeps names and structs, quoting each update block's Python source ([Debugging][debug]); translation errors with a
+  caret, among the study's best; hypothesis strategies for property-based tests.
 - Costs: its translatable subset (no signed operations, no `and`/`or`/`not`, no function calls in update blocks) made
   its RISC-V core the largest after Filament's (1.44x SystemVerilog's); fixed `clk`/`reset` names (an adapter
-  otherwise); dated docs; and its stand-alone IDCT stalled the flow's synthesis (inside the 2-D IDCT and decoder,
-  the same IDCT synthesized at SystemVerilog's area).
+  otherwise); dated docs; and its stand-alone IDCT stalled the flow's synthesis (inside the 2-D IDCT and decoder, the
+  same IDCT synthesized at SystemVerilog's area).
 
 ### Hardcaml
 
-- Functors over interfaces (records of signals with derived plumbing) for generic components, and sub-blocks as
-  functions with labelled arguments and record results (output-stage stitching half SystemVerilog's, [Backward
-  signals][backward]); in v0.17.1, a register spec that can carry a global enable ([Domain enables][domains]).
-- Cyclesim with text waveforms in expect tests, and `hardcaml_verify` (SAT equivalence, NuSMV model checking)
-  ([Verification][verification]).
+- Functors over interfaces (records of signals with derived plumbing) for generic components; sub-blocks as functions
+  with labelled arguments and record results (output-stage stitching half SystemVerilog's, [Backward
+  signals][backward]); in v0.17.1, a register spec that can carry a global enable ([Domain enables][domains]); Cyclesim
+  with text waveforms in expect tests, and `hardcaml_verify` ([Verification][verification]).
 - Costs: widths are values checked by elaboration exceptions, a size parameter that sizes interface records needs a
   functor (466 tokens, [Sizes][sizes]), flat output whose unnamed nets are `_N` (its designs didn't name them with
   `let%hw`), and its library `Fifo`'s registered head cost the UART +77% tool-gated power (hand-built FIFOs matched).
 
 ### ROHD
 
-- A `Pipeline` with stage references and per-stage stalls ([Pipeline stages][stages], [Hold][hold]); modules that
-  clone the shapes they're given, so payloads with added fields pass unedited ([Payloads][payloads]); ROHD-HCL
-  ready/valid interfaces with handshake-dependency contracts ([Handshakes][handshakes]).
-- A four-state event-driven simulator in Dart that cross-checks against the generated SystemVerilog, and new IDE
-  tooling with views linked to the source ([Debugging][debug]); the fewest failed agent attempts (1, though 0-4 is
-  a noise band).
+- A `Pipeline` with stage references and per-stage stalls ([Pipeline stages][stages], [Hold][hold]); modules that clone
+  the shapes they're given, so payloads with added fields pass unedited ([Payloads][payloads]); ROHD-HCL
+  handshake-dependency contracts ([Handshakes][handshakes]); a four-state event-driven simulator in Dart that
+  cross-checks against the generated SystemVerilog, and new IDE tooling linked to the source ([Debugging][debug]); the
+  fewest failed agent attempts (1, though 0-4 is a noise band).
 - Costs: ports stated three times, a `Pipeline` with no flush (squashes are hand-written valid logic a stall can
   override) that carries every signal through every stage, and integer constants truncated with only a log warning,
   unseen unless logging is enabled.

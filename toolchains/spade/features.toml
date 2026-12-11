@@ -49,7 +49,7 @@ evidence = "https://gitlab.com/spade-lang/spade/-/blob/v0.20.0/spade-tests/src/s
 [features.implicit-clock]
 level = 0
 how = "reg(clk) x reset(rst: v) = ...; inst(clk) / pipeline(n) p(clk, ...)"
-note = "Every register and stateful instance names its clock, and resets are per register."
+note = "Explicit registers (reg(clk)) and stateful instances name their clock (a pipeline's reg; stages use its clock argument), and resets are per register."
 evidence = "https://docs.spade-lang.org/registers.html"
 
 [features.clock-gating]

@@ -175,7 +175,7 @@ evidence = "https://pymtl3.readthedocs.io/en/latest/; https://pymtl3.readthedocs
 
 [ecosystem.maintenance]
 level = 0
-how = "GitHub pymtl/pymtl3: 3.1.17 (Sep 2026, a version bump) after 3.1.16 (Nov 2023); 1 commit in the year to Nov 2026"
+how = "GitHub pymtl/pymtl3: 3.1.17 (Sep 2026, a version bump) after 3.1.16 (Nov 2023); 1 commit in the year to Nov 2026; three community fixes merged Dec 2026, unreleased"
 note = """Effectively dormant: one maintainer (Christopher Batten) makes occasional fixes and releases, with little \
 change since 2023; it still installs and works on Python 3.12."""
 evidence = "https://github.com/pymtl/pymtl3/commits/master; https://pypi.org/project/pymtl3/#history"

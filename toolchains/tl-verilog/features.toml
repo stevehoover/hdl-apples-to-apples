@@ -51,7 +51,7 @@ note = "Pipelines are clocked implicitly; reset is an ordinary signal (*reset) u
 [features.clock-gating]
 level = 2
 how = "?$valid  (when-condition) + --clkGate"
-note = "When-conditions give signals validity; with --clkGate, SandPiper clock-gates the staging flip-flops of invalid transactions (an ICG per scope and condition, via a clk_gate module mapped to the library's cell)."
+note = "When-conditions give signals validity; with --clkGate, SandPiper clock-gates the staging flip-flops of invalid transactions (an ICG per scope and condition, via a clk_gate module mapped to the library's cell); --clkEnable derives register enables from the same conditions instead (SandPiper 1.15's default)."
 evidence = "designs/ring/tl-verilog@low-power/ring.tlv"
 
 [features.native-sim]

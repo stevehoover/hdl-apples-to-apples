@@ -40,14 +40,15 @@ evidence = "designs/ring/chisel/Ring.scala"
 
 [features.type-safety]
 level = 1
-note = """UInt/SInt/Bool/Bundle mismatches are Scala or elaboration errors, but := silently truncates or \
-zero-extends to the sink's width (tested: 8-bit into a 4-bit output gives `assign y = a[3:0]`), and + truncates by default."""
+note = """UInt/SInt/Bool/Bundle mismatches are Scala or elaboration errors, but := silently truncates or zero-extends \
+to the sink's width (tested: 8-bit into a 4-bit output gives `assign y = a[3:0]`), and + truncates by default (the \
+Connectable operators :<=/:#= reject truncation unless .squeeze'd; unused here)."""
 evidence = "https://www.chisel-lang.org/docs/explanations/width-inference"
 
 [features.implicit-clock]
 level = 1
 how = "class Ring extends Module (implicit clock, reset); withClockAndReset(...)"
-note = "A Module's registers use its implicit clock and reset unless overridden (RawModule has none)."
+note = "A Module's registers use its implicit clock and reset unless overridden (RawModule has none); the implicit reset's kind (sync Bool or AsyncReset) is inferred from its driver."
 evidence = "https://www.chisel-lang.org/docs/explanations/multi-clock"
 
 [features.clock-gating]
