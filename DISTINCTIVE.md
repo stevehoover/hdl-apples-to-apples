@@ -11,10 +11,49 @@ or the study's setup, rather than of the language, are said to be.
 
 ### Timing and pipelines
 
+#### Truly timing-abstract: moving a statement between stages
+
+Can a statement move to another stage, bounded only by its inputs' and consumers' timing, with every output unchanged
+cycle for cycle and nothing else edited? Experiments on a small pipeline with feedback tested each language with
+pipeline or scheduling constructs: each move simulated against the unmoved version and diffed
+([experiments/timing-abstraction][ta-exp]).
+
+- **TL-Verilog**: the one language where this holds by construction and is checked, for every pipeline signal.
+  References are by transaction (`>>N`, `<<N`, cross-pipeline alignment), not by cycle, so moving a feed-forward
+  statement, an accumulator with `>>1` feedback, or a value carried between pipelines by `$ANY` kept every output
+  identical, and every illegal move (before an input, past a consumer, past a `>>N` reader's window) was an
+  `EARLY-USE` error. Pipelines declare no depth (stages exist by use), so a consumer's stage is the only bound. The
+  bounds are the language's own: a value under a when-condition is kept for valid transactions only, and
+  SystemVerilog signals and code are outside the abstraction.
+- **Clash**'s `DSignal` style does it in types: a move is one annotation edit, `delayI` re-derives the aligning
+  registers, and illegal moves are type errors. But feedback needs the experimental `antiDelay`, latency is part of
+  the interface type, and plain `Signal` code, the study's, has none of it.
+- **Spade** keeps feed-forward values, relative `stage(±N)` references and registers in static pipelines, and
+  rejects references before their definition; but a labeled-stage reference (`stage(mid).x`) shifts by a
+  transaction when moved, silently, registers in a dynamic pipeline (`reg[cond];`) change behavior unless guarded by
+  hand, and extending a pipeline edits its declared depth and every `inst(N)`.
+- **SpinalHDL**'s Pipeline API and **ROHD**'s `Pipeline` keep feed-forward values: SpinalHDL rejects illegal moves
+  at elaboration; ROHD's reads an undriven signal silently. Both leave feedback to hand-written registers, and an
+  absolute stage reference (`n(k)(X)`, `getAbs`) shifts silently. **Silice**'s trickled values move freely, but
+  illegal moves compile silently, and `^=`/`v=` feedback is read by cycle, not by transaction, so moving its reader
+  changes results.
+- **Pyrope** and **Filament** check alignment rather than preserve it: each value's cycle is tracked (Pyrope) or
+  typed (timeline types), a one-sided move is an error, and the designer re-aligns the delays by hand. Pyrope rejects
+  cross-stage feedback, and its checker missed a condition guarding a later-stage write; Filament's
+  latency-abstract interfaces (`some L`) carry a deeper sub-component's latency to its callers.
+- **XLS**, **Kanagawa** and **PipelineC** move operations themselves ([Compiler scheduling][scheduling]): the function
+  is kept and the latency changes. Behind ready/valid channels (XLS procs, Kanagawa methods) the transactions are
+  unchanged; at fixed-latency ports (XLS functions, PipelineC `MAIN`s) outputs arrive later. Kanagawa let a stage
+  boundary split an accumulator's read from its write, silently changing every result after the first, and
+  PipelineC's `AUTOPIPELINE` inside stateful code silently changed the function.
+- **DFHDL**'s dataflow domain aims at this, but in 0.23.3 `.pipe` lowers to a plain register, unbalanced. The other
+  languages place registers by hand (fixed-latency helpers at most).
+
 #### Pipeline stages with inferred staging
 
 Logic is assigned to stages, and the compiler inserts the flip-flops that carry values from stage to stage, so
-retiming means moving logic between stages rather than rewriting registers. On the RISC-V core, pipeline
+retiming means moving logic between stages rather than rewriting registers (how much a move preserves differs:
+[Timing abstraction][timing-abstract]). On the RISC-V core, pipeline
 constructs that also let a stage refer to other stages' values gave the smallest cores ([Code][code]).
 
 - **TL-Verilog**: `|pipe` pipelines with `@N` stages; `>>N$sig` refers to a value N transactions (cycles) earlier, and
@@ -107,7 +146,8 @@ The compiler knows when values are valid, so misaligned reads are compile errors
 - **Pyrope**: function kinds as latency contracts (`comb`, `pipe[N]`, `mod`), with output cycles (`@[N]`) checked by
   the compiler.
 - **Clash**: delay-indexed signals (`DSignal dom n a`) put a value's cycle in its type, and `delayI` infers the
-  registers that align operands (not exercised).
+  registers that align operands; unused in the designs, but an experiment found moves type-checked and preserved
+  ([Timing abstraction][timing-abstract]).
 
 ### Validity and flow control
 
@@ -501,10 +541,11 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
 
 ### TL-Verilog
 
-- The only structural payload transport, `$ANY` ([Payloads][payloads]); timing-abstract pipelines with inferred staging
-  ([Pipeline stages][stages]): the smallest base ring and, with Silice, the fewest RISC-V characters; validity as
-  when-conditions, from which SandPiper derives the only validity-derived clock gates or enables here
-  ([Validity][validity], [Gating][gating]).
+- The one language truly timing-abstract by construction: any pipeline statement, feedback included, moves between
+  stages with every output unchanged, and illegal moves are errors ([Timing abstraction][timing-abstract]). The only
+  structural payload transport, `$ANY` ([Payloads][payloads]); inferred staging ([Pipeline stages][stages]): the
+  smallest base ring and, with Silice, the fewest RISC-V characters; validity as when-conditions, from which SandPiper
+  derives the only validity-derived clock gates or enables here ([Validity][validity], [Gating][gating]).
 - Replicated scopes ([Replicated scopes][scopes]) and sub-blocks connected by naming each other's signals ([Backward
   signals][backward]); the smallest vocabulary (53 tokens, 23 new) and leanest component tier; output that keeps every
   name, line for line, with `` `line `` directives, and Makerchip's source-level debug and `\viz_js` visualization
@@ -528,9 +569,10 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
 ### Spade
 
 - First-class pipelines: stage references and dynamic pipelines whose stalls compose (the hold: one condition)
-  ([Pipeline stages][stages], [Hold][hold]); latency-checked unit kinds ([Timing in types][timing-types]); type-level
-  sizes with defaults ([Sizes][sizes]); `Option<T>` and enums with payloads, matched exhaustively ([Sum
-  types][sumtypes]); `inv` ports set exactly once ([Backward signals][backward]).
+  ([Pipeline stages][stages], [Hold][hold]), preserving moved feed-forward statements but not labeled-stage references
+  or dynamic-pipeline registers ([Timing abstraction][timing-abstract]); latency-checked unit kinds ([Timing in
+  types][timing-types]); type-level sizes with defaults ([Sizes][sizes]); `Option<T>` and enums with payloads, matched
+  exhaustively ([Sum types][sumtypes]); `inv` ports set exactly once ([Backward signals][backward]).
 - An opt-in pass deriving register enables from `Option` ([Gating][gating]), Spade values in Surfer and cocotb, and
   Rust-style errors with suggested fixes, which stood out in the study.
 - Costs: option-type payload overhead (ring +17% area), a stall that fans out to every earlier register and no flush, no
@@ -557,8 +599,9 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
   ([Sequential semantics][sequential]).
 - A Lua preprocessor rerun per instantiation with its port widths ([Text generation][textgen]), and a `riscv` block
   embedding a soft core with its C firmware (not exercised).
-- Costs: sequential semantics caused a decoder bug, `always`-block pipelines can't stall (hold: 649 tokens), and a cycle
-  check that assumes every output depends on every input needs `output(!)` on two-way handshakes.
+- Costs: sequential semantics caused a decoder bug, `always`-block pipelines can't stall (hold: 649 tokens), a stage
+  move that breaks behavior compiles silently ([Timing abstraction][timing-abstract]), and a cycle check that assumes
+  every output depends on every input needs `output(!)` on two-way handshakes.
 
 ### Filament
 
@@ -590,7 +633,8 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
   ranking ([Rules][rules], [Gating][gating]); sub-blocks as calls gave the least stitching on the 2-D IDCT ([Backward
   signals][backward]).
 - Costs, mostly of pinning threads to `[[latency(0)]]` methods: +3% to +53% area and a ~20-cycle startup the specs'
-  post-reset traffic can't wait for (its scheduled UART passes RTL simulation only). Its own: weak diagnostics (5 of 18;
+  post-reset traffic can't wait for (its scheduled UART passes RTL simulation only). Its own: a stage boundary may split
+  an accumulator's read from its write, silently ([Timing abstraction][timing-abstract]), weak diagnostics (5 of 18;
   width, double-write and ordering bugs are legal), documented automatic clock gating not yet implemented, a miscompile,
   and an adapter everywhere.
 
@@ -602,8 +646,9 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
   between `MAIN`s and clock domains ([Crossings][cdc]), and the third-smallest change-study total (1,527 tokens).
 - Costs, of the C front end used here (upstream now calls it legacy; its Python front end, untried, adds generics,
   resets and native simulation): C macros as the only generics, sequential semantics (a decoder bug), derived FSMs
-  without reset, 47 helper modules in a drop-in, builds of ~25 s (RISC-V) to ~6 minutes (decoder), and the weakest
-  diagnostics with Kanagawa.
+  without reset, `AUTOPIPELINE` inside stateful code silently changing the function ([Timing
+  abstraction][timing-abstract]), 47 helper modules in a drop-in, builds of ~25 s (RISC-V) to ~6 minutes (decoder), and
+  the weakest diagnostics with Kanagawa.
 
 ### Clash
 
@@ -612,7 +657,8 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
   with domains as types ([Crossings][cdc]), `andEnable` over any group of registers ([Domain enables][domains]), and
   `autoReg` enables from `Maybe` ([Gating][gating]).
 - Designs are Haskell functions, simulated by running them (with `Index n` range checks, [Ranges][ranges]); `DSignal`
-  puts cycles in types; Template Haskell computes tables at compile time; temporal assertions render to SVA/PSL.
+  puts cycles in types, making stage moves type-checked and behavior-preserving ([Timing abstraction][timing-abstract]);
+  Template Haskell computes tables at compile time; temporal assertions render to SVA/PSL.
 - Costs: 20 days from scratch (Haskell), `Maybe` payload overhead (ring +14% area), a type-level size in every signature
   (510 tokens), and few names surviving (27% ring, 38% RISC-V), with no source locations.
 
@@ -630,7 +676,8 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
 ### SpinalHDL
 
 - The Pipeline API: `haltWhen`, `bypass`, and `throwWhen`, the only first-class flush here, and the bug study's only
-  full derived pipeline control ([Hold][hold]); in tokens, the smallest change-study total, UART core, IDCT total and
+  full derived pipeline control ([Hold][hold]); moved payloads keep behavior, illegal moves are elaboration errors
+  ([Timing abstraction][timing-abstract]); in tokens, the smallest change-study total, UART core, IDCT total and
   decoder core (with `Area`s, [Backward signals][backward]).
 - `Stream`/`Flow` with an operator library; clock domains with `ClockEnableArea`, `ResetArea` and checked crossings
   ([Domain enables][domains], [Crossings][cdc]); elaboration errors for latches, loops and width mismatches, the best
@@ -645,8 +692,9 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
   that drop a region's reset ([Domain enables][domains]); widths as Scala types where known; readable output keeping
   parameters, structs and enums ([Verilog output][output]).
 - Costs: registers without a reset value hold during reset unless placed in a no-reset domain (the dataflow ring's
-  +41%), no component library, a struct that can't be sized by a `CONST` parameter, and 0.23.3's crashes and a silent
-  miscompile: the most failed attempts in the controlled rounds (24; 6 in the later ones).
+  +41%), a dataflow `.pipe` lowered to an unbalanced register ([Timing abstraction][timing-abstract]), no component
+  library, a struct that can't be sized by a `CONST` parameter, and 0.23.3's crashes and a silent miscompile: the most
+  failed attempts in the controlled rounds (24; 6 in the later ones).
 
 ### Amaranth
 
@@ -694,7 +742,8 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
   cross-checks against the generated SystemVerilog, and new IDE tooling linked to the source ([Debugging][debug]); the
   fewest failed agent attempts (1, though 0-4 is a noise band).
 - Costs: ports stated three times, a `Pipeline` with no flush (squashes are hand-written valid logic a stall can
-  override) that carries every signal through every stage, and integer constants truncated with only a log warning,
+  override) that carries every signal through every stage, a stage move past a consumer that elaborates silently
+  ([Timing abstraction][timing-abstract]), and integer constants truncated with only a log warning,
   unseen unless logging is enabled.
 
 [glance]: ANALYSIS.md#at-a-glance
@@ -713,6 +762,8 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
 [decoder]: ANALYSIS.md#the-whole-decoder
 [change]: ANALYSIS.md#changing-a-design-the-risc-v-change-study
 [research]: ANALYSIS.md#what-this-suggests-for-hdl-research
+[timing-abstract]: #truly-timing-abstract-moving-a-statement-between-stages
+[ta-exp]: experiments/timing-abstraction/README.md
 [stages]: #pipeline-stages-with-inferred-staging
 [hold]: #holding-and-flushing-a-pipeline
 [scheduling]: #compiler-scheduling
