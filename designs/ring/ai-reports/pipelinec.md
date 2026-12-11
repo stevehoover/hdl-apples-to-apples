@@ -54,3 +54,14 @@ Files are in /home/steve/repos/hdl-apples-to-apples:
 - designs/ring/pipelinec@generic/ring.h
 - designs/ring/pipelinec@generic/ring.c
 - designs/ring/pipelinec@generic/adapter.sv (a copy of the base adapter)
+
+## Recorded results
+
+`bin/compare ring pipelinec` (run by the orchestrator): Sim PASS, Gate sim PASS, tool-gated gate sim PASS.
+
+| | pipelinec | SystemVerilog |
+|---|---|---|
+| Core / stitch / library / component / total tokens | 148 / None / None / 244 / 513 | 180 / None / None / 323 / 412 |
+| sky130 area (µm²) / flops | 2,495 / 76 | 2,435 / 76 |
+| Logic depth | 3 | 3 |
+| Power / tool-gated power (mW) | 0.4998 / 0.4998 | 0.49 / 0.49 |

@@ -1409,7 +1409,9 @@
     "lines": 211,
     "chars": 5487,
     "tokens": 2097
-   }
+   },
+   "stitch": null,
+   "library": null
   },
   "build_s": 0.06,
   "version": "GHDL 7.0.0-dev (6.0.0.r795.gcaeeb5f29.dirty) [Dunoon edition]",
@@ -1418,7 +1420,7 @@
    "chars": 42554,
    "tokens": 16754
   },
-  "verilate_s": 21.24,
+  "verilate_s": 43.49,
   "sim": "PASS",
   "tb_metrics": {
    "images": 5,
@@ -1442,20 +1444,22 @@
    "reset_bits": 88,
    "enable_bits": 121
   },
-  "sky130_cells": 581,
-  "sky130_area_um2": 5453.9808,
+  "fanout_buffers": 11,
+  "sky130_cells": 592,
+  "sky130_area_um2": 5536.56,
   "flops": 121,
   "clock_gates": 0,
   "gate_sim": "PASS",
-  "critical_path_ns": 4.638,
-  "power_mw": 0.5852,
-  "sky130_cg_cells": 483,
-  "sky130_cg_area_um2": 4700.7584,
+  "critical_path_ns": 3.328,
+  "power_mw": 0.5857,
+  "fanout_buffers_cg": 10,
+  "sky130_cg_cells": 493,
+  "sky130_cg_area_um2": 4775.8304,
   "flops_cg": 121,
   "clock_gates_cg": 20,
   "gate_sim_cg": "PASS",
-  "critical_path_cg_ns": 2.888,
-  "power_cg_mw": 0.1844,
+  "critical_path_cg_ns": 2.887,
+  "power_cg_mw": 0.186,
   "logic_depth": 10,
   "ice40_luts": 229
  },
@@ -1481,16 +1485,18 @@
     "lines": 191,
     "chars": 5510,
     "tokens": 2293
-   }
+   },
+   "stitch": null,
+   "library": null
   },
-  "build_s": 0.18,
+  "build_s": 1.65,
   "version": "XLS v0.0.0-11261-g6081a2aec",
   "generated": {
    "lines": 644,
    "chars": 34754,
    "tokens": 14813
   },
-  "verilate_s": 20.32,
+  "verilate_s": 76.15,
   "sim": "PASS",
   "tb_metrics": {
    "images": 5,
@@ -1514,20 +1520,22 @@
    "reset_bits": 121,
    "enable_bits": 118
   },
-  "sky130_cells": 673,
-  "sky130_area_um2": 5739.2544,
+  "fanout_buffers": 18,
+  "sky130_cells": 691,
+  "sky130_area_um2": 5874.384,
   "flops": 121,
   "clock_gates": 0,
   "gate_sim": "PASS",
-  "critical_path_ns": 5.755,
-  "power_mw": 0.5853,
-  "sky130_cg_cells": 638,
-  "sky130_cg_area_um2": 5661.68,
+  "critical_path_ns": 5.112,
+  "power_mw": 0.5912,
+  "fanout_buffers_cg": 22,
+  "sky130_cg_cells": 660,
+  "sky130_cg_area_um2": 5826.8384,
   "flops_cg": 121,
   "clock_gates_cg": 13,
   "gate_sim_cg": "PASS",
-  "critical_path_cg_ns": 5.297,
-  "power_cg_mw": 0.1942,
+  "critical_path_cg_ns": 4.919,
+  "power_cg_mw": 0.2012,
   "logic_depth": 13,
   "ice40_luts": 343
  }

@@ -1122,14 +1122,6 @@ coordinator's (core tokens 1,559 vs 1,688 for TL-Verilog before its alignment, 1
   with the most compact CPUs are those whose pipeline constructs model stages *and* references between in-flight
   instructions (Silice, TL-Verilog, SpinalHDL's Pipeline API, and Spade's stage references). First-class flush
   (only SpinalHDL has it) and stall semantics that don't fan out to every register (Spade's) are open design points.
-- **Behavior-preserving retiming hinges on transaction-relative references.** Experiments moved a statement
-  between stages in every language with pipeline constructs ([DISTINCTIVE.md](DISTINCTIVE.md) "Truly
-  timing-abstract"; [experiments/timing-abstraction](experiments/timing-abstraction/README.md)). Only TL-Verilog kept
-  every output for every legal move, feedback included, and rejected every illegal one, because its references name
-  a transaction (`>>1` is the previous one) rather than a cycle or a fixed stage; Clash's `DSignal` does it in types
-  for feed-forward code. Elsewhere moves kept feed-forward values, but absolute or labeled stage references,
-  cycle-read feedback (Silice's `^=`, Spade's dynamic-pipeline registers) and unchecked placement (Silice, ROHD) broke
-  behavior silently, and schedulers changed latency.
 - **Library components need cycle-level contracts.** Whether a standard FIFO could be used depended on details (a
   registered or combinational head, whether "full" counts a same-cycle pop, bypass when empty, capacity) that agents
   established by reading library sources, and SpinalHDL's default (`latency = 2`) changes both timing and capacity,

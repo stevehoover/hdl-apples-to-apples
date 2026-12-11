@@ -54,3 +54,14 @@ Categorical: kind = standalone; paradigms = hls, sequential; replication = gener
 3. Optionally, in `verilog_metrics`, recognize `// file.k:line:col` comments as source mapping; Kanagawa currently shows none.
 
 No `LANGS` edit was needed because `.k` is already listed. I cleaned up the temporary downloads and the @generic build dir; `build/ring/kanagawa` (4 MB of logs) is kept.
+
+## Recorded results
+
+`bin/compare ring kanagawa` (run by the orchestrator): Sim PASS, Gate sim PASS, tool-gated gate sim PASS.
+
+| | kanagawa | SystemVerilog |
+|---|---|---|
+| Core / stitch / library / component / total tokens | 131 / None / None / 225 / 611 | 180 / None / None / 323 / 412 |
+| sky130 area (µm²) / flops | 3,835 / 85 | 2,435 / 76 |
+| Logic depth | 3 | 3 |
+| Power / tool-gated power (mW) | 0.6035 / 0.5862 | 0.49 / 0.49 |
