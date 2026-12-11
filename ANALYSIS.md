@@ -38,15 +38,15 @@ Findings will be revised as designs are added.
 
 - **Every HDL expressed every design**, cycle-exact: the ring, a RISC-V core, a UART, and an existing Verilog JPEG
   decoder's parts and then the whole decoder; all 21 pass RTL and gate-level simulation on each, except PyMTL3's
-  IDCT (its synthesis stalls in the flow) and Kanagawa's sequential UART variant (RTL only). But the HLS languages (XLS,
-  Kanagawa) only as RTL in their own syntax: their schedulers can't produce a pipeline with forwarding and stalls
-  (XLS's own scheduling of an instruction-at-a-time processor takes 2.9x the cycles), a UART's fixed timing or a
-  host's fixed protocol, and Filament's timeline types can't describe any of the designs' timing (all use a trusted
-  state primitive).
+  stand-alone IDCT (its synthesis stalls in the flow) and Kanagawa's sequential UART variant (RTL only). But the HLS
+  languages (XLS, Kanagawa) only as RTL in their own syntax: their schedulers can't produce a pipeline with forwarding
+  and stalls (XLS's own scheduling of an instruction-at-a-time processor takes 2.2-2.9x the cycles), a UART's fixed
+  timing or a host's fixed protocol, and Filament's timeline types can't describe any of the designs' timing (all use a
+  trusted state primitive).
 - **Hardware is mostly a wash, once designer choices are aligned**: 17-20 of the 21 languages come within 7% of
   SystemVerilog's area on each design, and the median difference in tool-gated power is 0-7% per design. The
-  exceptions trace to execution models and idioms more than to languages: Kanagawa (+11% to +53% area) and XLS
-  (+5% to +17%) from their execution models, option types (Clash, Spade), Hardcaml's registered library FIFO.
+  exceptions trace to execution models and idioms more than to languages: Kanagawa (+3% to +53% area) and XLS
+  (+5% to +16%) from their execution models, option types (Clash, Spade), Hardcaml's registered library FIFO.
   Before alignment, the implementations' own choices (a write-through read from the register file's write mux,
   registers loaded with values nothing reads, updates synthesis can't infer an enable from) moved tool-gated power
   by up to +130%, and SystemVerilog's UART had one too ("Aligning designer choices").
@@ -70,12 +70,13 @@ Findings will be revised as designs are added.
   0.76-1.37x (Filament 2.7x). Eight used a standard-library FIFO; whether one could be used depended on its
   cycle-level timing, which its documentation rarely stated.
 - **Given timing tolerance, sequential styles still kept the timebase in RTL, and cost hardware.** The `@sequential`
-  UARTs (Silice, PipelineC, XLS, Kanagawa, Bluespec), checked by transactions rather than cycles, all kept the
-  prescaler and line handling as per-cycle RTL and sequenced only frames. Bluespec's `StmtFSM` stayed cycle-exact
-  and shrank its core 17% for 9% more area; the others cost 14-52% more area, and Kanagawa's scheduled threads 3.8x
-  (and they can't pass gate-level simulation: they depend on its runtime's startup). Where control flow costs
-  cycles they also act later: back-to-back frames 1.6-3.3 cycles apart (PipelineC, Silice), and received bytes
-  appearing 47 (Kanagawa) and 246 cycles (XLS) after their stop bit's middle, against 7 for the cycle-exact designs.
+  UARTs (Silice, PipelineC, XLS, Kanagawa, Bluespec), checked by transactions rather than cycles, all kept the prescaler
+  and line handling as per-cycle RTL and sequenced only frames. Bluespec's `StmtFSM` stayed cycle-exact and shrank its
+  core 17% for 9% more area; the others cost 14-52% more area, and Kanagawa's scheduled threads 3.8x (and they can't
+  pass gate-level simulation: they depend on its runtime's startup). Where control flow costs cycles they also act
+  later: back-to-back frames 1.6-3.3 cycles apart (PipelineC, Silice), and received bytes appearing 47 cycles (Kanagawa)
+  after their stop bit's middle, against 7 for the cycle-exact designs (XLS's measured 246 is an artifact: its port
+  drops `rx_valid` between entries, so queued entries count).
 - **Every HDL can replace a module of existing Verilog, 17 of 21 without a SystemVerilog adapter.** What a language
   adds to the host's module namespace varied more than the code it takes: from one module to dozens of global
   helper modules (PipelineC, Filament).
@@ -86,10 +87,10 @@ Findings will be revised as designs are added.
   rarely failed, but the same change touched 26 tokens of SystemVerilog or Chisel and 650-1,800 of Silice,
   TL-Verilog or Filament (a pipeline-wide hold), and a size parameter 170 tokens where widths are values and
   500-1,400 where they're types ("Changing a design").
-- **The whole JPEG decoder composed each language's own stages with their logic unchanged in 18 of 21.** Reuse
-  cost naming (same-named types clashed in most languages) more than logic. Composition styles differed most on
-  same-cycle backward signals: free with port lists, a forward declaration where sub-blocks are calls or values,
-  and impossible between XLS's procs. Every language generated the Huffman tables at elaboration, though Spade,
+- **The whole JPEG decoder composed each language's own stages with their logic unchanged in 18 of 21.** Reuse cost
+  naming (same-named types clashed in most languages) more than logic. Composition styles differed most on same-cycle
+  backward signals: free with port lists, a forward declaration where sub-blocks are calls or values, and impossible
+  between XLS's procs coupled both ways. Every language generated the Huffman tables at elaboration, though Spade,
   Kanagawa and Filament strained to ("The whole decoder").
 - **AI agents wrote every implementation**, and their failed attempts tracked toolchain maturity and how well a
   language's execution model fits the design (DFHDL, Pyrope, Silice, XLS, Kanagawa and PipelineC failed most) more
@@ -113,8 +114,9 @@ synthesis erases the differences. The exceptions are instructive, because each t
   schedulers (one stage, zero latency). XLS's channels always carry a ready (so per-output "already done" flops)
   and all proc state is reset; Kanagawa needed every ring flop behind an enable and its own reset sequencer. These
   costs are the price of an abstraction the ring can't use, not of bad code.
-- **DFHDL's dataflow domain (+41%).** The timing-agnostic domain expresses the ring, but its conversion to
-  registers is young (enable flops for state that needn't hold).
+- **DFHDL's dataflow domain (+41%).** The timing-agnostic domain expresses the ring, but its payload registers stay in
+  the reset domain, where DFHDL holds registers without a reset value during reset (an enable flop each: the RT ring's
+  figure before it moved them to a no-reset domain; +1% tool-gated).
 
 Power differences are small and track flop count and gating more than language.
 
@@ -218,7 +220,7 @@ implementations not writing header fields in input gaps as the original does; al
 What remains is the languages' and tools', documented rather than aligned:
 
 - **Option types** (Clash `Maybe`, Spade `Option`): `'x` payloads cost gating logic (ring +14% and +17% area).
-- **HLS execution models**: XLS resets all proc state and adds channel bookkeeping (RISC-V +21%); Kanagawa's
+- **HLS execution models**: XLS resets all proc state and adds channel bookkeeping (RISC-V +16%); Kanagawa's
   runtime adds a reset sequencer and enables on every write, and its IDCT operands can't be registered in a
   latency-0 method (+55%).
 - **Pipeline APIs that load the payload on a squash** (Spade, SpinalHDL's `StageLink`, ROHD's `Pipeline`).
@@ -267,11 +269,12 @@ clocks, so savings in a real clock tree would be larger.
   clocks cost more, mostly to bind a clock-gate cell the language doesn't know (black boxes, `import "BVI"`, inline
   Verilog), and in Silice and Pyrope a module per stop to give each register its own clock. Clash and Spade keep
   their option-type logic overhead, so their gated rings use ~11-15% more power than the others'.
-- **Automatic gating from validity is rare and narrow.** TL-Verilog derives clock gates from when-conditions it
-  already uses for validity (the only compiler here that derives and emits gates itself); Clash and Spade derive
-  enables from option types (opt-in); XLS and Silice derive enables for pipeline registers, which the ring (state
-  with feedback) can't use. Kanagawa documents automatic gating, but version 1.4.0 rejects it (not yet implemented
-  in its backend). The IDCT shows the payoff where values are unused on a schedule ("Reuse and parameterization").
+- **Automatic gating from validity is rare and narrow.** TL-Verilog derives clock gates from when-conditions it already
+  uses for validity (the only compiler here that derives gates from validity; Pyrope's also emits gates, from
+  conditional calls); Clash and Spade derive enables from option types (opt-in); XLS and Silice (algorithm pipelines)
+  derive enables for pipeline registers, which the ring (state with feedback) can't use. Kanagawa documents automatic
+  gating, but version 1.4.0 rejects it (not yet implemented in its backend). The IDCT shows the payoff where values are
+  unused on a schedule ("Reuse and parameterization").
 - **Granularity follows the validity model.** In TL-Verilog, one `?$valid` line over a stop's logic gates idle
   stops (-14%, at no code cost); gating at the others' finer "forwarding" granularity took a `/continue` scope under
   `?$continue` (-38%).
@@ -280,21 +283,21 @@ clocks, so savings in a real clock tree would be larger.
   instead of 37%, and Clash's structurally different logic as the lowest power); the flow now annotates every net
   from gate-level simulation.
 
-On the **RISC-V core**, synthesis-inserted clock gating halves power in every language (SystemVerilog 8.91 -> 4.22
-mW, from ~1,300 enable flops, mostly the register file; 4.15-4.87 mW tool-gated except ROHD, 3.64, and XLS, 5.12).
+On the **RISC-V core**, synthesis-inserted clock gating halves power in every language (SystemVerilog 9.15 -> 4.46
+mW, from ~1,300 enable flops, mostly the register file; 4.39-4.98 mW tool-gated except ROHD, 3.83, and XLS, 5.16).
 Before alignment it didn't for three: PipelineC (8.07 mW tool-gated), Filament (8.58) and XLS (9.62) got 3-6 clock
 gates instead of ~35, as did TL-Verilog's first version (8.68). Each wrote the register file's write-through by
 reading each register's value *after* this cycle's write (PipelineC writing `regs[]` before reading it; Filament's
 read muxes taking the write muxes' outputs; XLS updating its register state before decoding; TL-Verilog's
 `$value = ... ? ... : $RETAIN`, read at WB's stage), so the write mux feeds both the flop and the read path and
 Yosys doesn't infer an enable flop. Each language can as easily read the old value and bypass explicitly, as
-SystemVerilog does; so aligned, all three gate (34-39 clock gates: PipelineC and Filament 4.44 mW, XLS 5.12, its
-remaining +21% from resetting all proc state and its channels' bookkeeping). So **how a design expresses state
+SystemVerilog does; so aligned, all three gate (34-39 clock gates: PipelineC 4.50 mW, Filament 4.68, XLS 5.16, its
+remaining +16% from resetting all proc state and its channels' bookkeeping). So **how a design expresses state
 retention, more than its language, determines what power optimization synthesis can do**, though a language's
 semantics can make the costly form the natural one ("Semantics that needed care"). TL-Verilog's register file is
 when-conditioned state (`?$wr` with `<<1$Value`) and an explicit bypass (+41 core tokens over its first version):
-4.26 mW tool-gated, and 4.26 mW with SandPiper's own clock gating instead (`@low-power`, the same code compiled with
-`--clkGate`; 4.14 with synthesis gating added), which also gates the pipeline stages' flops under `?$valid`. That
+4.46 mW tool-gated, and 4.45 mW with SandPiper's own clock gating instead (`@low-power`, the same code compiled with
+`--clkGate`; 4.31 with synthesis gating added), which also gates the pipeline stages' flops under `?$valid`. That
 stage gating alone saves little (8.38 mW in the first version), since a CPU's stages are rarely idle.
 
 On the **UART**, synthesis-inserted clock gating cuts power by two thirds to four fifths in every language (1.05-1.39
@@ -368,10 +371,11 @@ Filament) is narrower than the ring's, and different things matter:
   references to older instructions), and SpinalHDL's Pipeline API (`Payload`s registered into every later stage
   that reads them; `haltWhen`, `throwWhen` and `bypass` express the stall, squash and forwarding). The others
   declare a record per pipeline register and copy fields stage to stage.
-- **Pipeline constructs that don't fit feedback** don't help: Spade's `pipeline` with `reg[!stall]` has a stall but
-  no flush; ROHD's `Pipeline` handles stalls but fights cross-stage references (single-use SSA proxies); Pyrope's
-  `stage`/`pipe` and Silice's algorithm pipelines are feed-forward or FSM-based; XLS's and Kanagawa's schedulers
-  don't forward. All of these designs carry a hand-written valid bit for squashes.
+- **Pipeline constructs that don't fit feedback** don't help: Spade's `pipeline` with `reg[!stall]` references other
+  stages but has no flush (its core's size is mostly typed decode); ROHD's `Pipeline` handles stalls, but its stage
+  values are single-use SSA proxies; Pyrope's `stage`/`pipe` (no stall, unused by its agent) and Silice's algorithm
+  pipelines are feed-forward or FSM-based; XLS's and Kanagawa's schedulers don't forward. All of these designs carry a
+  hand-written valid bit for squashes.
 - **Decode is the bulk, and every language writes it alike**: enum/ADT pattern matching (Clash, Spade, Bluespec)
   is clearer, but not shorter than `case` tables. Python and Dart DSLs pay ~35-60% for host-language plumbing
   (`.eq`, `Signal(...)` declarations, per-field registers in MyHDL, no signed operators in PyMTL3).
@@ -472,7 +476,7 @@ the agents' reports ([designs/uart/ai-reports/](designs/uart/ai-reports/)):
   |---|---|---|---|---|---|
   | Bluespec `StmtFSM` (`seq`, `while`, `await`) | 896 vs 1,079 | 1,587 vs 1,761 | +9% | 266 vs 244 | 0 / 7.3 (still cycle-exact) |
   | Silice algorithms | 886 vs 1,060 | 1,461 vs 1,516 | +14% | 276 vs 238 | 3.3 / 7.6 |
-  | XLS procs, blocking channels, scheduled | 1,898 vs 1,770 | 2,483 vs 2,321 | +15% | 285 vs 240 | 0 / 245.9 |
+  | XLS procs, blocking channels, scheduled | 1,898 vs 1,770 | 2,483 vs 2,321 | +15% | 285 vs 240 | 0 / 245.9 (artifact, above) |
   | PipelineC `__clk()` FSMs | 1,280 vs 1,271 | 1,854 vs 1,757 | +52% | 356 vs 241 | 1.6 / 7.4 |
   | Kanagawa threads, scheduled | 919 vs 1,194 | 1,844 vs 1,691 | 3.8x | 1,463 vs 249 | 0 / 47.3 (gate-level sim fails) |
 
@@ -631,19 +635,20 @@ The report's Tools and ecosystem section rates each toolchain on source mapping,
 verification, editors, error messages, libraries, documentation and maintenance (definitions in
 [features.toml](features.toml) `[[ecosystem]]`, evidence per HDL), next to measurements from the designs.
 
-- **Debugging the output is the weak spot of most new HDLs.** Only TL-Verilog (`` `line ``), XLS (`` `line ``, an
-  option this flow now uses) and Veryl (source maps) emit locations that simulators and linters act on; seven can't
-  emit any (Bluespec, Clash, Hardcaml, DFHDL, MyHDL, Silice, Filament), and their output keeps a quarter to a
-  third of the source's names (Bluespec, Clash, Hardcaml, Filament). Source-level debug (waveforms in source terms)
-  exists for TL-Verilog (Makerchip), Bluespec (BDW), Spade (Surfer plugins), Amaranth (typed VCDs) and ROHD (new
-  DevTools), besides the established RTL tools.
+- **Debugging the output is the weak spot of most new HDLs.** Only TL-Verilog (`` `line ``) and XLS (`` `line ``, an
+  option this flow now uses) emit locations that simulators and linters cite directly, and Veryl source maps that its
+  `sourcemap-resolver` applies to their logs; seven can't emit any (Bluespec, Clash, Hardcaml, DFHDL, MyHDL, Silice,
+  Filament), and their output keeps a quarter to a third of the source's names (Bluespec, Clash, Hardcaml, Filament).
+  Source-level debug (waveforms in source terms) exists for TL-Verilog (Makerchip), Bluespec (BDW), Spade (Surfer
+  plugins), Amaranth (typed VCDs) and ROHD (new DevTools), besides the established RTL tools.
 - **Generated-code options change measurements**: SpinalHDL's simulation-only enum-name registers were 18% of its
   RISC-V output; Amaranth's per-signal `src` attributes more than doubled its characters; Kanagawa's `-O2` output is 2.6x its
   `-O1`'s; Chisel's randomization blocks are ~27% unless disabled. The flow now excludes location metadata and
   unreachable modules from size, uses free source-location options, and drops simulation-only output.
-- **Maintenance varies most among the research languages**: MyHDL, PyMTL3 and Filament had a handful of commits in
-  the past year; Spade moved to Codeberg; Hardcaml's public repository receives bulk syncs. `sandpiper-saas`, the
-  TL-Verilog compiler service used here, runs a 2022 SandPiper.
+- **Maintenance varies most among the research languages**: MyHDL, PyMTL3 and Filament had a handful of commits in the
+  past year; Spade moved to Codeberg; Hardcaml's public repository receives bulk syncs. `sandpiper-saas`, the TL-Verilog
+  compiler service used here, runs an October 2026 SandPiper build whose version string still reads 1.14-2022/10/10, so
+  fixes reach it late.
 
 - **Generated code quality** (the matrix's Generated code column, one rater across all 21): only Veryl's output
   reads as hand-written SystemVerilog; DFHDL, Chisel, TL-Verilog, PyMTL3 and MyHDL are readable with the source
@@ -684,12 +689,12 @@ repo's RISC-V core doesn't have (30 of 161 could occur in it).
   every cycle), and replication written once (port checks and configuration branches copied by hand that drifted).
   Some suspected mechanisms didn't survive: unused-signal checks wouldn't have caught the copied port check (the
   other port's signal was still used), and no property helps legality that depends on configuration.
-- **Only SystemVerilog's own pitfalls are prevented outright**: 6 bugs (an inferred latch, a blocking assignment
-  in `always_latch`, a combinational loop introduced by a fix, an `x` in a `case` item, an unchecked `unique case`,
-  a register written by two processes), each by a property many other HDLs have, plus one bug tagged unions would
-  prevent (an instruction flagged both breakpoint and illegal). Two more SystemVerilog pitfalls come from its
-  textual preprocessor (a missing `` `include ``, a stray `;` after a macro); they aren't credited, since every
-  language has pitfalls of its own kind and these bugs only sample SystemVerilog's.
+- **Only SystemVerilog's own pitfalls are prevented outright**: 6 bugs (an inferred latch, a blocking assignment in
+  `always_latch`, a combinational loop introduced by a fix, an `x` in a `case` item, an unchecked `unique case`, a
+  register written by two processes, which the LRM forbids but the developers' tools accepted), each by a property many
+  other HDLs have, plus one bug tagged unions would prevent (an instruction flagged both breakpoint and illegal). Two
+  more SystemVerilog pitfalls come from its textual preprocessor (a missing `` `include ``, a stray `;` after a macro);
+  they aren't credited, since every language has pitfalls of its own kind and these bugs only sample SystemVerilog's.
 - **Pipeline hazards are where languages help most**: 17 of 24 (stale operands behind multicycle units, write-port
   conflicts, incomplete squashes) would be less likely with derived pipeline control (SpinalHDL), validity tied to
   data (option types, when-conditions, streams) or atomic rules (Bluespec), but none would be impossible: the
@@ -783,18 +788,18 @@ both, under their names and ports ([designs/jpeg-idct/SPEC.md](designs/jpeg-idct
   every multiplier operand register every cycle, a designer choice that cost 33-45% ("Aligning designer
   choices"); what remains is Kanagawa's (+55%: a latency-0 method can't register the operands) and Chisel's (+8%:
   a lowering that loses an enable).
-- **Where a language tracks validity, the schedule's unused values can be gated too.** The `tl-verilog@author`
-  variant (by TL-Verilog's author, outside the AI rounds; `METRICS.md`) computes each multiplier's operands and
-  products under when-conditions naming the indexes whose products the butterflies use. Compiled with
-  `--clkEnable`, SandPiper stages each condition with its values and makes it the enable of every flop downstream,
-  so the product registers, which SystemVerilog (like the original) loads every cycle, also hold on unused cycles
-  and are clock-gated: 9.66 mW tool-gated against SystemVerilog's 11.16 (-13%; the base TL-Verilog 10.63), for
-  +0.2% area. SystemVerilog could match it only by staging each condition beside its data and writing an enable on
-  every stage's registers, which designs rarely do, so this is a language difference rather than a designer's
-  choice; and it's checked: with SandPiper's X-injection (`--xinj`), anything consuming an invalid value fails
-  simulation. Elsewhere, Chisel's `Valid` with `Pipe` (data in a `RegEnable` per stage) and option types in Clash
-  (`Maybe`, with `regMaybe` or `autoReg`) and Spade (`Option`, with its `enum_clock_gating` pass) can express the
-  same per value, the option types with a type check that an absent value isn't read (and the payload overhead seen
+- **Where a language tracks validity, the schedule's unused values can be gated too.** The `tl-verilog@author` variant
+  (by TL-Verilog's author, outside the AI rounds; `METRICS.md`) computes each multiplier's operands and products under
+  when-conditions naming the indexes whose products the butterflies use. Compiled with `--clkEnable`, SandPiper stages
+  each condition with its values and makes it the enable of every flop downstream, so the product registers, which
+  SystemVerilog (like the original) loads every cycle, also hold on unused cycles and are clock-gated: 9.66 mW
+  tool-gated against SystemVerilog's 11.16 (-13%; the base TL-Verilog 10.63), for +0.2% area. SystemVerilog could match
+  it only by staging each condition beside its data and writing an enable on every stage's registers, which designs
+  rarely do, so this is a language difference rather than a designer's choice; and it's checkable: SandPiper's
+  X-injection (`--xinj`, not used here) makes invalid values X, so in a four-state simulator a consumed one propagates X
+  toward the checked outputs. Elsewhere, Chisel's `Valid` with `Pipe` (data in a `RegEnable` per stage) and option types
+  in Clash (`Maybe`, with `regMaybe` or `autoReg`) and Spade (`Option`, with its `enum_clock_gating` pass) can express
+  the same per value, the option types with a type check that an absent value isn't read (and the payload overhead seen
   on the ring); Bluespec writes registers only from rules that fire; XLS, Silice and Kanagawa derive enables from a
   whole transaction's validity, not a per-value schedule; in the rest, enables are written by hand per stage. No
   AI-written implementation gated its products (all are 10% or more above the variant).
@@ -805,8 +810,9 @@ both, under their names and ports ([designs/jpeg-idct/SPEC.md](designs/jpeg-idct
   care in languages whose shift or `//` rounds down. The spec first said the arithmetic never overflows, which the
   Amaranth agent disproved.
 - **PyMTL3's generated arrays stall open-source synthesis**: an `always_ff` loop over unpacked arrays, read with
-  yosys-slang's `--no-implicit-memories` (as every design is), keeps ABC busy past the flow's 30-minute limit,
-  where the same module synthesizes in seconds without that option, so PyMTL3 has no hardware results here.
+  yosys-slang's `--no-implicit-memories` (as every design is), keeps ABC busy past the flow's 30-minute limit, where the
+  same module synthesizes in seconds without that option, so PyMTL3 has no hardware results here (the same IDCT inside
+  its 2-D IDCT and decoder synthesizes at SystemVerilog's area).
 
 The agents were cut off by usage limits three times in this round and resumed from their predecessors' work, so
 there's no effort data or agents' reports for it.
@@ -912,9 +918,9 @@ the original over the same 143,877-cycle test. All 21 pass RTL and gate-level si
   cycle (accepts, bits consumed, a lookup's request and result, buffer space). Port lists just wire them. Where
   sub-blocks are calls or values, each backward signal needs a forward declaration (Hardcaml and Pyrope `wire`,
   Spade `decl`, PipelineC `#pragma FEEDBACK`), or an order the language doesn't check: Kanagawa's accessors must be
-  called before the stage's `cycle`, or they silently read next-cycle values. XLS couldn't compose procs at all (a
-  proc's input readiness is its outputs' readiness, so coupled procs form a combinational loop), so its decoder is
-  one proc. Silice's cycle check assumes every output of a unit depends on all its inputs, so every two-way
+  called before the stage's `cycle`, or they silently read next-cycle values. XLS couldn't compose these procs (a proc's
+  input readiness is its outputs' readiness, so procs coupled both ways form a combinational loop), so its decoder
+  is one proc. Silice's cycle check assumes every output of a unit depends on all its inputs, so every two-way
   handshake was rejected until the outputs were declared `output(!)`. Bluespec's stages took the interfaces they
   use as module arguments and wired themselves.
 - **Stitching ranked as in the two stages.** It's 32% of SystemVerilog's core (the reused stages' interfaces are
@@ -948,15 +954,12 @@ the original over the same 143,877-cycle test. All 21 pass RTL and gate-level si
   `update(a, !we ++ i, v)` instead (an out-of-range index, a no-op, when not writing) recovers the enables: +3.5%.
   A `match` of updates hid hold paths the same way (an AND-OR select). XLS's other JPEG stages got the same fix.
 - **Hardware: -1.5% to +3.5% of SystemVerilog's area, with the same ~30,100 flops,** as the aligned stages predicted.
-  Tool-gated power splits into two clusters that don't follow language, 35-39 mW (MyHDL, Silice, DFHDL, Pyrope,
-  SpinalHDL, PyMTL3, Amaranth, Chisel, PipelineC, Filament, TL-Verilog) and 42-51 mW (SystemVerilog, VHDL, Veryl, ROHD,
-  Spade, Hardcaml, Bluespec, Kanagawa, Clash), and so, mostly, do critical paths (about 80 vs 1,300 ns). Both come from
-  the Y buffer's read select nets, about 2,000 pins each and unbuffered: ABC drives them from a flop directly in some
-  netlists (slews of hundreds of ns, which inflate OpenSTA's internal power) and through decode gates in others,
-  depending on the whole netlist rather than the source (DFHDL's buffer is line for line SystemVerilog's). Buffering
-  those nets brings SystemVerilog and MyHDL within 1 mW (METRICS.md "Timing and power"). XLS is apart (57.6 mW, and +19%
-  tool-gated area): every one of its RAM bits resets (47,807 reset bits to SystemVerilog's 809), not yet analyzed
-  further. Generated Verilog ranges from SystemVerilog's 940 lines to 90,000-108,000 (Kanagawa, Filament, PipelineC).
+  With the flow's fanout buffering (METRICS.md "Timing and power"), tool-gated power is 23-28 mW in every language but
+  XLS (SystemVerilog 24.7) and critical paths 12.5-14 ns. Unbuffered, the Y buffer's read select nets (about 2,000 pins
+  each) split power into two clusters that didn't follow language, as ABC drove them from a flop directly in some
+  netlists and through decode gates in others. XLS is apart (38.6 mW, +57%, and +22% tool-gated area): every one of its
+  RAM bits resets (47,807 reset bits to SystemVerilog's 809), not yet analyzed further. Generated Verilog ranges from
+  SystemVerilog's 940 lines to 90,000-108,000 (Kanagawa, Filament, PipelineC).
 
 ## Changing a design: the RISC-V change study
 
@@ -1008,19 +1011,22 @@ reference's cycle counts.
   Kanagawa (634, templates), Clash (510, a type-level `n` in every signature), Hardcaml (466, a functor around half
   the file). Bluespec, Clash and Hardcaml can't give it a default; DFHDL's natural constant parameter can't size a
   struct field, so its parameter is Scala's.
-- **The hold across the pipeline separated the languages most, relative to its logic.** Where registers take an
-  enable or all state updates sit in one block, it was one condition: SystemVerilog, Chisel, VHDL, Veryl, DFHDL and
-  PipelineC (26-40 tokens), Amaranth's `EnableInserter`, Hardcaml's global enable, Spade's `reg[!wait]` stage
-  marker, ROHD's `Pipeline` stall list, SpinalHDL's `haltWhen`; XLS's blocking channel receive held the proc with no
-  hold logic at all. Where a pipeline construct has no hold, it was rebuilt: TL-Verilog (832: per-stage scopes
-  recirculating `$ANY`, and a SandPiper bug in sizing `$ANY`), Silice (649: always-block pipelines can't stall, so
-  each stage re-assigns its outputs), Filament (1,800: no enable construct, so all 33 registers became holding
-  registers), Clash (476: an enable per register, as the hidden enable can't scope a group of bindings). A pipeline
-  abstraction helped a cross-cutting change when it modeled stalls and hurt when it didn't.
-- **Removal and retiming were small everywhere** (58-574 tokens). Moving branch resolution a stage later was
-  nearly free where stages refer to each other by position (TL-Verilog's `>>N`, Spade's stage references,
-  SpinalHDL's builder registering what a later stage reads) but cost no more than a pipeline-register field
-  elsewhere. Removal can't be checked in simulation (the dead forwarding path is unobservable), so it rests on the
+- **The hold across the pipeline separated the languages most, relative to its logic.** Where registers take an enable
+  or all state updates sit in one block, it was one condition: SystemVerilog, Chisel, VHDL, Veryl, DFHDL and PipelineC
+  (26-40 tokens), Amaranth's `EnableInserter`, Hardcaml's global enable (v0.17.1; gone in the v0.18 preview), Spade's
+  `reg[!wait]` stage marker, ROHD's `Pipeline` stall list, SpinalHDL's `haltWhen` (on every stage), Bluespec's rule
+  guards; XLS's blocking channel receive held the proc with no hold logic at all. Where a pipeline construct has no
+  hold, it was rebuilt: TL-Verilog (832: per-stage scopes recirculating `$ANY`, and a SandPiper bug in sizing `$ANY`),
+  Silice (649: always-block pipelines can't stall, so each stage re-assigns its outputs), Filament (1,800: its enables
+  come from static invocation events, so all 33 registers became holding registers). Clash's 476 were its agent's choice
+  of an enable per register: `andEnable` around a stage function narrows the hidden enable of a group of registers, and
+  a reproduction passed in 129. A pipeline abstraction helped a cross-cutting change when it modeled stalls and hurt
+  when it didn't.
+- **Removal and retiming were small everywhere** (58-574 tokens). Moving branch resolution a stage later needed
+  no new pipeline registers where stages refer to each other's values (TL-Verilog's `>>N`, Spade's stage
+  references, Silice's trickling, SpinalHDL's builder registering what a later stage reads), but its cost tracked
+  the squash logic more than the pipeline style (Clash 77, Spade 119, Silice 124, SpinalHDL 152, SystemVerilog 199,
+  TL-Verilog 202). Removal can't be checked in simulation (the dead forwarding path is unobservable), so it rests on the
   agents' discipline; every agent removed it.
 - **The removal exposed a latent hazard in six cores.** With the stall widened to any dependency on EX, a taken JAL
   could now stall and redirect in the same cycle. Hardcaml, Bluespec, Clash and Silice let the stall win (losing
@@ -1035,10 +1041,10 @@ reference's cycle counts.
   register's enable), and area rose 8% for the hold. Across languages the final critical path ranged from -37% to
   +69% of each language's base (median +3%), tracking incidental mapping (logic depth moved by up to 10 levels
   either way), so it isn't a language comparison.
-- **Effort was low and failures rare** (0-3 failed attempts over the five steps for most; DFHDL 9, mostly finding
-  that its constant parameters crash elaboration when they size a struct; Bluespec 5, rule-schedule conflicts in
-  step 5): changes to working code in a mature toolchain rarely fail. The difficulty shows in how much code a
-  change touches and how far it spreads, not in failed builds.
+- **Effort was low and failures rare** (0-3 failed attempts over the five steps for most; DFHDL 9, mostly finding that
+  its constant parameters crash elaboration when they size a struct; Bluespec 5, two of them a rule-schedule conflict in
+  step 5): changes to working code in a mature toolchain rarely fail. The difficulty shows in how much code a change
+  touches and how far it spreads, not in failed builds.
 
 ## Working with an AI
 
@@ -1095,7 +1101,7 @@ coordinator's (core tokens 1,559 vs 1,688 for TL-Verilog before its alignment, 1
   language authors' RISC-V cores for idioms; Kanagawa's standard-library core was a different microarchitecture,
   and the agent wrote its own decoder (the library's would have shrunk its core well below the others').
 - **Tokens measure deliberation and code size more than difficulty**: VHDL and MyHDL had one failed attempt each
-  but high output, spent writing verbose code (VHDL's core is the largest of the RTL languages in characters) and
+  but high output, spent writing verbose code (VHDL's cores are 1.24-1.5x SystemVerilog's in tokens) and
   checking it; TL-Verilog's agent reasoned at length about `>>N` offsets but needed one retry. Chisel's 3k is the
   floor.
 - **The UART took 40% of the RISC-V core's failed attempts** (24 vs 59). Most agents report passing the testbench
@@ -1116,17 +1122,19 @@ coordinator's (core tokens 1,559 vs 1,688 for TL-Verilog before its alignment, 1
   with the most compact CPUs are those whose pipeline constructs model stages *and* references between in-flight
   instructions (Silice, TL-Verilog, SpinalHDL's Pipeline API, and Spade's stage references). First-class flush
   (only SpinalHDL has it) and stall semantics that don't fan out to every register (Spade's) are open design points.
-- **Library components need cycle-level contracts.** Whether a standard FIFO could be used depended on details
-  (a registered or combinational head, whether "full" counts a same-cycle pop, bypass when empty, capacity) that
-  agents established by reading library sources, and SpinalHDL's default silently changes both timing and capacity.
-  Machine-checkable timing contracts on library interfaces (what Filament's types do for fixed schedules, but for
-  data-dependent control) would let a designer, or an AI, choose components safely.
-- **Sequential styles lack a cycle-exact mode, and a reset contract.** Every sequential or HLS style here but
-  Bluespec's `StmtFSM` spends cycles on control flow or schedules freely; none can say "this step happens at the
-  next tick" for a tick at a runtime rate, so all 21 base UARTs are RTL, and even with timing relaxed every
-  sequential UART kept its timebase in RTL and waited on timestamps. `StmtFSM`, with a defined cycle cost per
-  construct (and none for control flow), stayed cycle-exact. Compiler-generated control also needs a reset the
-  design controls (PipelineC's has none; Kanagawa's needs a startup sequence).
+- **Library components need cycle-level contracts.** Whether a standard FIFO could be used depended on details (a
+  registered or combinational head, whether "full" counts a same-cycle pop, bypass when empty, capacity) that agents
+  established by reading library sources, and SpinalHDL's default (`latency = 2`) changes both timing and capacity,
+  documented only under older flag names. Machine-checkable timing contracts on library interfaces (what Filament's
+  types do for fixed schedules, but for data-dependent control) would let a designer, or an AI, choose components
+  safely.
+- **Sequential styles lack a cycle-exact mode, and a reset contract.** Every sequential or HLS style tried here but
+  Bluespec's `StmtFSM` spends cycles on control flow or schedules freely (DFHDL's RT processes document zero-cost
+  control flow too, untried); none can say "this step happens at the next tick" for a tick at a runtime rate, so all 21
+  base UARTs are RTL, and even with timing relaxed every sequential UART kept its timebase in RTL and waited on
+  timestamps. `StmtFSM`, with a defined cycle cost per construct (and none for control flow), stayed cycle-exact.
+  Compiler-generated control also needs a reset the design controls (PipelineC's has none; Kanagawa's needs a startup
+  sequence).
 - **Reuse stops at the Verilog boundary.** Every language could write the IDCT once, but nearly all emitted it twice,
   and those that name ports in text restated the interface per specialization. A generator that can emit a
   parameterized Verilog module, or specialize an interface without restating it, would carry reuse into the

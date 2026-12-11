@@ -164,7 +164,8 @@ evidence = "https://makerchip.com; https://github.com/rweda/makerchip-vscode-ext
 [ecosystem.verification]
 level = 1
 how = "Testbenches in the same TL-Verilog (Makerchip's *passed/*failed, $random or --randomUnassigned stimulus), simulated by Verilator; --xinj X-injection under deasserted when-conditions; SV assertions in \\SV_plus or \\SV regions"
-note = """Tests are written in TL-Verilog, and X-injection checks that when-gated (invalid) values aren't consumed. \
+note = """Tests are written in TL-Verilog, and X-injection makes when-gated (invalid) values X, which a four-state \
+simulator propagates toward checked outputs (Verilator, two-state, doesn't). \
 Unsure between 1 and 2, taking the lower: SV assertions work only as embedded SystemVerilog, and there are no \
 TL-Verilog-level assertions, coverage or formal (the Makerchip agent guide: "integrated formal verification to \
 come")."""
@@ -205,9 +206,9 @@ evidence = "https://github.com/rweda/Makerchip-public/tree/main/docs; https://gi
 
 [ecosystem.maintenance]
 level = 1
-how = "Redwood EDA, a small team (the extension repo: 2 committers in the last year); sandpiper-saas 1.1.1 (Nov 2026) runs SandPiper 1.14-2022/10/10; Makerchip extension 0.0.5 (Nov 2026)"
+how = "Redwood EDA, a small team (the extension repo: 2 committers in the last year); sandpiper-saas 1.1.1 (Nov 2026) runs an October 2026 SandPiper build whose version string still reads 1.14-2022/10/10; Makerchip extension 0.0.5 (Nov 2026)"
 note = """Makerchip and its VS Code extension are under active development by a small team, but the SandPiper that \
-sandpiper-saas runs is a 2022 build, so compiler fixes and features reach users slowly; the compiler is proprietary, \
+sandpiper-saas runs trails development (an October 2026 build), so compiler fixes and features reach users late; the compiler is proprietary, \
 available only as a cloud service."""
 evidence = "https://pypi.org/project/sandpiper-saas/; https://github.com/rweda/makerchip-vscode-extension; build/ring/tl-verilog/version.txt"
 

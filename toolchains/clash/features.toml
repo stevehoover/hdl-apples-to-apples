@@ -172,7 +172,7 @@ evidence = "build/riscv/clash/gen/riscv_dut.v; https://docs.clash-lang.org/compi
 [ecosystem.debug]
 level = 1
 how = "Some let-bound names survive (size, addr, useImm, rd1) among c$app_arg_N/result_N; Haskell simulation (sampleN, clashi) and Clash.Signal.Trace VCDs"
-note = """In the Verilog, alone a 0: most nets are compiler-named (names preserved 21% ring, 39% riscv) and helper \
+note = """In the Verilog, alone a 0: most nets are compiler-named (names preserved 27% ring, 38% riscv) and helper \
 functions are inlined into one module. But the design simulates natively, printing values as Haskell types \
 (Maybe Packet records), and traceSignal dumps VCDs of chosen signals under chosen names. There's no source-level \
 waveform viewer, so 1."""

@@ -58,7 +58,7 @@ level = 0
 how = "reg spec ~enable x"
 note = """Enables are per-register arguments; no clock-gate primitive. Reg_spec.override ~global_enable gives a spec \
 (the clock domain description) an enable, nearly a clock-enable domain, but it's undocumented beyond its \
-signature (v0.17.1); torn, so 0."""
+signature (v0.17.1) and gone from the v0.18 preview's Reg_spec; torn, so 0."""
 evidence = "https://github.com/janestreet/hardcaml/blob/v0.17/src/reg_spec.mli"
 
 [features.native-sim]
@@ -146,7 +146,7 @@ codegen = [
 ]
 codegen_note = """There are few output options: users print Verilog with Rtl.print/Rtl.output and get readable names \
 by naming signals in the source (let%hw, the idiom in Hardcaml's current docs) and keeping hierarchy with Scope. \
-The repo's designs name nothing internal, so their output is mostly `_N` nets (names preserved 25% ring, 27% \
+The repo's designs name nothing internal, so their output is mostly `_N` nets (names preserved 21% ring, 25% \
 riscv), which is a design-code choice rather than a flag. Generated line counts are inflated by Hardcaml's fixed \
 Verilog-95 port style (each port listed in the header and again declared), which no option changes. No flag change \
 is needed for fair metrics. If the designs adopted let%hw, names-preserved figures would reflect idiomatic naming."""

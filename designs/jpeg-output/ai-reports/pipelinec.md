@@ -83,6 +83,6 @@ struct-typed local. As in SV, shared inputs (reset, image start, the sample) are
 | | pipelinec | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 1,881 / 255 / 217 / 2,240 / 2,245 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,280,910 / 33,187 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,340,397 / 33,187 | 1,278,110 / 33,190 |
 | Logic depth | 41 | 41 |
-| Power / tool-gated power (mW) | 225.2606 / 64.0125 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 179.1145 / 23.2192 | 237.7357 / 42.1674 |

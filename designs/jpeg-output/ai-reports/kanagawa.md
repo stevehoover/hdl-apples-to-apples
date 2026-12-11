@@ -122,6 +122,6 @@ pair. That is 35,600 generated lines (3.4 MB) for 1,024 words (`toolchains/kanag
 | | kanagawa | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 1,681 / 205 / 208 / 1,801 / 2,311 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,285,923 / 33,196 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,343,368 / 33,196 | 1,278,110 / 33,190 |
 | Logic depth | 39 | 41 |
-| Power / tool-gated power (mW) | 230.0491 / 77.5986 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 179.3999 / 23.7009 | 237.7357 / 42.1674 |

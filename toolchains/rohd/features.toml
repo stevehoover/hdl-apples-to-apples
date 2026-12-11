@@ -24,8 +24,8 @@ evidence = "https://intel.github.io/rohd-website/docs/pipelines/"
 [features.flow-control]
 level = 1
 how = "rohd_hcl ReadyValidInterface<T> (ready/valid/data, accepted), ValidOnlyInterface<T>"
-note = """ROHD-HCL's interfaces pair a typed payload with valid/ready (and carry declared timing contracts checked \
-at composition); the handshake logic itself is ordinary signals."""
+note = """ROHD-HCL's interfaces pair a typed payload with valid/ready (and declare handshake-dependency contracts, \
+checked at elaboration by components that opt in); the handshake logic itself is ordinary signals."""
 evidence = "designs/ring/rohd/ring.dart"
 
 [features.declarations]
@@ -46,8 +46,8 @@ evidence = "designs/ring/rohd/ring.dart"
 level = 1
 how = "PortWidthMismatchException / SignalWidthMismatchException at elaboration; zeroExtend/signExtend/getRange"
 note = """Width mismatches between signals (<=, &, +, eq, mux) are elaboration errors and conversions are explicit, \
-but integer constants are silently truncated (a.eq(5) on a 2-bit a compares with 1), and Logic has no \
-signedness."""
+but integer constants are truncated with only a log warning (since 0.7.0; unseen without a log listener, as in \
+this repo's builds: a.eq(5) on a 2-bit a compares with 1), and Logic has no signedness."""
 evidence = "toolchains/rohd/README.md"
 
 [features.implicit-clock]
@@ -100,7 +100,7 @@ concepts.new = [
   "Signals as netlist objects driven once with <=; feedback needs the signal created before it's driven",
   "Port discipline: logic inside a Module must use the signal addInput/addOutput returns, not the outside one",
   "Conditional blocks (Combinational/Sequential) with procedural semantics vs connections",
-  "Strict widths (exceptions at elaboration), but integer constants silently truncated",
+  "Strict widths (exceptions at elaboration), but integer constants truncated with only a log warning",
   "Aggregates as prototypes: LogicStructure/LogicArray cloned for ports and registers (clone overrides)",
   "Interfaces and pair roles (PairInterface, provider/consumer)",
 ]
@@ -198,7 +198,7 @@ level = 1
 how = "Dart compile errors from the analyzer; elaboration exceptions (PortWidthMismatchException, SignalRedrivenException) with Dart stack traces"
 note = """Dart's static errors are located and clear, and ROHD's exceptions say what's wrong, with stack traces reaching \
 the offending line through ROHD internals; some messages reflect ROHD's implementation (Pipeline's "has already been \
-assigned by `ssa`"), and integer constants can truncate silently."""
+assigned by `ssa`"), and integer constants truncate with only a log warning, unseen without a log listener."""
 evidence = "toolchains/rohd/README.md"
 
 [ecosystem.libraries]

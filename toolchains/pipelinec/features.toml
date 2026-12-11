@@ -18,8 +18,9 @@ evidence = "designs/ring/pipelinec@generic/ring.h"
 [features.timing-abstraction]
 level = 3
 how = "#pragma MAIN_MHZ f 300.0  // pure f(): pipelined to meet 300 MHz using synthesis timing feedback"
-note = """Automatic pipelining is the language's core feature: pure functions (no static state) are pipelined by \
-the compiler, iterating synthesis/timing runs, to meet a MAIN's clock target. Stateful ("clock by clock") code, \
+note = """Automatic pipelining is the language's core feature: a MAIN whose call tree has no static state (or a \
+call marked #pragma AUTOPIPELINE) is pipelined by the compiler, iterating synthesis/timing runs, to meet its clock \
+target; not exercised by the designs. Stateful ("clock by clock") code, \
 like the ring, has explicit registers (static locals) and isn't pipelined."""
 evidence = "https://github.com/JulianKemmerer/PipelineC/blob/3354a757fe8344ba78677f55fbcfa8915b7aa36d/README.md"
 

@@ -167,7 +167,7 @@ would add 29-66% lines, measured as code); keep the other defaults."""
 level = 2
 how = "codegen_main --source_annotation_strategy=directive (`line), attribute (src) or comment; --output_verilog_line_map_path; off by default"
 note = """Opt-in, but tool-consumed: with directives, Verilator's -Wall warnings on the riscv cite riscv.x lines. This \
-repo's build uses the default (none), so the measured output has no mapping."""
+repo's build passes --source_annotation_strategy=directive (build.sh), so the measured output has `line directives."""
 evidence = "https://google.github.io/xls/codegen_options/; toolchains/xls/README.md"
 
 [ecosystem.debug]

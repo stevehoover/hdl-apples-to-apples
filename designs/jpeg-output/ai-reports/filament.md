@@ -89,6 +89,6 @@ jpeg-idct2d in `toolchains/filament/README.md` (no memories; scalar bundles for 
 | | filament | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 4,726 / 348 / 581 / 5,147 / 5,321 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,280,045 / 33,187 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,342,137 / 33,187 | 1,278,110 / 33,190 |
 | Logic depth | 41 | 41 |
-| Power / tool-gated power (mW) | 220.8937 / 43.8195 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 178.9173 / 21.7197 | 237.7357 / 42.1674 |

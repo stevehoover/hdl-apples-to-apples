@@ -47,12 +47,13 @@ note = "Registers (class members) use the implicit clock and reset; member initi
 evidence = "designs/ring/kanagawa/ring.k"
 
 [features.clock-gating]
-level = 0
+level = 2
 how = "--clock-gating=N (documented; 1.4.0 rejects N > 0: \"clock gating level must be equal to 0\")"
-note = """Kanagawa's documented gating is automatic (--clock-gating=1 gates idle pipeline stages, 2 also registers \
-unneeded because of control flow), but the open-source compiler rejects it until it's implemented in the CIRCT \
-backend. Meanwhile pipeline data registers are free-running (a valid bit travels alongside), and members load only \
-when a thread writes them (enables). Rated for the pinned version: 0, so no @low-power variant."""
+note = """Members load only when a thread writes them: register enables the compiler derives from thread validity \
+(level 2, as features.toml counts derived enables; e.g. the UART's generated uart.sv), which synthesis can turn into \
+clock gates. Pipeline data registers are free-running (a valid bit travels alongside). Its documented automatic \
+gating (--clock-gating=1 gates idle pipeline stages, 2 also registers unneeded because of control flow) is rejected \
+by the open-source 1.4.0 until it's implemented in the CIRCT backend, so no @low-power variant."""
 evidence = "https://github.com/microsoft/kanagawa/blob/v1.4.0/compiler/cpp/config.cpp#L177-L181"
 
 [features.native-sim]

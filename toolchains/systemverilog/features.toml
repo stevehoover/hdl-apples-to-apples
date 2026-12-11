@@ -25,8 +25,10 @@ note = "Signals are typically declared separately (net declaration assignments l
 evidence = "designs/ring/systemverilog/ring.sv"
 
 [features.metaprogramming]
-level = 0
-note = "Parameters, generate blocks, constant functions and `define macros."
+level = 1
+note = """Parameters (including type parameters), generate blocks, `define macros, and typed constant functions with \
+loops evaluated at elaboration: a compile-time language, which built the jpeg-decoder's Huffman tables from the \
+standard's BITS/HUFFVAL (as Veryl's, compiling to the same constructs, rated 1)."""
 
 [features.type-safety]
 level = 0

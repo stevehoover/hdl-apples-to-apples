@@ -19,11 +19,11 @@ aligned, so restaging means moving `reg;` (plus the declared depth). Placement i
 evidence = "https://docs.spade-lang.org/pipelines_hw.html"
 
 [features.flow-control]
-level = 1
+level = 2
 how = "[Option<Packet>; 4]; up.is_none()"
 note = """Option<T> is the standard valid/data pair; ready is a plain bool. Dynamic pipelines (`reg[cond];`) have \
-compiler-derived stall propagation and stage.valid/stage.ready, but handshakes with neighbors are written by hand, \
-so not level 2."""
+compiler-derived stall propagation and stage.valid/stage.ready: validity behavior the compiler derives (level 2, as \
+Silice's algorithm pipelines), though handshakes with neighbors are written by hand."""
 evidence = "https://docs.spade-lang.org/reference/dynamic_pipelines.html"
 
 [features.declarations]

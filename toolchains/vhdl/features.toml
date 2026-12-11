@@ -8,7 +8,7 @@ links = { standard = "https://ieeexplore.ieee.org/document/4772740", ghdl = "htt
 level = 1
 how = "package ring_types is generic (type payload_t); ... generic (package types is new work.ring_types generic map (<>))"
 note = """VHDL-2008 generic types; since ports can't be arrays of a generic type, a generic package declares the array \
-type and the entity takes it as an interface package. Works (GHDL synthesizes it) but costs ~2x the code of the base."""
+type and the entity takes it as an interface package. Works (GHDL synthesizes it) but costs 1.7x the base's total tokens (794 vs 477; the core +11)."""
 evidence = "designs/ring/vhdl@generic/ring.vhd"
 
 [features.timing-abstraction]
@@ -26,8 +26,10 @@ note = "Signals are declared in declarative regions, apart from their drivers."
 evidence = "designs/ring/vhdl/ring.vhd"
 
 [features.metaprogramming]
-level = 0
-note = "Generics, generate statements and functions evaluated at elaboration; no general compile-time language."
+level = 1
+note = """Generics (VHDL-2008: generic types, packages and subprograms), generate statements and pure functions \
+evaluated at elaboration: a typed compile-time language, which built the jpeg-decoder's Huffman tables from the \
+standard's BITS/HUFFVAL; no host language."""
 
 [features.type-safety]
 level = 2

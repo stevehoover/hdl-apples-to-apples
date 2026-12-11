@@ -76,6 +76,6 @@ Only markers and a comment changed (no hardware); `bin/compare jpeg-output myhdl
 | | myhdl | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 2,072 / 349 / 286 / 2,278 / 2,416 | 1,967 / 433 / 232 / 2,160 / 2,160 |
-| sky130 area (µm²) / flops | 1,277,483 / 33,190 | 1,278,110 / 33,190 |
+| sky130 area (µm²) / flops | 1,337,510 / 33,190 | 1,278,110 / 33,190 |
 | Logic depth | 42 | 41 |
-| Power / tool-gated power (mW) | 233.5239 / 42.6773 | 237.7357 / 42.1674 |
+| Power / tool-gated power (mW) | 178.9057 / 21.5662 | 237.7357 / 42.1674 |

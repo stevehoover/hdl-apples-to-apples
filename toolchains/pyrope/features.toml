@@ -103,7 +103,7 @@ grammar_items = [
 ]
 concepts = { base = [], new = [
   "the top-level body runs every cycle, with sequential (last-write-wins) semantics",
-  "register semantics: reset value at declaration, writes take effect at the cycle boundary, yet a read after a write in the same cycle sees the new value",
+  "register semantics: reset value at declaration, writes take effect at the cycle boundary, yet a register array (memory) read after a same-cycle write sees the new value (default ordering=\"program\")",
   "declaration kinds: immutable vs mutable vs single-driver wire (backward edges) vs register, and const vs comptime",
   "lambda kinds as latency contracts (comb, pipe[N], mod), with output cycles (@[N]) checked by the compiler",
   "stages: stage[N] inserts flip-flops at a call; @[N] annotations only check",
@@ -116,7 +116,7 @@ days_scratch = 12
 days_base = 12
 note = """About 12 days, a little more than SystemVerilog: the language is small and approachable, with an \
 extensive manual and a quick intro, but the docs run ahead of LiveHD (fluid and retime are unimplemented), the \
-semantics have traps (a register read after a same-cycle write gives the new value), the compiler needs \
+semantics have traps (a memory read after a same-cycle write gives the new value), the compiler needs \
 workarounds, older material is stale, and the toolchain builds from source (about an hour)."""
 counting = """Method: as for SystemVerilog (toolchains/systemverilog/features.toml). No base: Pyrope aims to look \
 like a modern software language in general, not a particular one. vocabulary (64): 26 reserved words (import if \
