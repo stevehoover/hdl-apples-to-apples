@@ -202,6 +202,27 @@ each decode a new opcode or state touches; elsewhere a missing arm compiles, as 
 Of the 161 real bugs, sum types would have prevented one (an instruction flagged both breakpoint and illegal), and
 exhaustiveness none ([Real bugs][bugs]).
 
+#### Encodings chosen apart from values
+
+A type's bit encoding is chosen separately from the values code uses, so re-encoding (one-hot or Gray state, a
+different field placement) changes the hardware but not the behavior; only explicit casts, raw bits and ports see it.
+Checked by re-encoding a small state machine in each: the Verilog changed and the simulation didn't.
+
+- **Selectable enum encodings**: **SpinalHDL** (`SpinalEnum` `binarySequential`, `binaryOneHot`, `graySequential` or
+  custom, per type or per signal), **DFHDL** (`Encoded.OneHot`, `.Gray`, `.Manual`), **MyHDL** (`enum(...,
+  encoding=...)`), **Hardcaml** (state machines' `~encoding`, `Enum`'s `Binary`/`One_hot`), **Veryl**
+  (`#[enum_encoding(onehot)]`), **Pyrope** (one-hot by default; its UART kept one-hot on measured power) and **ROHD**
+  (`LogicEnum.withMapping`, per signal); **Silice**'s `<onehot>` re-encodes only an algorithm's implicit states.
+- **Any type**: **Clash** (`BitRepresentation` annotations: per-constructor masks for sum types with payloads, one-hot
+  derivable), **Bluespec** (a user `Bits` instance's pack and unpack) and **Amaranth** (`ShapeCastable`,
+  `FlexibleLayout` offsets); the designer keeps encoding and decoding consistent, unchecked (Clash's
+  `deriveBitPack` derives both).
+- **Abstract but not selectable**: **VHDL** enums have no visible encoding at all (synthesis attributes choose it,
+  but GHDL ignores them; PipelineC inherits VHDL's), and **Spade**'s sum types have a fixed, hidden tag.
+- Elsewhere (SystemVerilog and so TL-Verilog, Chisel, Kanagawa, XLS) the encoding is the declared values;
+  SystemVerilog's enums also convert implicitly in arithmetic and comparisons. The study pinned encodings (host
+  codes, ISA opcodes) rather than varying them, and its flow turns off synthesis's own FSM re-encoding.
+
 #### Sizes in types
 
 Widths and counts in types make mismatches type errors, but a size parameter must then reach every type carrying
