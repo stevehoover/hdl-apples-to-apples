@@ -255,10 +255,17 @@ Three generate source text instead, with different reach:
 
 ### Composition and interfaces
 
-#### Replicated scopes
+#### Replicated and reentrant scopes
 
-- **TL-Verilog** alone replicates lexical scopes (`/port[3:0]`), reentrant and nestable, with references matching
-  indexes implicitly, so per-instance logic is written once without loops or instance arrays.
+- **TL-Verilog** alone replicates lexical scopes (`/port[3:0]`), nestable, with references matching indexes
+  implicitly, so per-instance logic is written once without loops or instance arrays. Its scopes are also reentrant:
+  any code can reopen a pipeline, stage or replicated scope (all of a replication with `[*]`) and add logic to it. So a
+  library macro can establish a design's flow (pipelines, replication, routing, valid/ready, backpressure, as the flow
+  library's pipelines, FIFOs and arbiters do), and the caller adds its transaction logic in the same scopes, each
+  without naming the other's signals, the transaction's fields carried by `$ANY` ([Payloads][payloads]). The ring
+  shows it: `m5+ring(4, *reset)` builds `/port[*]|ring@1`'s routing, and `ring_dut` reopens `/port[*]|ring@1/in` to
+  supply `$dest` and `$data`, which the macro never declares. Elsewhere a component's interface names its payload's
+  type or ports, and logic joins a component only inside its definition.
 - Higher-order functions over vectors (`map`, `zipWith`, `fold`) are the replication idiom of **Clash**, **Spade**
   and **XLS** (whose loops are folds) and one of **Bluespec**'s; most others loop at elaboration.
 
@@ -514,7 +521,8 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
   ([Pipeline stages][stages]): the smallest base ring and, with Silice, the fewest RISC-V characters; validity as
   when-conditions, from which SandPiper derives the only validity-derived clock gates or enables here
   ([Validity][validity], [Gating][gating]).
-- Replicated scopes ([Replicated scopes][scopes]) and sub-blocks connected by naming each other's signals ([Backward
+- Replicated, reentrant scopes, which let library macros own a design's flow while callers add transaction logic in the
+  same scopes ([Replicated scopes][scopes]), and sub-blocks connected by naming each other's signals ([Backward
   signals][backward]); the smallest vocabulary (53 tokens, 23 new) and leanest component tier; output that keeps every
   name, line for line, with `` `line `` directives, and Makerchip's source-level debug and `\viz_js` visualization
   ([Verilog output][output], [Debugging][debug]).
@@ -733,7 +741,7 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
 [sizes]: #sizes-in-types
 [ranges]: #arithmetic-as-value-ranges
 [textgen]: #text-generating-elaboration
-[scopes]: #replicated-scopes
+[scopes]: #replicated-and-reentrant-scopes
 [backward]: #backward-signals-and-sub-blocks-as-values
 [domains]: #enables-and-resets-applied-to-whole-domains
 [gating]: #clock-gating-derived-from-validity
