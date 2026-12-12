@@ -234,6 +234,9 @@ step once its testbench passes (`flow/change.py`). Per step, in `designs/<design
   change in one place is one hunk, a signal threaded through every stage is many.
 - **Effort**: compile/simulate attempts, failed attempts, output tokens and elapsed time of the agent, per step
   (its transcript split at each step's recording time; "Working with an AI").
+- **Review cost**: minutes a fluent reviewer would need to approve each step, judged by one reviewer agent reading
+  the steps' whitespace-insensitive diffs and the code around them (calibrated on SystemVerilog): what a reviewer must
+  verify, which change size alone doesn't capture.
 - **Result**: the finished design's code tiers and hardware, measured as for any design, against the base
   implementation's and against each other.
 

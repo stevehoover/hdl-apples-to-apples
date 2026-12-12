@@ -973,32 +973,47 @@ comments and formatting excluded ([METRICS.md](METRICS.md) "Change studies"; per
 [designs/riscv-change/ai-reports/](designs/riscv-change/ai-reports/)). All 21 finished every step, matching the
 reference's cycle counts.
 
-| Core LLM tokens changed (added + removed) | 1. RV32E | 2. Zba/Zbb | 3. No MEM fwd | 4. Branch in MEM | 5. Wait states | Total (churn) |
-|---|---|---|---|---|---|---|
-| SpinalHDL | 223 | 761 | 192 | 152 | 92 | 1,420 (0.91) |
-| Chisel | 355 | 899 | 107 | 126 | 26 | 1,513 (0.89) |
-| PipelineC | 168 | 908 | 188 | 230 | 33 | 1,527 (0.68) |
-| VHDL | 214 | 914 | 100 | 278 | 35 | 1,541 (0.68) |
-| Veryl | 238 | 931 | 138 | 229 | 40 | 1,576 (0.91) |
-| SystemVerilog | 248 | 1,041 | 58 | 199 | 34 | 1,580 (0.87) |
-| Bluespec | 713 | 551 | 177 | 236 | 83 | 1,760 (0.94) |
-| PyMTL3 | 210 | 1,051 | 229 | 235 | 69 | 1,794 (0.69) |
-| Amaranth | 232 | 1,179 | 119 | 264 | 39 | 1,833 (0.80) |
-| Hardcaml | 466 | 789 | 251 | 239 | 226 | 1,971 (0.89) |
-| DFHDL | 488 | 1,215 | 94 | 216 | 27 | 2,040 (1.10) |
-| Spade | 364 | 1,269 | 285 | 119 | 47 | 2,084 (0.90) |
-| Silice | 299 | 819 | 304 | 124 | 649 | 2,195 (1.49) |
-| TL-Verilog | 221 | 798 | 148 | 202 | 832 | 2,201 (1.29) |
-| ROHD | 398 | 1,204 | 188 | 301 | 163 | 2,254 (0.94) |
-| Kanagawa | 634 | 1,434 | 198 | 177 | 97 | 2,540 (1.08) |
-| Clash | 510 | 938 | 574 | 77 | 476 | 2,575 (1.20) |
-| MyHDL | 516 | 1,119 | 214 | 463 | 263 | 2,575 (1.02) |
-| Pyrope | 816 | 1,235 | 285 | 346 | 259 | 2,941 (1.53) |
-| XLS | 1,247 | 1,586 | 299 | 281 | 59 | 3,472 (1.48) |
-| Filament | 1,388 | 2,083 | 385 | 289 | 1,800 | 5,945 (0.98) |
+| Core LLM tokens changed (added + removed) | 1. RV32E | 2. Zba/Zbb | 3. No MEM fwd | 4. Branch in MEM | 5. Wait states | Total (churn) | Review (min) |
+|---|---|---|---|---|---|---|---|
+| SpinalHDL | 223 | 761 | 192 | 152 | 92 | 1,420 (0.91) | 77 |
+| Chisel | 355 | 899 | 107 | 126 | 26 | 1,513 (0.89) | 59 |
+| PipelineC | 168 | 908 | 188 | 230 | 33 | 1,527 (0.68) | 73 |
+| VHDL | 214 | 914 | 100 | 278 | 35 | 1,541 (0.68) | 61 |
+| Veryl | 238 | 931 | 138 | 229 | 40 | 1,576 (0.91) | 76 |
+| SystemVerilog | 248 | 1,041 | 58 | 199 | 34 | 1,580 (0.87) | 66 |
+| Bluespec | 713 | 551 | 177 | 236 | 83 | 1,760 (0.94) | 89 |
+| PyMTL3 | 210 | 1,051 | 229 | 235 | 69 | 1,794 (0.69) | 70 |
+| Amaranth | 232 | 1,179 | 119 | 264 | 39 | 1,833 (0.80) | 61 |
+| Hardcaml | 466 | 789 | 251 | 239 | 226 | 1,971 (0.89) | 81 |
+| DFHDL | 488 | 1,215 | 94 | 216 | 27 | 2,040 (1.10) | 62 |
+| Spade | 364 | 1,269 | 285 | 119 | 47 | 2,084 (0.90) | 90 |
+| Silice | 299 | 819 | 304 | 124 | 649 | 2,195 (1.49) | 128 |
+| TL-Verilog | 221 | 798 | 148 | 202 | 832 | 2,201 (1.29) | 124 |
+| ROHD | 398 | 1,204 | 188 | 301 | 163 | 2,254 (0.94) | 91 |
+| Kanagawa | 634 | 1,434 | 198 | 177 | 97 | 2,540 (1.08) | 77 |
+| Clash | 510 | 938 | 574 | 77 | 476 | 2,575 (1.20) | 82 |
+| MyHDL | 516 | 1,119 | 214 | 463 | 263 | 2,575 (1.02) | 78 |
+| Pyrope | 816 | 1,235 | 285 | 346 | 259 | 2,941 (1.53) | 88 |
+| XLS | 1,247 | 1,586 | 299 | 281 | 59 | 3,472 (1.48) | 80 |
+| Filament | 1,388 | 2,083 | 385 | 289 | 1,800 | 5,945 (0.98) | 149 |
 
-(Churn: tokens changed over the base core's. Hunks, attempts and failures per step are in the report's charts.)
+(Churn: tokens changed over the base core's. Review: minutes a fluent reviewer needs to approve the five steps,
+judged by one reviewer agent reading each step's whitespace-insensitive diff and the code around it, calibrated on
+SystemVerilog, ±30%. Hunks, attempts and failures per step are in the report's charts.)
 
+- **Review cost tracks what a reviewer must verify, not how much changed** (rank correlation 0.63 with tokens over
+  the five steps; 0.12 for Zba/Zbb, 0.01 for branches in MEM). Zba/Zbb was half of all review time, driven by decode
+  style: one row per encoding (`casez`, `case?`, `BitPat`, `M""`, tuple matches) reviews in 30-35 minutes, while a
+  shorter funct7-major decode makes the reviewer prove no immediate aliases a new opcode (38-50), and Filament's
+  hand-wired muxes took 85. Small diffs were costly where behavior lives in a construct's semantics the diff doesn't
+  show (SpinalHDL's `haltWhen` priority and bubble collapsing, known only from library source; Spade's `reg[cond]`;
+  ROHD's `Pipeline` stalls; Bluespec's rule guards; XLS's blocking receive, correct only given codegen flags), and
+  where nothing checks a hand-kept list (Silice's and Filament's holds, TL-Verilog's rebuilt per-stage scopes): those
+  holds took 22-45 minutes to review against 5-7 for an enable around one block. Large diffs were cheap where
+  mechanical and compiler-checked (type threading for a size parameter in XLS, Clash, Bluespec, Kanagawa), and what
+  passed both compiler and a quick review was never widths but stall, squash and hold priority, decode aliasing and
+  hand-kept lists. Ignoring whitespace removes re-indentation noise in brace languages but hides real scope changes
+  where indentation is scope (Python DSLs, Scala 3 braceless, TL-Verilog), which must be read raw.
 - **Adding logic was the bulk everywhere, and varied least.** Zba/Zbb cost 550-1,600 tokens (Filament 2,083): the
   20 operations and their encodings are what any language must write, so library bit functions (count, rotate,
   population count in Chisel, SpinalHDL, Clash, Hardcaml, XLS, Kanagawa) and decode tables helped less than one
