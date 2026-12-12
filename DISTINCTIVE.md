@@ -269,6 +269,21 @@ Three generate source text instead, with different reach:
 - Higher-order functions over vectors (`map`, `zipWith`, `fold`) are the replication idiom of **Clash**, **Spade**
   and **XLS** (whose loops are folds) and one of **Bluespec**'s; most others loop at elaboration.
 
+#### Verilog within a module
+
+- **TL-Verilog** mixes with SystemVerilog inside a module, down to a pipeline stage: `\SV` regions share the module's
+  scope, a TL-Verilog expression is a SystemVerilog expression (its operators, functions and macros included),
+  `*sig` reads or drives a SystemVerilog signal, and `\SV_plus` regions and blocks (and `\always_comb` blocks, within
+  a stage) are SystemVerilog code that references TL-Verilog signals directly (`$sig`, and `$$sig` for those it
+  drives), with no template or escape hatch. Its designs used it throughout (port wiring, `\SV_plus` declarations).
+- Six others inline Verilog only through a per-call template whose sole link to the design is the call's own
+  arguments and results (other names are mangled or pasted unchecked, and the compiler doesn't see inside the text):
+  **ROHD** (`InlineSystemVerilog`), **XLS** (`#[extern_verilog]` on a function), **Clash** (inline black-box
+  templates), **MyHDL** (`verilog_code` on a block), **Silice** (an undocumented `__verilog`); **Veryl**'s `embed
+  (inline) sv` shares a module's signals by name but is emitted only outside synthesis (testbench code). None was
+  used in the designs. The rest integrate Verilog only as whole modules (black boxes, `extern`s, `import "BVI"`,
+  placeholders; PipelineC's raw-VHDL function bodies become their own entities), as the designs here did.
+
 #### Backward signals and sub-blocks as values
 
 Where a sub-block is a function call or value whose outputs the caller reads, there are no connecting signals to
@@ -522,7 +537,8 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
   when-conditions, from which SandPiper derives the only validity-derived clock gates or enables here
   ([Validity][validity], [Gating][gating]).
 - Replicated, reentrant scopes, which let library macros own a design's flow while callers add transaction logic in the
-  same scopes ([Replicated scopes][scopes]), and sub-blocks connected by naming each other's signals ([Backward
+  same scopes ([Replicated scopes][scopes]); free mixing with SystemVerilog inside a module, sharing signals by name
+  ([Verilog within a module][sv-within]); and sub-blocks connected by naming each other's signals ([Backward
   signals][backward]); the smallest vocabulary (53 tokens, 23 new) and leanest component tier; output that keeps every
   name, line for line, with `` `line `` directives, and Makerchip's source-level debug and `\viz_js` visualization
   ([Verilog output][output], [Debugging][debug]).
@@ -742,6 +758,7 @@ SVA/PSL). Beyond them, the study's shared testbenches exercised none of these bu
 [ranges]: #arithmetic-as-value-ranges
 [textgen]: #text-generating-elaboration
 [scopes]: #replicated-and-reentrant-scopes
+[sv-within]: #verilog-within-a-module
 [backward]: #backward-signals-and-sub-blocks-as-values
 [domains]: #enables-and-resets-applied-to-whole-domains
 [gating]: #clock-gating-derived-from-validity
