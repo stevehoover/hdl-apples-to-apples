@@ -114,6 +114,7 @@ ANALYSIS.md                What the comparisons show, across designs
 DISTINCTIVE.md             What each HDL uniquely contributes: properties held by one or a few languages
 diagnostics/               The same seeded bugs in each HDL: what each toolchain reports, and where
 bugs/                      Real bugs from an open-source SystemVerilog core, judged for each HDL (bugs/SPEC.md)
+THIRD_PARTY.md, licenses/  Third-party content (core_jpeg, riscv-tests, compiler library code) and its licenses
 ```
 
 [MAKERCHIP.md](MAKERCHIP.md) collects lessons for supporting these HDLs in [Makerchip](https://makerchip.com).
