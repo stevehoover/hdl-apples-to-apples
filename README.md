@@ -122,6 +122,12 @@ Agent skills (for Claude Code and GitHub Copilot) are in `.agents/skills/`: `hdl
 repo: adding HDLs, implementations and designs) and `hdl-toolchains` (installing and using these HDL compilers
 elsewhere).
 
+## License
+
+This project's own content is dedicated to the public domain under [CC0 1.0](LICENSE). Third-party content (the
+core_jpeg decoder, riscv-tests program images, compiler library code in the generated-Verilog snapshots) keeps its
+own licenses: [THIRD_PARTY.md](THIRD_PARTY.md).
+
 ## Possible next steps
 
 [ROADMAP.md](ROADMAP.md) proposes the next designs (targeted ones for pipelining, state machines, memories, encoding

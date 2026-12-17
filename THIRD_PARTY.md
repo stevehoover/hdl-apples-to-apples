@@ -1,7 +1,8 @@
 # Third-party content
 
-What this repository contains that others wrote, and under what terms. Everything else is this project's own. The
-toolchains themselves aren't included (`bin/install` fetches them into the ignored `tools/`).
+What this repository contains that others wrote, and under what terms. Everything else is this project's own,
+dedicated to the public domain under CC0 1.0 ([LICENSE](LICENSE)). The toolchains themselves aren't included
+(`bin/install` fetches them into the ignored `tools/`).
 
 | Content | Where | Source | License |
 |---|---|---|---|
