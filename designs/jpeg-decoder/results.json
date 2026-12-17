@@ -1550,14 +1550,14 @@
     "tokens": 678
    }
   },
-  "build_s": 4.06,
-  "version": "sandpiper-saas 1.1.1, SandPiper(TM) 1.14-2022/10/10-beta-Pro",
+  "build_s": 6.15,
+  "version": "sandpiper-saas 1.1.1, SandPiper(TM) 1.15-2026/12/06-beta-Pro",
   "generated": {
-   "lines": 1732,
-   "chars": 89048,
-   "tokens": 39721
+   "lines": 1791,
+   "chars": 90727,
+   "tokens": 40311
   },
-  "verilate_s": 86.43,
+  "verilate_s": 101.06,
   "sim": "PASS",
   "tb_metrics": {
    "images": 5,
@@ -1577,10 +1577,7 @@
    "rtl_named_wires_raw": 2473,
    "rtl_cells_opt": 10842,
    "rtl_named_wires_opt": 2288,
-   "names_preserved_pct": 99,
-   "flop_bits": 3679,
-   "reset_bits": 567,
-   "enable_bits": 2881
+   "names_preserved_pct": 99
   },
   "fanout_buffers": 7763,
   "sky130_cells": 95643,
@@ -1598,8 +1595,7 @@
   "gate_sim_cg": "PASS",
   "critical_path_cg_ns": 12.497,
   "power_cg_mw": 23.8457,
-  "logic_depth": 35,
-  "ice40_luts": 36208
+  "logic_depth": 35
  },
  {
   "hdl": "veryl",

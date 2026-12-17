@@ -73,6 +73,6 @@ Only the repo: `README.md`, the skill file, `SPEC.md`, `METRICS.md`, the testben
 | | tl-verilog | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 1,705 / None / None / 1,731 / 1,910 | 1,812 / None / None / 1,897 / 1,897 |
-| sky130 area (µm²) / flops | 71,195 / 1,360 | 70,264 / 1,361 |
-| Logic depth | 30 | 30 |
-| Power / tool-gated power (mW) | 9.1637 / 4.4607 | 9.1508 / 4.463 |
+| sky130 area (µm²) / flops | 71,142 / 1,360 | 70,264 / 1,361 |
+| Logic depth | 31 | 30 |
+| Power / tool-gated power (mW) | 9.1782 / 4.4594 | 9.1508 / 4.463 |

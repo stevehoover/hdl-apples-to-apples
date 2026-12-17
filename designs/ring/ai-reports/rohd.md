@@ -69,3 +69,14 @@ Categoricals: kind = embedded, host = Dart, paradigms = generator, replication =
 No change to `flow/metrics.py` was needed, since `.dart` is already listed.
 
 Disk added: about 776 MB in `tools/` (`dart-sdk` plus `pub-cache`). I deleted my temp directories and the `~/.dartServer` cache my `dart analyze` runs created.
+
+## Recorded results
+
+`bin/compare ring rohd` (run by the orchestrator): Sim PASS, Gate sim PASS, tool-gated gate sim PASS.
+
+| | rohd | SystemVerilog |
+|---|---|---|
+| Core / stitch / library / component / total tokens | 291 / None / None / 493 / 951 | 180 / None / None / 323 / 412 |
+| sky130 area (µm²) / flops | 2,495 / 76 | 2,435 / 76 |
+| Logic depth | 3 | 3 |
+| Power / tool-gated power (mW) | 0.4998 / 0.4998 | 0.49 / 0.49 |

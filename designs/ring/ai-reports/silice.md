@@ -43,3 +43,14 @@ The synthesis results are identical to the SystemVerilog baseline.
 3. Optionally, add the Silice lessons to `MAKERCHIP.md`: compile runs Lua code (needs a sandbox), one 4.4 MB binary with about 0.05 s compiles, and the framework model.
 
 No change to `flow/metrics.py` is needed; `.si` is already in `LANGS`.
+
+## Recorded results
+
+`bin/compare ring silice` (run by the orchestrator): Sim PASS, Gate sim PASS, tool-gated gate sim PASS.
+
+| | silice | SystemVerilog |
+|---|---|---|
+| Core / stitch / library / component / total tokens | 223 / None / None / 479 / 639 | 180 / None / None / 323 / 412 |
+| sky130 area (µm²) / flops | 2,495 / 76 | 2,435 / 76 |
+| Logic depth | 3 | 3 |
+| Power / tool-gated power (mW) | 0.4998 / 0.4998 | 0.49 / 0.49 |

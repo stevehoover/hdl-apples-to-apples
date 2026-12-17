@@ -133,6 +133,6 @@ All are recorded in `toolchains/tl-verilog/README.md`.
 | | tl-verilog | SystemVerilog |
 |---|---|---|
 | Core / stitch / library / component / total tokens | 2,534 / None / None / 2,611 / 2,809 | 2,906 / None / None / 3,018 / 3,125 |
-| sky130 area (µm²) / flops | 59,354 / 883 | 60,524 / 882 |
+| sky130 area (µm²) / flops | 59,666 / 883 | 60,524 / 882 |
 | Logic depth | 34 | 28 |
-| Power / tool-gated power (mW) | 6.6462 / 4.1441 | 6.9217 / 4.5026 |
+| Power / tool-gated power (mW) | 6.6674 / 4.1507 | 6.9217 / 4.5026 |

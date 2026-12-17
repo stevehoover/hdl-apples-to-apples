@@ -53,3 +53,14 @@
 4. Add XLS to the repo's draft commit message (`.git/SQUASH_MSG`). I didn't edit it because other agents share it.
 
 `flow/metrics.py` needed no change, since `.x` is already listed.
+
+## Recorded results
+
+`bin/compare ring xls` (run by the orchestrator): Sim PASS, Gate sim PASS, tool-gated gate sim PASS.
+
+| | xls | SystemVerilog |
+|---|---|---|
+| Core / stitch / library / component / total tokens | 251 / None / None / 375 / 865 | 180 / None / None / 323 / 412 |
+| sky130 area (µm²) / flops | 2,988 / 80 | 2,495 / 76 |
+| Logic depth | 3 | 3 |
+| Power / tool-gated power (mW) | 0.5411 / 0.5488 | 0.4998 / 0.4998 |

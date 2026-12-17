@@ -591,10 +591,11 @@ days from scratch and grounded in counts from grammars and APIs, with the lists 
 
 Every HDL compiles via Verilog, and its output's character varies more than the hardware does:
 
-- **Size** (on the ring, counting modules in use and excluding location metadata; see METRICS.md): from the
-  source's own size (SystemVerilog 29 lines, TL-Verilog 32, Veryl 39, PyMTL3 50) to over a thousand (Filament
-  1,727 lines in 58 modules, as each primitive is a module; Spade 1,185, including the standard-library helpers it
-  instantiates; Kanagawa 1,056 with its runtime; PipelineC 891 via VHDL and GHDL).
+- **Size** (on the ring, counting modules in use and excluding location metadata; see METRICS.md): from about the
+  source's own size (SystemVerilog 34 lines, Veryl 63, TL-Verilog 92, of which 68 are SandPiper 1.15's configuration
+  header) to over a thousand (Spade 1,987 lines in 64 modules, including the standard-library helpers it instantiates;
+  Filament 1,727 in 58, as each primitive is a module; PipelineC 1,700 via VHDL and GHDL; Kanagawa 1,069 with its
+  runtime).
 - **Names** (ring / RISC-V): SystemVerilog and TL-Verilog keep all of the core's signal names in both; Veryl (86% /
   95%), PyMTL3 (89 / 86) and Silice (76 / 86) most; Clash (27 / 38), Hardcaml (21 / 25), Filament (37 / 24) and,
   on the RISC-V core, Bluespec (50 / 31) few, so their waveforms are hard to relate to source. Most generators keep
@@ -608,9 +609,9 @@ Every HDL compiles via Verilog, and its output's character varies more than the 
 - **Lint**: most outputs are Verilator `-Wall`-clean; Spade (69), Filament (34), Amaranth (33), Kanagawa (28) and
   PipelineC (24) aren't, mostly widths and unused signals in generated helpers.
 - Verilator build times are uniform (~11 s, dominated by compiling the testbench), so output style didn't affect
-  simulation turnaround at the ring's scale. On the RISC-V core (ring figures above), output size ranges from 156
-  lines (SystemVerilog) and ~210-250 (TL-Verilog, DFHDL, Veryl, Chisel) to 6,000-9,000 (Kanagawa with its runtime,
-  Filament, PipelineC's 72 per-operator modules), and PipelineC's output took Verilator 52-82 s.
+  simulation turnaround at the ring's scale. On the RISC-V core (ring figures above), output size ranges from 155
+  lines (SystemVerilog) and ~200-280 (DFHDL, Veryl, Chisel, TL-Verilog with its header) to 6,000-9,500 (Kanagawa with
+  its runtime, Filament, PipelineC's 73 per-operator modules), and PipelineC's output took Verilator 52-82 s.
 
 ## Toolchains
 
@@ -792,8 +793,8 @@ both, under their names and ports ([designs/jpeg-idct/SPEC.md](designs/jpeg-idct
   (by TL-Verilog's author, outside the AI rounds; `METRICS.md`) computes each multiplier's operands and products under
   when-conditions naming the indexes whose products the butterflies use. Compiled with `--clkEnable`, SandPiper stages
   each condition with its values and makes it the enable of every flop downstream, so the product registers, which
-  SystemVerilog (like the original) loads every cycle, also hold on unused cycles and are clock-gated: 9.66 mW
-  tool-gated against SystemVerilog's 11.16 (-13%; the base TL-Verilog 10.63), for +0.2% area. SystemVerilog could match
+  SystemVerilog (like the original) loads every cycle, also hold on unused cycles and are clock-gated: 9.78 mW
+  tool-gated against SystemVerilog's 11.26 (-13%; the base TL-Verilog 10.74), for +0.7% area. SystemVerilog could match
   it only by staging each condition beside its data and writing an enable on every stage's registers, which designs
   rarely do, so this is a language difference rather than a designer's choice; and it's checkable: SandPiper's
   X-injection (`--xinj`, not used here) makes invalid values X, so in a four-state simulator a consumed one propagates X

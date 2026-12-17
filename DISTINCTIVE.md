@@ -144,7 +144,7 @@ to data among the few properties that make pipeline hazards less likely ([Real b
 
 The `tl-verilog@author` IDCT (by TL-Verilog's author, outside the AI rounds) computes multiplier operands under
 when-conditions naming the indexes whose products are used; with `--clkEnable` the product registers hold on unused
-cycles: -13% tool-gated power against SystemVerilog, +0.2% area. SystemVerilog could match it only by staging each
+cycles: -13% tool-gated power against SystemVerilog, +0.7% area. SystemVerilog could match it only by staging each
 condition beside its data by hand ([Reuse and parameterization][idct]).
 
 #### Compiler-derived handshakes
